@@ -1,6 +1,6 @@
 # Kế hoạch UnifiedInbox
 
-Phiên bản kế hoạch: 1.2 — 03/11/2026. G0 đạt cổng cơ bản có giới hạn; G1 đã triển khai và qua kiểm tra nền tảng Windows. Xem G0.md, G0-MEDIA.md, G1.md và STATUS.md. G2 chưa bắt đầu.
+Phiên bản kế hoạch: 1.2 — 03/11/2026. G0 đạt cổng cơ bản có giới hạn; G1 đã triển khai và qua kiểm tra nền tảng Windows. Xem G0.md, G0-MEDIA.md, G1.md và STATUS.md. G2 đang triển khai; chưa qua cổng nghiệm thu. Xem G2.md.
 
 ## 1. Mục tiêu sản phẩm
 
@@ -175,7 +175,7 @@ Các chức năng local như ghim, lưu trữ, mute phải phân biệt với th
 
 Tổng cơ sở G0–G6: **12–15 tuần**, với điều kiện qua cổng G0 và không cần nghiên cứu giao thức ngoài khả năng connector. Đây là thời gian dự kiến đến bản thử nghiệm tích hợp theo phạm vi đã xác minh, không phải cam kết đủ 100% tính năng chính chủ.
 
-Cập nhật sau G0 ngày 02/11/2026: cổng cơ bản đã đạt trong đợt thử hiện tại; thời lượng 1–2 tuần của G0 phía trên là ước lượng ban đầu. G1 sau đó đã triển khai ngày 03/11/2026; G2–G6 chưa bắt đầu và chưa đo vận tốc tích hợp, vì vậy không tự rút ngắn lịch chỉ từ tốc độ spike. Media đầy đủ và gọi còn chưa được nghiệm thu, tiếp tục giữ trong ma trận khoảng thiếu.
+Cập nhật sau G0 ngày 02/11/2026: cổng cơ bản đã đạt trong đợt thử hiện tại; thời lượng 1–2 tuần của G0 phía trên là ước lượng ban đầu. G1 sau đó đã triển khai ngày 03/11/2026; G2 đang triển khai, G3–G6 chưa bắt đầu và chưa đo vận tốc tích hợp, vì vậy không tự rút ngắn lịch chỉ từ tốc độ spike. Media đầy đủ và gọi còn chưa được nghiệm thu, tiếp tục giữ trong ma trận khoảng thiếu.
 
 Mốc G2 có thể đạt khoảng **tuần 4–6** kể từ ngày bắt đầu. Mốc G3 khoảng **tuần 6–8**. Dự phòng thay đổi upstream/đóng gói: **3–5 tuần**, nâng khoảng kế hoạch bản thử lên **15–20 tuần** nếu sử dụng hết dự phòng. Không cộng trùng thời gian nghiên cứu đã nằm trong G0/G5.
 

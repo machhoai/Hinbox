@@ -1,0 +1,190 @@
+import { createInterface } from "node:readline";
+import { randomUUID } from "node:crypto";
+import { Zalo, LoginQRCallbackEventType } from "zca-js";
+import { bootstrapHistory } from "./history.mjs";
+import { normalizeZaloMessage } from "./normalize.mjs";
+// stdout is exclusively the private host protocol. Never forward provider logs.
+for (const method of ["log", "info", "debug", "warn", "error"])
+  console[method] = () => {};
+const VERSION = 2,
+  pending = new Map(),
+  names = new Map();
+let api,
+  started = false,
+  stopped = false,
+  revision = 0,
+  queue = Promise.resolve(),
+  queued = 0,
+  lastPhase = "idle";
+const write = (value) => {
+  if (!stopped)
+    process.stdout.write(JSON.stringify({ version: VERSION, ...value }) + "\n");
+};
+function status(phase, code) {
+  lastPhase = phase;
+  write({ kind: "status", phase, ...(code ? { code } : {}) });
+}
+function acknowledged(kind, payload) {
+  const id = randomUUID();
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error("HOST_ACK_TIMEOUT"));
+    }, 20000);
+    pending.set(id, {
+      resolve: () => {
+        clearTimeout(timer);
+        resolve();
+      },
+    });
+    write({ kind, id, ...payload });
+  });
+}
+function fail() {
+  if (stopped) return;
+  if (!["expired", "declined"].includes(lastPhase))
+    status("error", "connector_failed");
+  api?.listener.stop();
+  setTimeout(() => process.exit(1), 50);
+}
+async function cacheNames() {
+  try {
+    for (let page = 1; page <= 10; page++) {
+      const friends = await api.getAllFriends(200, page);
+      for (const friend of friends)
+        names.set(
+          "user:" + friend.userId,
+          friend.displayName || friend.zaloName,
+        );
+      if (friends.length < 200) break;
+    }
+  } catch {
+    /* Incoming sender metadata remains available. */
+  }
+  try {
+    const ids = Object.keys((await api.getAllGroups()).gridVerMap).slice(
+      0,
+      2000,
+    );
+    for (let i = 0; i < ids.length; i += 20) {
+      const info = await api.getGroupInfo(ids.slice(i, i + 20));
+      for (const [id, group] of Object.entries(info.gridInfoMap))
+        names.set("group:" + id, group.name);
+    }
+  } catch {
+    /* Unknown group names retain a source ID label. */
+  }
+}
+function ingest(messages, historical) {
+  const records = messages
+    .map((m) => normalizeZaloMessage(m, names, historical))
+    .filter(Boolean);
+  for (let i = 0; i < records.length; i += 25) {
+    if (++queued > 256) {
+      fail();
+      return;
+    }
+    const batch = records.slice(i, i + 25);
+    queue = queue
+      .then(() => acknowledged("messages", { messages: batch }))
+      .catch(fail)
+      .finally(() => queued--);
+  }
+}
+async function start(params) {
+  if (started) throw new Error("ALREADY_STARTED");
+  started = true;
+  revision = params.revision ?? 0;
+  const zalo = new Zalo({
+    logging: false,
+    checkUpdate: false,
+    selfListen: true,
+  });
+  status("connecting");
+  if (params.session) api = await zalo.login(params.session);
+  else
+    api = await zalo.loginQR(undefined, (event) => {
+      if (event.type === LoginQRCallbackEventType.QRCodeGenerated) {
+        const image = event.data.image.replace(/^data:image\/png;base64,/, "");
+        if (image.length <= 1000000 && /^[A-Za-z0-9+/=]+$/.test(image))
+          write({ kind: "qr", image });
+        else event.actions.abort();
+      } else if (event.type === LoginQRCallbackEventType.QRCodeScanned)
+        status("scanned");
+      else if (event.type === LoginQRCallbackEventType.QRCodeExpired) {
+        status("expired");
+        event.actions.abort();
+      } else if (event.type === LoginQRCallbackEventType.QRCodeDeclined) {
+        status("declined");
+        event.actions.abort();
+      }
+    });
+  const ctx = api.getContext();
+  await acknowledged("checkpoint", {
+    revision: ++revision,
+    payload: {
+      cookie: ctx.cookie.toJSON().cookies,
+      imei: ctx.imei,
+      userAgent: ctx.userAgent,
+    },
+  });
+  const sourceId = api.getOwnId();
+  let displayName = "Tài khoản Zalo";
+  try {
+    displayName =
+      (await api.getUserInfo(sourceId)).changed_profiles[sourceId]
+        ?.displayName || displayName;
+  } catch {
+    /* Optional display name. */
+  }
+  await acknowledged("account", { sourceId, displayName });
+  status("connecting");
+  await cacheNames();
+  api.listener.on("message", (message) => ingest([message], false));
+  api.listener.on("old_messages", (messages) => ingest(messages, true));
+  let socketConnected = false;
+  bootstrapHistory(api.listener, (history) =>
+    status(socketConnected ? "connected" : "connecting", `history_${history}`),
+  );
+  api.listener.on("connected", () => {
+    socketConnected = true;
+    status("connected", "history_waiting");
+  });
+  api.listener.on("disconnected", () => {
+    status("disconnected", "network_disconnected");
+    setTimeout(() => process.exit(1), 100);
+  });
+  api.listener.on("error", fail);
+  api.listener.start({ retryOnClose: false });
+}
+const heartbeat = setInterval(() => write({ kind: "heartbeat" }), 10000);
+const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
+input.on("line", (line) => {
+  if (line.length > 8 * 1024 * 1024) return fail();
+  try {
+    const frame = JSON.parse(line);
+    if (frame.version !== VERSION) throw new Error("VERSION");
+    if (frame.kind === "ack") {
+      const item = pending.get(frame.id);
+      if (item) {
+        pending.delete(frame.id);
+        item.resolve();
+      }
+    } else if (frame.kind === "start") void start(frame).catch(fail);
+    else if (frame.kind === "stop") {
+      stopped = true;
+      clearInterval(heartbeat);
+      api?.listener.stop();
+      process.exit(0);
+    } else throw new Error("METHOD");
+  } catch {
+    fail();
+  }
+});
+input.on("close", () => {
+  stopped = true;
+  clearInterval(heartbeat);
+  api?.listener.stop();
+  process.exit(0);
+});
+process.on("unhandledRejection", fail);

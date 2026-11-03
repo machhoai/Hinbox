@@ -8,7 +8,7 @@ import {
   Send,
   Save,
   X,
-} from "lucide-react";
+} from "../icons";
 import { MessageBubble, Avatar } from "./DesignSystem";
 import { MediaPreview, AudioPreview } from "./SharedMedia";
 import { api, errorText } from "../api";
@@ -57,6 +57,26 @@ export function ConversationPane({
       active = false;
     };
   }, [conversation.id, onError, preview]);
+  useEffect(() => {
+    if (preview || conversation.fixture) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const rows = await api.messages(conversation.id);
+        if (active) setMessages(rows);
+      } catch {
+        /* Cached history stays visible during a temporary read failure. */
+      } finally {
+        if (active) timer = setTimeout(() => void refresh(), 2000);
+      }
+    }
+    timer = setTimeout(() => void refresh(), 2000);
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [conversation.id, conversation.fixture, preview]);
   async function save() {
     setSaving(true);
     setSaved(false);
@@ -162,7 +182,7 @@ export function ConversationPane({
               : "PHẦN LỊCH SỬ ĐÃ TẢI"}
           </span>
         </div>
-        <div className="mx-auto flex w-full max-w-[760px] flex-col gap-2.5">
+        <div className="mx-auto flex w-full flex-col gap-2.5">
           {visible.map((message, index) => (
             <div
               key={message.id}

@@ -1,7 +1,7 @@
 import { PreviewPortrait } from "./PreviewPortrait";
 import { useState } from "react";
 import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from "react";
-import { Sun, Moon, Monitor, Pin, ThumbsUp } from "lucide-react";
+import { Sun, Moon, Monitor, Star, ThumbsUp } from "../icons";
 import type { Conversation, Message } from "../contracts";
 export type ThemeChoice = "light" | "dark" | "system";
 export function ThemeSwitcher({
@@ -15,7 +15,7 @@ export function ThemeSwitcher({
     <div
       role="group"
       aria-label="Giao diện"
-      className="flex items-center justify-center gap-0 rounded-full border border-white/10 bg-white/5 p-0.5"
+      className="flex items-center justify-center gap-0 rounded-full py-2"
     >
       {(
         [
@@ -165,7 +165,7 @@ export function ConversationRow({
           title={pinned ? "Bỏ ghim" : "Ghim hội thoại"}
           className={`mr-1.5 grid size-7 shrink-0 place-items-center rounded-lg text-[var(--brand)] hover:bg-[var(--brand-soft)] ${pinned ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}
         >
-          <Pin size={16} className={pinned ? "fill-[var(--brand)]" : ""} />
+          <Star size={16} className={pinned ? "fill-[var(--brand)]" : ""} />
         </button>
       ) : null}
     </div>

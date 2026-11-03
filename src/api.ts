@@ -1,6 +1,11 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { z } from "zod";
-import { SnapshotSchema, MessageSchema, DiagnosticsSchema } from "./contracts";
+import {
+  SnapshotSchema,
+  MessageSchema,
+  DiagnosticsSchema,
+  ConnectionSchema,
+} from "./contracts";
 
 function requireDesktop() {
   if (!isTauri())
@@ -9,6 +14,22 @@ function requireDesktop() {
     );
 }
 export const api = {
+  async connection() {
+    requireDesktop();
+    return ConnectionSchema.parse(
+      await invoke("get_connection", { version: 1 }),
+    );
+  },
+  async connectZalo() {
+    requireDesktop();
+    return ConnectionSchema.parse(await invoke("connect_zalo", { version: 1 }));
+  },
+  async disconnectZalo(forget = false) {
+    requireDesktop();
+    return ConnectionSchema.parse(
+      await invoke("disconnect_zalo", { version: 1, forget }),
+    );
+  },
   async snapshot() {
     requireDesktop();
     return SnapshotSchema.parse(await invoke("get_snapshot", { version: 1 }));

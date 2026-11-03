@@ -4,6 +4,7 @@ import {
   fireEvent,
   waitFor,
   cleanup,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import App from "./App";
@@ -187,4 +188,45 @@ it("keeps the correct sender when searching preview history", async () => {
   const body = await screen.findByText(/Bản thiết kế mới đã được thống nhất/);
   expect(body.closest("article")).toHaveTextContent("Hoàng An");
   expect(body.closest("article")).not.toHaveTextContent("Thảo Linh");
+});
+
+it("filters inside the conversation list and combines platform with search", async () => {
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Xem bản mẫu" }));
+  const filters = screen.getByRole("group", { name: "Lọc theo nền tảng" });
+  const list = screen.getByRole("region", { name: "Danh sách hội thoại" });
+  const nav = screen.getByRole("navigation", { name: "Điều hướng chính" });
+  expect(
+    within(nav).queryByRole("button", { name: "Messenger" }),
+  ).not.toBeInTheDocument();
+  expect(
+    within(nav).queryByRole("button", { name: "Zalo" }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(within(filters).getByRole("button", { name: "Zalo" }));
+  expect(within(filters).getByRole("button", { name: "Zalo" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(
+    within(list).queryByText("Hoàng An", { exact: true }),
+  ).not.toBeInTheDocument();
+  expect(
+    await screen.findByRole("heading", { name: "Minh Anh", level: 1 }),
+  ).toBeInTheDocument();
+  fireEvent.change(screen.getByRole("textbox", { name: "Tìm hội thoại" }), {
+    target: { value: "Hoàng An" },
+  });
+  expect(
+    await screen.findByRole("heading", { name: "Không có hội thoại phù hợp" }),
+  ).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
+  expect(
+    within(filters).getByRole("button", { name: "Tất cả" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("textbox", { name: "Tìm hội thoại" })).toHaveValue(
+    "",
+  );
+  expect(
+    await within(list).findByText("Hoàng An", { exact: true }),
+  ).toBeInTheDocument();
 });

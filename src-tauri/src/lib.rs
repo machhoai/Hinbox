@@ -1,6 +1,7 @@
 mod database;
 mod domain;
 mod error;
+mod live;
 mod supervisor;
 mod vault;
 
@@ -11,8 +12,52 @@ use std::sync::{Arc, Mutex};
 use tauri::Manager;
 use vault::Vault;
 struct AppState {
-    db: Mutex<Database>,
+    db: Arc<Mutex<Database>>,
     vault: Arc<Mutex<Vault>>,
+    live: live::LiveManager,
+}
+
+#[tauri::command]
+fn get_connection(
+    version: u8,
+    state: tauri::State<'_, AppState>,
+) -> Result<live::ConnectionView, AppError> {
+    check_version(version)?;
+    state.live.status(&state.vault).map_err(Into::into)
+}
+#[tauri::command]
+async fn connect_zalo(
+    version: u8,
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<live::ConnectionView, AppError> {
+    check_version(version)?;
+    let path = if cfg!(debug_assertions) {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../connectors/zalo/worker.mjs")
+    } else {
+        app.path()
+            .resource_dir()
+            .map_err(|_| CoreError::Connector)?
+            .join("_up_/connectors/zalo/worker.mjs")
+    };
+    state
+        .live
+        .start(&path, state.db.clone(), state.vault.clone())
+        .await
+        .map_err(Into::into)
+}
+#[tauri::command]
+async fn disconnect_zalo(
+    version: u8,
+    forget: bool,
+    state: tauri::State<'_, AppState>,
+) -> Result<live::ConnectionView, AppError> {
+    check_version(version)?;
+    state
+        .live
+        .stop(forget, &state.vault)
+        .await
+        .map_err(Into::into)
 }
 
 #[tauri::command]
@@ -101,9 +146,13 @@ pub fn run() {
             let root = app.path().app_local_data_dir()?;
             std::fs::create_dir_all(&root)?;
             let state = AppState {
-                db: Mutex::new(Database::open(&root.join("inbox.sqlite3"))?),
+                db: Arc::new(Mutex::new(Database::open(&root.join("inbox.sqlite3"))?)),
                 vault: Arc::new(Mutex::new(Vault::new(root.join("sessions"))?)),
+                live: live::LiveManager::default(),
             };
+            #[cfg(debug_assertions)]
+            {let diagnostic_root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.g2");
+             if std::fs::create_dir_all(&diagnostic_root).is_ok(){let _=std::fs::write(diagnostic_root.join("runtime.json"),serde_json::to_vec(&serde_json::json!({"pid":std::process::id(),"dataDir":root,"schemaVersion":state.db.lock().ok().and_then(|db|db.stored_version().ok()),"databaseFile":std::fs::canonicalize(root.join("inbox.sqlite3")).ok()})).unwrap_or_default());}}
             app.manage(state);
             Ok(())
         })
@@ -113,7 +162,10 @@ pub fn run() {
             get_messages,
             get_draft,
             save_draft,
-            run_diagnostics
+            run_diagnostics,
+            get_connection,
+            connect_zalo,
+            disconnect_zalo
         ])
         .run(tauri::generate_context!())
         .expect("UnifiedInbox could not start");

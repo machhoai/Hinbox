@@ -20,7 +20,7 @@ Avatar, ActionButton, GlassPanel, ThemeSwitcher, ConversationRow và MessageBubb
 
 Tìm và lọc hội thoại, tìm trong phần lịch sử đã tải, đóng/mở thông tin, xem ảnh lớn, phát âm thanh minh họa và lưu nháp. Preview có dữ liệu tổng hợp riêng, nháp preview chỉ ở bộ nhớ; ảnh SVG và âm thanh tone được tạo cục bộ. Không dùng ảnh cá nhân giả hay logo từ ảnh tham chiếu. Nút gọi, ghi âm, đính kèm và gửi tin thật bị vô hiệu cho tới khi connector được tích hợp.
 
-Giữ icon ứng dụng gốc và icon lucide-react. Không suy ra online, danh sách thành viên hoặc tổng media của tài khoản từ dữ liệu chưa đồng bộ.
+Giữ logo ứng dụng gốc. Icon chức năng dùng Ionicons 8.1.0, chỉ biến thể filled mặc định; Lucide chỉ dành cho outline nếu có yêu cầu riêng, giao diện hiện tại không dùng outline. Không suy ra online, danh sách thành viên hoặc tổng media của tài khoản từ dữ liệu chưa đồng bộ.
 
 
 ## Cửa sổ và thanh cuộn
@@ -33,3 +33,8 @@ Thanh tiêu đề tích hợp giao diện thay viền hệ điều hành; hỗ t
 Rail tối 92 px; danh sách và chat dùng chung một bề mặt bo 28 px, không có đường chia dọc. Tìm kiếm đặt trên đầu danh sách. Sidebar 280 px gồm media trên nền sáng và thành viên trên nền lavender; có thể đóng panel hoặc thu gọn danh sách. Giữ thanh tiêu đề native tùy biến 28 px và scrollbar bo tròn.
 
 Timeline dùng avatar 56 px, tin nhận lavender nhạt, tin gửi tím với chữ trắng. Một chuỗi tin cùng tác giả chỉ đặt avatar ở cuối cụm. Ảnh và âm thanh minh họa có thể mở/phát tại chỗ, không đi qua provider. Ghim hội thoại là tùy chọn giao diện cục bộ, không đồng bộ lên Messenger/Zalo.
+
+
+## Bộ lọc nền tảng
+
+Tất cả, Messenger và Zalo nằm ngay dưới ô tìm kiếm trong danh sách hội thoại. Sidebar chỉ điều hướng Tin nhắn/Hệ thống. Nút Tất cả dùng Ionicons apps filled; logo hai nền tảng là SVG tải từ Wikimedia Commons, giữ màu gốc và đóng gói cục bộ. Bộ lọc dùng aria-pressed, kết hợp tìm kiếm và chọn hội thoại thuộc kết quả đang hiển thị. Khi không có kết quả, cung cấp Xóa bộ lọc. Ghi nhận nguồn và giấy phép trong src/assets/platforms/README.md và third-party-notices.txt của bản build.

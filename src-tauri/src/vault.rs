@@ -37,6 +37,17 @@ impl Vault {
     pub fn revision(&self, key: &str) -> Result<Option<u64>, CoreError> {
         Ok(self.load(key)?.map(|s| s.revision))
     }
+    pub(crate) fn restore(&self, key: &str) -> Result<Option<(u64, serde_json::Value)>, CoreError> {
+        Ok(self.load(key)?.map(|s| (s.revision, s.payload)))
+    }
+    pub(crate) fn forget(&self, key: &str) -> Result<(), CoreError> {
+        let path = self.path(key)?;
+        match fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err(CoreError::Vault),
+        }
+    }
     fn load(&self, key: &str) -> Result<Option<StoredSession>, CoreError> {
         let path = self.path(key)?;
         if !path.exists() {

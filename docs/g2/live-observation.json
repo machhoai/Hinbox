@@ -1,0 +1,13 @@
+{
+  "scope": "Read-only aggregate observation from running G2 application; no message bodies, source identifiers or credentials",
+  "schemaVersion": 2,
+  "liveAccounts": 1,
+  "liveConversations": 1,
+  "liveMessages": 1,
+  "committedBatches": 1,
+  "duplicateSourceKeys": 0,
+  "previewOrderMismatches": 0,
+  "kinds": {
+    "group": 1
+  }
+}

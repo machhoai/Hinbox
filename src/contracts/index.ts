@@ -45,3 +45,33 @@ export type Conversation = z.infer<typeof ConversationSchema>;
 export type Message = z.infer<typeof MessageSchema>;
 export type Snapshot = z.infer<typeof SnapshotSchema>;
 export type Diagnostics = z.infer<typeof DiagnosticsSchema>;
+export const ConnectionSchema = z
+  .object({
+    version: z.literal(2),
+    platform: z.literal("zalo"),
+    phase: z.enum([
+      "idle",
+      "connecting",
+      "qr",
+      "scanned",
+      "connected",
+      "disconnected",
+      "expired",
+      "declined",
+      "error",
+    ]),
+    qr: z
+      .string()
+      .max(1000030)
+      .regex(/^data:image\/png;base64,[A-Za-z0-9+/=]+$/)
+      .nullable(),
+    displayName: z.string().max(1024).nullable(),
+    received: z.number().int().nonnegative(),
+    hasSession: z.boolean(),
+    errorCode: z.enum(["connector_failed"]).nullable(),
+    historyState: z
+      .enum(["idle", "waiting", "loading", "ready", "partial"])
+      .default("idle"),
+  })
+  .strict();
+export type Connection = z.infer<typeof ConnectionSchema>;

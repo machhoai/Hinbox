@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { X, Play, Pause } from "lucide-react";
+import { X, Play, Pause } from "../icons";
 
 export function MediaIllustration({ variant = 0 }: { variant?: number }) {
   return variant === 2 ? (

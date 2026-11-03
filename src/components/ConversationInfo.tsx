@@ -9,7 +9,7 @@ import {
   Mic,
   ChevronDown,
   Users,
-} from "lucide-react";
+} from "../icons";
 import type { Conversation } from "../contracts";
 import { Avatar } from "./DesignSystem";
 import { MediaPreview } from "./SharedMedia";

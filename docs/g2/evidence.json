@@ -1,0 +1,42 @@
+{
+  "generatedAt": "2026-11-03T10:40:59.565Z",
+  "gate": "in_progress_readonly_zalo_first_slice",
+  "scope": "G2 initial implementation; not full phase acceptance",
+  "automated": {
+    "localCheckScript": "passed",
+    "rust": 11,
+    "uiAndContracts": 14,
+    "nodeG2": 6,
+    "nodeG0Regression": 12,
+    "clippyWarningsDenied": "passed",
+    "typescriptAndViteBuild": "passed"
+  },
+  "live": {
+    "freshLoginReportedByUser": true,
+    "initialNewMessageCountReportedByUser": 0,
+    "aggregateObservation": {
+      "scope": "Read-only aggregate observation from running G2 application; no message bodies, source identifiers or credentials",
+      "schemaVersion": 2,
+      "liveAccounts": 1,
+      "liveConversations": 1,
+      "liveMessages": 1,
+      "committedBatches": 1,
+      "duplicateSourceKeys": 0,
+      "previewOrderMismatches": 0,
+      "kinds": {
+        "group": 1
+      }
+    },
+    "historyBootstrapFixApplied": true,
+    "postFixHistoryUserConfirmation": "pending",
+    "assistantSentMessages": 0,
+    "g0SessionsImported": false
+  },
+  "remaining": [
+    "Messenger product adapter and durable ratchet checkpoints",
+    "Zalo personal/group bootstrap and pagination acceptance",
+    "Text sending and outbox unknown/echo reconciliation",
+    "Autosave, unread policy, notifications and automatic reconnect",
+    "Full restart/network/dedup acceptance on both platforms"
+  ]
+}

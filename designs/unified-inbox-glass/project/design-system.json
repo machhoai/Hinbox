@@ -49,7 +49,7 @@
   "lastChange": {
     "by": "Codex",
     "via": "Codex",
-    "at": "2026-11-03T08:55:34.639Z",
-    "note": "Aligned UI with designs/UI idea/image.png: rounded shared inbox surface, larger avatars and typography, compact grouped messages, local pinning and collapsible members; preserved frameless controls and themes."
+    "at": "2026-11-03T09:55:23.010Z",
+    "note": "Moved platform filters below conversation search, replaced platform sidebar items with shared inbox navigation; bundled attributed Messenger/Zalo SVG logos and Ionicons apps filled."
   }
 }

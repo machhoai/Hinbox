@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { SnapshotSchema, DiagnosticsSchema } from "./index";
+import { SnapshotSchema, DiagnosticsSchema, ConnectionSchema } from "./index";
 describe("public IPC contract", () => {
   it("rejects unknown versions and credentials on public DTOs", () => {
     const base = {
@@ -30,4 +30,28 @@ describe("public IPC contract", () => {
       }).success,
     ).toBe(false);
   });
+});
+
+it("connection DTO exposes QR/status without private session payloads", () => {
+  const state = {
+    version: 2,
+    platform: "zalo",
+    phase: "idle",
+    qr: null,
+    displayName: null,
+    received: 0,
+    hasSession: false,
+    errorCode: null,
+  };
+  expect(ConnectionSchema.safeParse(state).success).toBe(true);
+  expect(
+    ConnectionSchema.safeParse({ ...state, payload: { cookie: "secret" } })
+      .success,
+  ).toBe(false);
+  expect(
+    ConnectionSchema.safeParse({
+      ...state,
+      qr: "https://unexpected.invalid/qr",
+    }).success,
+  ).toBe(false);
 });

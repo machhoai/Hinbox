@@ -12,3 +12,5 @@ src-tauri/target/
 src-tauri/gen/
 test-results/
 .g1/
+
+.g2/
