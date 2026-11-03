@@ -23,6 +23,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 thiserror = "2"
 tempfile = "3"
 zeroize = "1"
+tauri-plugin-notification = "=2.8.0"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Security_Cryptography", "Win32_Foundation"] }

@@ -13,4 +13,5 @@ Invoke-G2Check { pnpm test }
 Invoke-G2Check { cargo fmt --manifest-path src-tauri/Cargo.toml --check }
 Invoke-G2Check { cargo test --locked --manifest-path src-tauri/Cargo.toml --lib }
 Invoke-G2Check { cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings }
+Invoke-G2Check { powershell -ExecutionPolicy Bypass -File scripts/g2/messenger-build.ps1 }
 Write-Output 'G2 offline checks passed. Live provider acceptance is recorded separately in docs/G2.md.'

@@ -1,0 +1,15 @@
+{
+  "date": "2026-11-03",
+  "scope": "G2 read-only aggregates; no content, names, source IDs or credentials",
+  "schemaVersion": 2,
+  "liveAccounts": 1,
+  "liveConversations": 2,
+  "liveMessages": 6,
+  "outboxStates": {
+    "accepted": 1
+  },
+  "echoMatched": 1,
+  "liveSendsPerformed": 1,
+  "userConfirmedExactlyOneDelivery": true,
+  "messengerLiveSendsPerformed": 0
+}

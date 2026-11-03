@@ -8,6 +8,15 @@ const send = (frame) =>
 const lines = createInterface({ input: process.stdin });
 lines.on("line", (line) => {
   const frame = JSON.parse(line);
+  if (frame.kind === "send_text") {
+    send({
+      kind: "send_result",
+      id: frame.id,
+      state: "accepted",
+      providerId: "synthetic-sent",
+    });
+    return;
+  }
   if (frame.kind === "stop") {
     process.exit(0);
   }

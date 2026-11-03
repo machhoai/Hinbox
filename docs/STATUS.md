@@ -67,3 +67,9 @@ Không báo hoàn thành dựa trên mock hoặc số lượng màn hình. Tiế
 ## G2 — đợt tích hợp đầu
 
 Đã có luồng Zalo đăng nhập mới/nhận tin vào app. Người dùng xác nhận đăng nhập; đối chiếu aggregate có một hội thoại nhóm và một tin thật, chưa đủ để nghiệm thu bootstrap toàn bộ. Đã sửa nạp history sang chờ cipher_key và tuần tự cá nhân/nhóm. Gửi tin vẫn tắt, Messenger chưa tích hợp vào app. Xem [G2](G2.md), [evidence](g2/live-observation.json) và chạy `pnpm g2:check`. Không đổi trạng thái toàn G2 sang hoàn thành.
+
+G2 tiếp tục: thêm phân trang lịch sử local, đánh dấu đọc local theo thao tác chủ động, lọc chưa đọc và giữ trang timeline khi polling. Chưa hoàn tất adapter Messenger/outbox/nghiệm thu live; xem G2.md.
+
+G2 tiếp tục: đã nối gửi text Zalo/outbox bền vững và reconnect listener; pnpm g2:check đạt (15 UI, 10 Node G2, 12 G0, 13 Rust, clippy). Người dùng đăng nhập mới; chưa có bằng chứng gửi G2 tới My Documents/Messenger. G2 vẫn chưa hoàn tất; xem G2.md.
+
+G2 nghiệm thu một ca Zalo: đã gửi qua composer/outbox tới My Documents theo chỉ định; accepted và echo cùng ID nguồn, người dùng xác nhận nhận đúng một tin. Chưa gửi Messenger và chưa hoàn tất G2. Evidence: docs/g2/outbox-observation.json.

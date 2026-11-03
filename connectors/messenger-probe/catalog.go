@@ -23,10 +23,12 @@ import (
 )
 
 type conversation struct {
-	ID   int64
-	Name string
-	Type table.ThreadType
-	JID  int64
+	Activity int64
+	Snippet  string
+	ID       int64
+	Name     string
+	Type     table.ThreadType
+	JID      int64
 }
 type threadCatalog struct {
 	mutex        sync.Mutex
@@ -58,11 +60,11 @@ func (c *threadCatalog) observe(data *table.LSTable) {
 	}
 	for _, thread := range data.LSDeleteThenInsertThread {
 		previous := c.threads[thread.ThreadKey]
-		c.threads[thread.ThreadKey] = conversation{ID: thread.ThreadKey, Name: thread.ThreadName, Type: thread.ThreadType, JID: previous.JID}
+		c.threads[thread.ThreadKey] = conversation{ID: thread.ThreadKey, Name: thread.ThreadName, Type: thread.ThreadType, JID: previous.JID, Activity: thread.LastActivityTimestampMs, Snippet: thread.Snippet}
 	}
 	for _, thread := range data.LSUpdateOrInsertThread {
 		previous := c.threads[thread.ThreadKey]
-		c.threads[thread.ThreadKey] = conversation{ID: thread.ThreadKey, Name: thread.ThreadName, Type: thread.ThreadType, JID: previous.JID}
+		c.threads[thread.ThreadKey] = conversation{ID: thread.ThreadKey, Name: thread.ThreadName, Type: thread.ThreadType, JID: previous.JID, Activity: thread.LastActivityTimestampMs, Snippet: thread.Snippet}
 	}
 	for _, thread := range data.LSVerifyThreadExists {
 		previous := c.threads[thread.ThreadKey]

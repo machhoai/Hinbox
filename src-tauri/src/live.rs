@@ -21,6 +21,9 @@ const MAX_FRAME: u64 = 8 * 1024 * 1024;
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionView {
+    pub decrypted: usize,
+    pub failures: usize,
+    pub encrypted_events: usize,
     pub version: u8,
     pub platform: &'static str,
     pub phase: String,
@@ -34,6 +37,9 @@ pub struct ConnectionView {
 impl Default for ConnectionView {
     fn default() -> Self {
         Self {
+            decrypted: 0,
+            failures: 0,
+            encrypted_events: 0,
             version: 2,
             platform: "zalo",
             phase: "idle".into(),
@@ -47,18 +53,47 @@ impl Default for ConnectionView {
     }
 }
 struct Handle {
+    commands: tokio::sync::mpsc::Sender<Value>,
     stop: oneshot::Sender<()>,
     task: tokio::task::JoinHandle<()>,
 }
+#[derive(Clone)]
 pub struct LiveManager {
+    key: &'static str,
+    platform: &'static str,
     view: Arc<Mutex<ConnectionView>>,
-    control: tokio::sync::Mutex<Option<Handle>>,
+    control: Arc<tokio::sync::Mutex<Option<Handle>>>,
+    desired: Arc<std::sync::atomic::AtomicBool>,
 }
 impl Default for LiveManager {
     fn default() -> Self {
+        Self::new("zalo")
+    }
+}
+impl LiveManager {
+    pub async fn submit(&self, value: Value) -> Result<(), CoreError> {
+        let control = self.control.lock().await;
+        let handle = control
+            .as_ref()
+            .filter(|h| !h.task.is_finished())
+            .ok_or(CoreError::Connector)?;
+        handle
+            .commands
+            .try_send(value)
+            .map_err(|_| CoreError::Connector)
+    }
+    pub fn new(platform: &'static str) -> Self {
+        let key = if platform == "messenger" {
+            "messenger-primary"
+        } else {
+            KEY
+        };
         Self {
+            key,
+            platform,
             view: Arc::new(Mutex::new(ConnectionView::default())),
-            control: tokio::sync::Mutex::new(None),
+            control: Arc::new(tokio::sync::Mutex::new(None)),
+            desired: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         }
     }
 }
@@ -67,10 +102,11 @@ impl LiveManager {
         let saved = vault
             .lock()
             .map_err(|_| CoreError::Vault)?
-            .revision(KEY)?
+            .revision(self.key)?
             .is_some();
         let mut state = self.view.lock().map_err(|_| CoreError::Storage)?;
         state.has_session = saved;
+        state.platform = self.platform;
         Ok(state.clone())
     }
     pub async fn start(
@@ -79,7 +115,23 @@ impl LiveManager {
         db: Arc<Mutex<Database>>,
         vault: Arc<Mutex<Vault>>,
     ) -> Result<ConnectionView, CoreError> {
+        self.start_inner(path, db, vault, false).await
+    }
+    async fn start_inner(
+        &self,
+        path: &Path,
+        db: Arc<Mutex<Database>>,
+        vault: Arc<Mutex<Vault>>,
+        automatic: bool,
+    ) -> Result<ConnectionView, CoreError> {
         let mut control = self.control.lock().await;
+        if automatic && !self.desired.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(CoreError::Invalid);
+        }
+        if !automatic {
+            self.desired
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
         if control
             .as_ref()
             .is_some_and(|handle| !handle.task.is_finished())
@@ -89,7 +141,12 @@ impl LiveManager {
         if let Some(old) = control.take() {
             let _ = old.task.await;
         }
-        let saved = { vault.lock().map_err(|_| CoreError::Vault)?.restore(KEY)? };
+        let saved = {
+            vault
+                .lock()
+                .map_err(|_| CoreError::Vault)?
+                .restore(self.key)?
+        };
         let (revision, session) = saved.unwrap_or((0, Value::Null));
         let mut cmd = tokio::process::Command::new("node");
         cmd.arg(path)
@@ -116,28 +173,75 @@ impl LiveManager {
             let mut state = self.view.lock().map_err(|_| CoreError::Storage)?;
             *state = ConnectionView {
                 phase: "connecting".into(),
+                platform: self.platform,
                 has_session: revision > 0,
                 ..Default::default()
             };
         }
         let state = self.view.clone();
+        let key = self.key;
         let (stop, mut rx) = oneshot::channel();
+        let (commands, mut command_rx) = tokio::sync::mpsc::channel::<Value>(8);
         let task = tokio::spawn(async move {
-            let mut reader = BufReader::new(output);
+            let (frames_tx, mut frames_rx) = tokio::sync::mpsc::channel(8);
+            let reader_task = tokio::spawn(async move {
+                let mut reader = BufReader::new(output);
+                loop {
+                    let next = timeout(Duration::from_secs(45), read(&mut reader))
+                        .await
+                        .map_err(|_| CoreError::Timeout)
+                        .and_then(|frame| frame);
+                    let failed = next.is_err();
+                    if frames_tx.send(next).await.is_err() || failed {
+                        break;
+                    }
+                }
+            });
             let mut account = None;
+            let mut tick = tokio::time::interval(Duration::from_millis(500));
+            let mut inflight: Option<(String, tokio::time::Instant)> = None;
             let outcome:Result<(),CoreError>=async{
     loop{
      tokio::select!{
+      Some(command)=command_rx.recv()=>{if matches!(command.get("kind").and_then(|v|v.as_str()),Some("history"|"restore_history")){state.lock().map_err(|_|CoreError::Storage)?.history_state="loading".into();}write(&mut input,command).await?;}
+      _=tick.tick()=>{
+       if let Some(account_id)=account.as_deref() {
+        if let Some((id,started))=&inflight {
+         let pending=db.lock().map_err(|_|CoreError::Storage)?.outbox_pending(id)?;
+         if !pending { inflight=None; }
+         else if started.elapsed()>Duration::from_secs(40) {
+          db.lock().map_err(|_|CoreError::Storage)?.settle_text(account_id,id,"unknown",None)?;
+          // Stop this worker: a timed-out mutation may still be running.
+          return Err(CoreError::Timeout);
+         }
+        }
+        let ready={let view=state.lock().map_err(|_|CoreError::Storage)?;view.phase=="connected" && view.history_state!="loading"};
+        if inflight.is_none() && ready {
+         let item=db.lock().map_err(|_|CoreError::Storage)?.claim_text(account_id)?;
+         if let Some(item)=item {
+          inflight=Some((item.id.clone(),tokio::time::Instant::now()));
+          write(&mut input,json!({"version":2,"kind":"send_text","id":item.id,"threadId":item.thread,"threadKind":item.kind,"body":item.body})).await?;
+         }
+        }
+       }
+      }
       _=&mut rx=>{let _=write(&mut input,json!({"version":2,"kind":"stop"})).await;return Ok(());}
-      next=timeout(Duration::from_secs(45),read(&mut reader))=>{
-       let frame=next.map_err(|_|CoreError::Timeout)??;
-       apply_frame(frame,&mut input,&db,&vault,&state,&mut account).await?;
+      next=frames_rx.recv()=>{
+       let frame=next.ok_or(CoreError::Connector)??;
+       apply_frame(frame,&mut input,&db,&vault,&state,&mut account,key).await?;
       }
      }
     }
    }.await;
+            reader_task.abort();
+            let _ = reader_task.await;
             let _ = child.kill().await;
             let _ = child.wait().await;
+            if let Some(account) = account.as_deref()
+                && let Ok(db) = db.lock()
+            {
+                let _ = db.interrupt_sends(account);
+            }
             if let Ok(mut view) = state.lock() {
                 view.qr = None;
                 if outcome.is_err() {
@@ -150,7 +254,11 @@ impl LiveManager {
                 }
             }
         });
-        *control = Some(Handle { stop, task });
+        *control = Some(Handle {
+            stop,
+            task,
+            commands,
+        });
         self.view
             .lock()
             .map_err(|_| CoreError::Storage)
@@ -161,6 +269,8 @@ impl LiveManager {
         forget: bool,
         vault: &Arc<Mutex<Vault>>,
     ) -> Result<ConnectionView, CoreError> {
+        self.desired
+            .store(false, std::sync::atomic::Ordering::SeqCst);
         let mut control = self.control.lock().await;
         if let Some(mut handle) = control.take() {
             let _ = handle.stop.send(());
@@ -173,12 +283,15 @@ impl LiveManager {
             }
         }
         if forget {
-            vault.lock().map_err(|_| CoreError::Vault)?.forget(KEY)?;
+            vault
+                .lock()
+                .map_err(|_| CoreError::Vault)?
+                .forget(self.key)?;
         }
         let saved = vault
             .lock()
             .map_err(|_| CoreError::Vault)?
-            .revision(KEY)?
+            .revision(self.key)?
             .is_some();
         let mut view = self.view.lock().map_err(|_| CoreError::Storage)?;
         view.phase = "disconnected".into();
@@ -191,9 +304,98 @@ impl LiveManager {
         Ok(view.clone())
     }
 }
+pub fn supervise(
+    manager: LiveManager,
+    path: std::path::PathBuf,
+    db: Arc<Mutex<Database>>,
+    vault: Arc<Mutex<Vault>>,
+) {
+    tauri::async_runtime::spawn(async move {
+        let mut stalled = None;
+        let mut next = None;
+        let mut attempts = 0u32;
+        loop {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            if !manager.desired.load(std::sync::atomic::Ordering::SeqCst) {
+                stalled = None;
+                next = None;
+                attempts = 0;
+                continue;
+            }
+            let Ok(view) = manager.status(&vault) else {
+                continue;
+            };
+            if view.phase == "connected" {
+                stalled = None;
+                next = None;
+                attempts = 0;
+                continue;
+            }
+            if view.phase == "connecting" {
+                if !view.has_session {
+                    continue;
+                }
+                let since = stalled.get_or_insert_with(tokio::time::Instant::now);
+                if since.elapsed() < Duration::from_secs(75) {
+                    continue;
+                }
+            } else if !["error", "disconnected", "idle"].contains(&view.phase.as_str()) {
+                continue;
+            }
+            if attempts >= 5 {
+                continue;
+            }
+            let when = next.get_or_insert_with(|| {
+                tokio::time::Instant::now() + Duration::from_secs(2u64.pow(attempts.min(4)))
+            });
+            if tokio::time::Instant::now() < *when {
+                continue;
+            }
+            {
+                let mut control = manager.control.lock().await;
+                if let Some(mut handle) = control.take() {
+                    let _ = handle.stop.send(());
+                    if timeout(Duration::from_secs(7), &mut handle.task)
+                        .await
+                        .is_err()
+                    {
+                        handle.task.abort();
+                        let _ = handle.task.await;
+                    }
+                }
+            }
+            if manager.desired.load(std::sync::atomic::Ordering::SeqCst) {
+                let _ = manager
+                    .start_inner(&path, db.clone(), vault.clone(), true)
+                    .await;
+            }
+            attempts += 1;
+            next = None;
+            stalled = None;
+        }
+    });
+}
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Frame {
+    Metrics {
+        version: u8,
+        decrypted: usize,
+        failures: usize,
+        events: usize,
+    },
+    Conversations {
+        version: u8,
+        id: String,
+        conversations: Vec<crate::database::LiveConversation>,
+    },
+    SendResult {
+        version: u8,
+        id: String,
+        state: String,
+        #[serde(rename = "providerId")]
+        provider_id: Option<String>,
+    },
     Heartbeat {
         version: u8,
     },
@@ -231,6 +433,9 @@ impl Frame {
     fn version(&self) -> u8 {
         match self {
             Self::Heartbeat { version }
+            | Self::Metrics { version, .. }
+            | Self::Conversations { version, .. }
+            | Self::SendResult { version, .. }
             | Self::Status { version, .. }
             | Self::Qr { version, .. }
             | Self::Checkpoint { version, .. }
@@ -272,9 +477,13 @@ async fn apply_frame(
     vault: &Arc<Mutex<Vault>>,
     state: &Arc<Mutex<ConnectionView>>,
     account: &mut Option<String>,
+    key: &str,
 ) -> Result<(), CoreError> {
     match &frame {
-        Frame::Checkpoint { id, .. } | Frame::Account { id, .. } | Frame::Messages { id, .. }
+        Frame::Checkpoint { id, .. }
+        | Frame::Account { id, .. }
+        | Frame::Messages { id, .. }
+        | Frame::Conversations { id, .. }
             if uuid::Uuid::parse_str(id).is_err() =>
         {
             return Err(CoreError::Protocol);
@@ -282,6 +491,46 @@ async fn apply_frame(
         _ => {}
     }
     let ack = match frame {
+        Frame::Metrics {
+            decrypted,
+            failures,
+            events,
+            ..
+        } => {
+            let mut view = state.lock().map_err(|_| CoreError::Storage)?;
+            view.decrypted = decrypted;
+            view.failures = failures;
+            view.encrypted_events = events;
+            None
+        }
+        Frame::Conversations {
+            id, conversations, ..
+        } => {
+            db.lock()
+                .map_err(|_| CoreError::Storage)?
+                .ingest_conversations(
+                    account.as_deref().ok_or(CoreError::Protocol)?,
+                    &conversations,
+                )?;
+            Some(id)
+        }
+        Frame::SendResult {
+            id,
+            state: result,
+            provider_id,
+            ..
+        } => {
+            if uuid::Uuid::parse_str(&id).is_err() {
+                return Err(CoreError::Protocol);
+            }
+            db.lock().map_err(|_| CoreError::Storage)?.settle_text(
+                account.as_deref().ok_or(CoreError::Protocol)?,
+                &id,
+                &result,
+                provider_id.as_deref(),
+            )?;
+            None
+        }
         Frame::Heartbeat { .. } => None,
         Frame::Status { phase, _code, .. } => {
             if ![
@@ -338,7 +587,7 @@ async fn apply_frame(
             vault
                 .lock()
                 .map_err(|_| CoreError::Vault)?
-                .checkpoint(KEY, revision, payload)?;
+                .checkpoint(key, revision, payload)?;
             let mut view = state.lock().map_err(|_| CoreError::Storage)?;
             view.qr = None;
             view.has_session = true;
@@ -353,7 +602,7 @@ async fn apply_frame(
             if vault
                 .lock()
                 .map_err(|_| CoreError::Vault)?
-                .revision(KEY)?
+                .revision(key)?
                 .is_none()
             {
                 return Err(CoreError::Protocol);
@@ -361,7 +610,11 @@ async fn apply_frame(
             *account = Some(
                 db.lock()
                     .map_err(|_| CoreError::Storage)?
-                    .live_account(&source_id, &display_name)?,
+                    .provider_account(
+                        state.lock().map_err(|_| CoreError::Storage)?.platform,
+                        &source_id,
+                        &display_name,
+                    )?,
             );
             state.lock().map_err(|_| CoreError::Storage)?.display_name = Some(display_name);
             Some(id)
@@ -456,6 +709,35 @@ mod actor_tests {
         assert_eq!(snapshot.conversations.len(), 1);
         let cid = &snapshot.conversations[0].id;
         assert_eq!(db.lock().unwrap().messages(cid).unwrap().len(), 2);
+        let send_id = db
+            .lock()
+            .unwrap()
+            .queue_text(
+                crate::domain::DraftInput {
+                    version: 1,
+                    conversation_id: cid.clone(),
+                    body: "Offline outbox test".into(),
+                },
+                &uuid::Uuid::new_v4().to_string(),
+            )
+            .unwrap();
+        timeout(Duration::from_secs(5), async {
+            loop {
+                if db
+                    .lock()
+                    .unwrap()
+                    .outbox(cid)
+                    .unwrap()
+                    .iter()
+                    .any(|item| item.id == send_id && item.state == "accepted")
+                {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
+        })
+        .await
+        .unwrap();
         manager.stop(true, &vault).await.unwrap();
         assert_eq!(vault.lock().unwrap().revision(KEY).unwrap(), None);
         assert_eq!(db.lock().unwrap().messages(cid).unwrap().len(), 2);

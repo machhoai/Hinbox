@@ -22,14 +22,23 @@ import (
 )
 
 var outputLock sync.Mutex
+var productOutput func(any)
 
 func emit(value any) {
+	if productOutput != nil {
+		productOutput(value)
+		return
+	}
 	outputLock.Lock()
 	defer outputLock.Unlock()
 	_ = json.NewEncoder(os.Stdout).Encode(value)
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "--g2" {
+		runProduct()
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "--self-check" {
 		emit(map[string]any{"event": "self_check", "status": "passed", "matrixRequiredForLoadMessagesPage": false,
 			"e2eeTested": false, "networkUsed": false})

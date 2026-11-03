@@ -1,5 +1,9 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { ConnectionPanel } from "./components/ConnectionPanel";
+import { MessengerPanel } from "./components/MessengerPanel";
+import { NotificationSettings } from "./components/NotificationSettings";
+import { RecoveryCheck } from "./components/RecoveryCheck";
+import { listen } from "@tauri-apps/api/event";
 import type { Connection } from "./contracts";
 import { useCallback, useEffect, useState } from "react";
 import {
@@ -25,7 +29,13 @@ import type { Snapshot, Diagnostics } from "./contracts";
 
 export default function App() {
   const theme = useThemePreference();
+  const [unreadOnly, setUnreadOnly] = useState(false);
   const [connection, setConnection] = useState<Connection | null>(null);
+  const [messenger, setMessenger] = useState<Connection | null>(null);
+  const messengerChanged = useCallback(
+    (value: Connection) => setMessenger(value),
+    [],
+  );
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null),
     [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -61,6 +71,22 @@ export default function App() {
   }
   const onError = useCallback((message: string) => setError(message), []);
   useEffect(() => {
+    if (!isTauri()) return;
+    let active = true;
+    const pending = listen<string>("open-conversation", (event) => {
+      if (!active) return;
+      setPreview(false);
+      setShowSystem(false);
+      useUI.getState().setFilter("all");
+      useUI.getState().setQuery("");
+      useUI.getState().select(event.payload);
+    });
+    return () => {
+      active = false;
+      void pending.then((unlisten) => unlisten()).catch(() => {});
+    };
+  }, []);
+  useEffect(() => {
     let active = true;
     api
       .snapshot()
@@ -80,13 +106,16 @@ export default function App() {
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
       try {
-        const [value, snapshot] = await Promise.all([
+        const [value, snapshot, messengerValue] = await Promise.allSettled([
           api.connection(),
           api.snapshot(),
+          api.messengerConnection(),
         ]);
         if (active) {
-          setConnection(value);
-          setSnapshot(snapshot);
+          if (value.status === "fulfilled") setConnection(value.value);
+          if (snapshot.status === "fulfilled") setSnapshot(snapshot.value);
+          if (messengerValue.status === "fulfilled")
+            setMessenger(messengerValue.value);
         }
       } catch {
         /* Explicit connect actions show errors; a transient polling failure does not erase cached data. */
@@ -139,6 +168,7 @@ export default function App() {
     .filter(
       (c) =>
         (filter === "all" || filter === c.platform) &&
+        (!unreadOnly || c.unread > 0) &&
         c.title.toLocaleLowerCase("vi").includes(query.toLocaleLowerCase("vi")),
     )
     .sort(
@@ -148,6 +178,9 @@ export default function App() {
     );
   const current =
     list.find((c) => c.id === (preview ? previewId : selected)) ?? list[0];
+  useEffect(() => {
+    if (!preview && current && selected === null) select(current.id);
+  }, [preview, current, selected, select]);
   return (
     <main className="flex h-dvh min-h-[640px] flex-col overflow-hidden bg-[var(--surface)] text-[var(--ink)]">
       <WindowTitleBar onError={onError} />
@@ -223,6 +256,14 @@ export default function App() {
                 setShowSystem(false);
               }}
             />
+            <button
+              type="button"
+              aria-pressed={unreadOnly}
+              onClick={() => setUnreadOnly(!unreadOnly)}
+              className="mb-2 rounded-xl bg-[var(--selected)] px-3 py-2 text-left text-sm text-[var(--ink)]"
+            >
+              {unreadOnly ? "Đang lọc: chưa đọc" : "Chỉ hiện chưa đọc"}
+            </button>
             <div className="min-h-0 flex-1 space-y-1 overflow-y-auto">
               {list.map((c) => (
                 <ConversationRow
@@ -308,6 +349,19 @@ export default function App() {
                   onChange={connectionChanged}
                   onError={onError}
                 />
+                <MessengerPanel
+                  connection={messenger}
+                  onChange={messengerChanged}
+                  onError={onError}
+                />
+                <NotificationSettings onError={onError} />
+                <RecoveryCheck
+                  ready={
+                    connection?.phase === "connected" &&
+                    messenger?.phase === "connected"
+                  }
+                  onError={onError}
+                />
                 <p className="mt-3 text-sm leading-7 text-[var(--ink-muted)]">
                   {connection?.phase === "connected"
                     ? "Zalo đang kết nối. Các kiểm tra bên dưới vẫn chỉ dùng connector mẫu ngoại tuyến, không kiểm tra provider thật."
@@ -347,6 +401,13 @@ export default function App() {
               <ConversationPane
                 key={`${preview}-${current.id}`}
                 conversation={current}
+                canSend={
+                  !preview &&
+                  !current.fixture &&
+                  (current.platform === "zalo"
+                    ? connection?.phase === "connected"
+                    : messenger?.phase === "connected")
+                }
                 preview={preview}
                 onError={onError}
                 infoOpen={infoOpen}

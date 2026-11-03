@@ -2,6 +2,30 @@ import { EventEmitter } from "node:events";
 import { bootstrapHistory } from "../../connectors/zalo/history.mjs";
 import test from "node:test";
 import assert from "node:assert/strict";
+test("history follows source cursors and stops repeated pages at a bounded limit", () => {
+  const listener = new EventEmitter(),
+    requests = [],
+    states = [];
+  listener.requestOldMessages = (type, cursor) => requests.push([type, cursor]);
+  const stop = bootstrapHistory(listener, (state) => states.push(state), {
+    maxPages: 2,
+  });
+  listener.emit("cipher_key", "private");
+  listener.emit(
+    "old_messages",
+    [{ data: { msgId: "99" } }, { data: { msgId: "98" } }],
+    0,
+  );
+  assert.deepEqual(requests, [
+    [0, undefined],
+    [0, "98"],
+  ]);
+  listener.emit("old_messages", [{ data: { msgId: "98" } }], 0);
+  listener.emit("old_messages", [], 1);
+  assert.equal(states.at(-1), "partial");
+  assert.equal(requests.length, 3);
+  stop();
+});
 test("history waits for cipher key and serializes user/group requests", () => {
   const listener = new EventEmitter(),
     requests = [],

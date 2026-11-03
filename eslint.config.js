@@ -34,6 +34,8 @@ export default tseslint.config(
     files: [
       "connectors/fixture/*.mjs",
       "connectors/zalo/*.mjs",
+      "connectors/messenger/*.mjs",
+      "connectors/protocol/*.mjs",
       "tests/g2/*.mjs",
       "scripts/g1/*.mjs",
       "scripts/design/*.mjs",

@@ -2,13 +2,18 @@
 export function bootstrapHistory(
   listener,
   onState,
-  { userType = 0, groupType = 1, timeoutMs = 20000 } = {},
+  { userType = 0, groupType = 1, timeoutMs = 20000, maxPages = 5 } = {},
 ) {
   let stage = "key",
     timer;
-  const request = (type) => {
+  const cursors = new Map(),
+    pages = new Map();
+  let limited = false;
+  const request = (type, cursor) => {
     clearTimeout(timer);
-    listener.requestOldMessages(type);
+    pages.set(type, (pages.get(type) ?? 0) + 1);
+    if (cursor === undefined) listener.requestOldMessages(type);
+    else listener.requestOldMessages(type, cursor);
     timer = setTimeout(() => {
       if (stage === "user") {
         stage = "group";
@@ -30,13 +35,34 @@ export function bootstrapHistory(
   const old = (_messages, type) => {
     if (stage === "done" || stage === "key") return;
     batches.add(type);
+    if (
+      (stage === "user" && type !== userType) ||
+      (stage === "group" && type !== groupType)
+    )
+      return;
+    const ids = _messages
+      .map((message) => String(message?.data?.msgId ?? ""))
+      .filter((id) => /^\d{1,128}$/.test(id));
+    const cursor = ids.length
+      ? ids.reduce((a, b) => (BigInt(a) < BigInt(b) ? a : b))
+      : null;
+    if (
+      cursor &&
+      cursors.get(type) !== cursor &&
+      (pages.get(type) ?? 0) < maxPages
+    ) {
+      cursors.set(type, cursor);
+      request(type, cursor);
+      return;
+    }
+    if (cursor) limited = true;
     if (stage === "user" && type === userType) {
       stage = "group";
       request(groupType);
     } else if (stage === "group" && type === groupType) {
       stage = "done";
       clearTimeout(timer);
-      onState(batches.has(userType) ? "ready" : "partial");
+      onState(batches.has(userType) && !limited ? "ready" : "partial");
     }
   };
   listener.on("cipher_key", key);

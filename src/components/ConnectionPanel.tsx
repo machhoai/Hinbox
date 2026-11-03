@@ -44,8 +44,8 @@ export function ConnectionPanel({
     >
       <h2 className="text-base font-semibold">Tài khoản · G2</h2>
       <p className="mt-2 text-xs leading-6 text-[var(--ink-muted)]">
-        Đợt đầu: đăng nhập và nhận tin Zalo vào hộp thư. Chưa bật gửi tin thật.
-        Messenger sẽ được tích hợp ở bước tiếp theo.
+        Đăng nhập Zalo để nhận và gửi tin nhắn văn bản trong hộp thư. Kết nối
+        Messenger ở mục bên dưới.
       </p>
       <div className="mt-4 rounded-xl bg-[var(--surface-raised)] p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">

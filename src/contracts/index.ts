@@ -43,12 +43,27 @@ export const DiagnosticsSchema = z
   .strict();
 export type Conversation = z.infer<typeof ConversationSchema>;
 export type Message = z.infer<typeof MessageSchema>;
+export const OutboxSchema = z.array(
+  z
+    .object({
+      id: z.string().uuid(),
+      body: z.string(),
+      state: z.enum(["queued", "sending", "accepted", "failed", "unknown"]),
+      providerId: z.string().nullable(),
+      echoed: z.boolean(),
+    })
+    .strict(),
+);
+export type OutboxItem = z.infer<typeof OutboxSchema>[number];
 export type Snapshot = z.infer<typeof SnapshotSchema>;
 export type Diagnostics = z.infer<typeof DiagnosticsSchema>;
 export const ConnectionSchema = z
   .object({
+    decrypted: z.number().int().nonnegative().optional(),
+    failures: z.number().int().nonnegative().optional(),
+    encryptedEvents: z.number().int().nonnegative().optional(),
     version: z.literal(2),
-    platform: z.literal("zalo"),
+    platform: z.enum(["zalo", "messenger"]),
     phase: z.enum([
       "idle",
       "connecting",

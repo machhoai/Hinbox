@@ -3,9 +3,17 @@ use rusqlite::{Connection, params};
 use std::path::Path;
 
 pub struct Database {
-    connection: Connection,
+    pub(crate) connection: Connection,
+    pub notification_sink: Option<tokio::sync::mpsc::Sender<String>>,
 }
 impl Database {
+    pub fn history_reference(&self, id: &str, before: i64) -> Result<String, CoreError> {
+        use rusqlite::OptionalExtension;
+        Ok(self.connection.query_row("SELECT source_id FROM messages WHERE conversation_id=?1 AND source_time=?2 ORDER BY id LIMIT 1",params![id,before],|r|r.get(0)).optional()?.unwrap_or_default())
+    }
+    pub fn messenger_thread(&self, id: &str) -> Result<String, CoreError> {
+        self.connection.query_row("SELECT c.source_id FROM conversations c JOIN accounts a ON a.id=c.account_id JOIN session_references s ON s.account_id=a.id WHERE c.id=?1 AND a.platform='messenger' AND s.vault_key='messenger-primary' AND c.fixture=0",[id],|r|r.get(0)).map_err(Into::into)
+    }
     pub fn open(path: &Path) -> Result<Self, CoreError> {
         Self::initialize(Connection::open(path)?)
     }
@@ -28,7 +36,14 @@ impl Database {
             tx.execute_batch(include_str!("../migrations/002_live_ingest.sql"))?;
             tx.commit()?;
         }
-        Ok(Self { connection: c })
+        c.execute(
+            "UPDATE outbox SET state='unknown' WHERE state='sending'",
+            [],
+        )?;
+        Ok(Self {
+            connection: c,
+            notification_sink: None,
+        })
     }
     pub(crate) fn stored_version(&self) -> Result<i64, CoreError> {
         self.connection
@@ -65,12 +80,26 @@ impl Database {
         })
     }
     pub fn messages(&self, id: &str) -> Result<Vec<Message>, CoreError> {
+        self.message_page(id, None)
+    }
+    pub fn mark_read_local(&self, id: &str) -> Result<(), CoreError> {
+        if id.is_empty() || id.len() > 128 {
+            return Err(CoreError::Invalid);
+        }
+        self.connection
+            .execute("UPDATE conversations SET unread=0 WHERE id=?1", [id])?;
+        Ok(())
+    }
+    pub fn message_page(&self, id: &str, before: Option<&str>) -> Result<Vec<Message>, CoreError> {
         if id.len() > 128 {
             return Err(CoreError::Invalid);
         }
-        let mut query=self.connection.prepare("SELECT id,body,source_time,self_sent,content_type,fixture FROM (SELECT * FROM messages WHERE conversation_id=?1 ORDER BY source_time DESC,id DESC LIMIT 100) ORDER BY source_time,id")?;
+        if before.is_some_and(|cursor| cursor.len() > 128) {
+            return Err(CoreError::Invalid);
+        }
+        let mut query=self.connection.prepare("SELECT id,body,source_time,self_sent,content_type,fixture FROM (SELECT * FROM messages WHERE conversation_id=?1 AND (?2 IS NULL OR (source_time,id)<(SELECT source_time,id FROM messages WHERE conversation_id=?1 AND id=?2)) ORDER BY source_time DESC,id DESC LIMIT 100) ORDER BY source_time,id")?;
         Ok(query
-            .query_map([id], |r| {
+            .query_map(params![id, before], |r| {
                 Ok(Message {
                     id: r.get(0)?,
                     body: r.get(1)?,
@@ -221,8 +250,57 @@ pub struct LiveMessage {
     pub self_sent: bool,
     pub historical: bool,
 }
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct LiveConversation {
+    pub thread_id: String,
+    pub kind: String,
+    pub title: String,
+    #[serde(default)]
+    pub source_time: i64,
+    #[serde(default)]
+    pub preview: String,
+}
 impl Database {
+    pub fn ingest_conversations(
+        &mut self,
+        account: &str,
+        rows: &[LiveConversation],
+    ) -> Result<(), CoreError> {
+        if rows.len() > 2000
+            || rows.iter().any(|r| {
+                r.thread_id.is_empty()
+                    || r.thread_id.len() > 64
+                    || r.title.len() > 1024
+                    || r.source_time < 0
+                    || r.source_time > 9_007_199_254_740_991
+                    || r.preview.len() > 32000
+                    || !["user", "group"].contains(&r.kind.as_str())
+            })
+        {
+            return Err(CoreError::Protocol);
+        }
+        let tx = self.connection.transaction()?;
+        for r in rows {
+            tx.execute("INSERT INTO conversations(id,account_id,source_id,kind,title,updated_at,preview,fixture) VALUES(?1,?2,?3,?4,?5,?6,?7,0) ON CONFLICT(account_id,source_id,kind) DO UPDATE SET title=excluded.title,preview=CASE WHEN excluded.updated_at>updated_at THEN excluded.preview ELSE preview END,updated_at=MAX(updated_at,excluded.updated_at)",params![uuid::Uuid::new_v4().to_string(),account,r.thread_id,r.kind,r.title,r.source_time,r.preview])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+    #[cfg(test)]
     pub fn live_account(&self, source_id: &str, name: &str) -> Result<String, CoreError> {
+        self.provider_account("zalo", source_id, name)
+    }
+    pub fn provider_account(
+        &self,
+        platform: &str,
+        source_id: &str,
+        name: &str,
+    ) -> Result<String, CoreError> {
+        if !["zalo", "messenger"].contains(&platform) {
+            return Err(CoreError::Protocol);
+        }
+        let key = format!("{platform}-primary");
         if source_id.is_empty()
             || source_id.len() > 64
             || !source_id
@@ -234,17 +312,17 @@ impl Database {
         }
         let id = uuid::Uuid::new_v4().to_string();
         let tx = self.connection.unchecked_transaction()?;
-        tx.execute("INSERT INTO accounts(id,platform,source_id,display_name,fixture) VALUES(?1,'zalo',?2,?3,0) ON CONFLICT(platform,source_id) DO UPDATE SET display_name=excluded.display_name",params![id, source_id, name])?;
+        tx.execute("INSERT INTO accounts(id,platform,source_id,display_name,fixture) VALUES(?1,?4,?2,?3,0) ON CONFLICT(platform,source_id) DO UPDATE SET display_name=excluded.display_name",params![id, source_id, name,platform])?;
         let stored: String = tx.query_row(
-            "SELECT id FROM accounts WHERE platform='zalo' AND source_id=?1 AND fixture=0",
-            [source_id],
+            "SELECT id FROM accounts WHERE platform=?2 AND source_id=?1 AND fixture=0",
+            params![source_id, platform],
             |r| r.get(0),
         )?;
         tx.execute(
-            "DELETE FROM session_references WHERE vault_key='zalo-primary' AND account_id<>?1",
-            [&stored],
+            "DELETE FROM session_references WHERE vault_key=?2 AND account_id<>?1",
+            params![stored, key],
         )?;
-        tx.execute("INSERT INTO session_references(account_id,vault_key) VALUES(?1,'zalo-primary') ON CONFLICT(account_id) DO UPDATE SET vault_key=excluded.vault_key",[&stored])?;
+        tx.execute("INSERT INTO session_references(account_id,vault_key) VALUES(?1,?2) ON CONFLICT(account_id) DO UPDATE SET vault_key=excluded.vault_key",params![stored,key])?;
         tx.commit()?;
         Ok(stored)
     }
@@ -283,7 +361,7 @@ impl Database {
         }
         let tx = self.connection.transaction()?;
         let valid: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM accounts WHERE id=?1 AND platform='zalo' AND fixture=0)",
+            "SELECT EXISTS(SELECT 1 FROM accounts WHERE id=?1 AND platform IN ('zalo','messenger') AND fixture=0)",
             [account],
             |r| r.get(0),
         )?;
@@ -296,6 +374,7 @@ impl Database {
             return Ok(0);
         }
         let mut inserted = 0;
+        let mut notify = std::collections::BTreeSet::new();
         for m in messages {
             let new_id = uuid::Uuid::new_v4().to_string();
             tx.execute("INSERT INTO conversations(id,account_id,source_id,kind,title,fixture) VALUES(?1,?2,?3,?4,?5,0) ON CONFLICT(account_id,source_id,kind) DO UPDATE SET title=excluded.title",params![new_id,account,m.thread_id,m.kind,m.title])?;
@@ -307,18 +386,68 @@ impl Database {
             let mid = uuid::Uuid::new_v4().to_string();
             let changed=tx.execute("INSERT OR IGNORE INTO messages(id,conversation_id,source_id,body,content_type,source_time,received_time,updated_time,self_sent,fixture) VALUES(?1,?2,?3,?4,?5,?6,unixepoch()*1000,?6,?7,0)",params![mid,cid,m.source_id,m.body,m.content_type,m.source_time,m.self_sent])?;
             if changed > 0 {
+                if !m.self_sent && !m.historical {
+                    notify.insert(cid.clone());
+                }
                 inserted += 1;
                 tx.execute("UPDATE conversations SET preview=CASE WHEN ?2>=updated_at THEN ?3 ELSE preview END, updated_at=MAX(updated_at,?2), unread=unread+?4 WHERE id=?1",params![cid,m.source_time,m.body,i64::from(!m.self_sent && !m.historical)])?;
+            }
+            if m.historical {
+                tx.execute("INSERT INTO sync_cursors(account_id,scope,cursor) VALUES(?1,?2,?3) ON CONFLICT(account_id,scope) DO UPDATE SET cursor=CASE WHEN CAST(excluded.cursor AS INTEGER)<CAST(cursor AS INTEGER) THEN excluded.cursor ELSE cursor END",params![account,format!("history:{cid}"),m.source_time.to_string()])?;
             }
         }
         tx.execute("DELETE FROM live_ingest_receipts WHERE account_id=?1 AND committed_at < (unixepoch()-604800)*1000",[account])?;
         tx.commit()?;
+        if let Some(sink) = &self.notification_sink {
+            for cid in notify {
+                let _ = sink.try_send(cid);
+            }
+        }
         Ok(inserted)
     }
 }
 #[cfg(test)]
 mod live_tests {
     use super::*;
+    #[test]
+    fn two_platforms_keep_namespaces_and_notifications_follow_commit_only() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&temp.path().join("providers.db")).unwrap();
+        let zalo = db.provider_account("zalo", "42", "Same name").unwrap();
+        let messenger = db.provider_account("messenger", "42", "Same name").unwrap();
+        assert_ne!(zalo, messenger);
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        db.notification_sink = Some(tx);
+        let batch = uuid::Uuid::new_v4().to_string();
+        db.ingest_live(&messenger, &batch, &[message("new", 200, false, "user")])
+            .unwrap();
+        let notification = rx.try_recv().unwrap();
+        assert_eq!(db.messages(&notification).unwrap().len(), 1);
+        db.ingest_live(&messenger, &batch, &[message("new", 200, false, "user")])
+            .unwrap();
+        db.ingest_live(
+            &messenger,
+            &uuid::Uuid::new_v4().to_string(),
+            &[message("old", 100, true, "user")],
+        )
+        .unwrap();
+        assert!(rx.try_recv().is_err());
+        db.ingest_live(
+            &zalo,
+            &uuid::Uuid::new_v4().to_string(),
+            &[message("new", 200, false, "user")],
+        )
+        .unwrap();
+        assert_ne!(rx.try_recv().unwrap(), notification);
+        assert_eq!(db.snapshot().unwrap().conversations.len(), 2);
+        assert_eq!(
+            db.connection
+                .query_row("SELECT count(*) FROM session_references", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            2
+        );
+    }
     fn message(id: &str, time: i64, historical: bool, kind: &str) -> LiveMessage {
         LiveMessage {
             thread_id: "111".into(),
@@ -331,6 +460,45 @@ mod live_tests {
             self_sent: false,
             historical,
         }
+    }
+    #[test]
+    fn paging_ties_and_local_read_survive_replay_and_restart() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("paging.db");
+        let mut db = Database::open(&path).unwrap();
+        let account = db.live_account("42", "A").unwrap();
+        let records: Vec<_> = (0..205)
+            .map(|i| message(&format!("m{i:03}"), 200, false, "user"))
+            .collect();
+        for chunk in records.chunks(25) {
+            db.ingest_live(&account, &uuid::Uuid::new_v4().to_string(), chunk)
+                .unwrap();
+        }
+        let id = db.snapshot().unwrap().conversations[0].id.clone();
+        let latest = db.messages(&id).unwrap();
+        let older = db.message_page(&id, Some(&latest[0].id)).unwrap();
+        let oldest = db.message_page(&id, Some(&older[0].id)).unwrap();
+        assert_eq!((latest.len(), older.len(), oldest.len()), (100, 100, 5));
+        let unique: std::collections::HashSet<_> = latest
+            .iter()
+            .chain(&older)
+            .chain(&oldest)
+            .map(|m| &m.id)
+            .collect();
+        assert_eq!(unique.len(), 205);
+        assert!(
+            db.message_page("other-account", Some(&latest[0].id))
+                .unwrap()
+                .is_empty()
+        );
+        db.mark_read_local(&id).unwrap();
+        db.ingest_live(&account, &uuid::Uuid::new_v4().to_string(), &records[..1])
+            .unwrap();
+        assert_eq!(db.snapshot().unwrap().conversations[0].unread, 0);
+        drop(db);
+        let db = Database::open(&path).unwrap();
+        assert_eq!(db.snapshot().unwrap().conversations[0].unread, 0);
+        assert_eq!(db.message_page(&id, Some(&older[0].id)).unwrap().len(), 5);
     }
     #[test]
     fn replay_history_and_account_namespaces_are_durable() {

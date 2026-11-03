@@ -17,9 +17,9 @@
     "build": "node scripts/design/tokens.mjs && tsc --noEmit && vite build",
     "tauri": "tauri",
     "desktop": "tauri dev",
-    "lint": "eslint src vite.config.ts eslint.config.js connectors/fixture connectors/zalo tests/g2 scripts/g1 scripts/design",
-    "format": "prettier --write src vite.config.ts eslint.config.js index.html src-tauri/tauri.conf.json src-tauri/capabilities/main.json connectors/fixture connectors/zalo tests/g2 scripts/g1 scripts/design",
-    "format:check": "prettier --check src vite.config.ts eslint.config.js index.html src-tauri/tauri.conf.json src-tauri/capabilities/main.json connectors/fixture connectors/zalo tests/g2 scripts/g1 scripts/design",
+    "lint": "eslint src vite.config.ts eslint.config.js connectors/fixture connectors/zalo connectors/messenger connectors/protocol tests/g2 scripts/g1 scripts/design",
+    "format": "prettier --write src vite.config.ts eslint.config.js index.html src-tauri/tauri.conf.json src-tauri/capabilities/main.json connectors/fixture connectors/zalo connectors/messenger connectors/protocol tests/g2 scripts/g1 scripts/design",
+    "format:check": "prettier --check src vite.config.ts eslint.config.js index.html src-tauri/tauri.conf.json src-tauri/capabilities/main.json connectors/fixture connectors/zalo connectors/messenger connectors/protocol tests/g2 scripts/g1 scripts/design",
     "test:ui": "vitest run",
     "check": "pnpm lint && pnpm build && pnpm test:ui && pnpm test && pnpm test:g2",
     "g1:check": "powershell -ExecutionPolicy Bypass -File scripts/g1/check.ps1",
@@ -30,11 +30,13 @@
     "design:check": "node .agents/skills/claude-design-system/scripts/artifact.mjs check designs/unified-inbox-glass",
     "design:open": "node .agents/skills/claude-design-system/scripts/artifact.mjs open designs/unified-inbox-glass",
     "test:g2": "node --test tests/g2/*.test.mjs",
-    "g2:check": "powershell -ExecutionPolicy Bypass -File scripts/g2/check.ps1"
+    "g2:check": "powershell -ExecutionPolicy Bypass -File scripts/g2/check.ps1",
+    "g2:messenger": "powershell -ExecutionPolicy Bypass -File scripts/g2/messenger-build.ps1"
   },
   "dependencies": {
     "@fontsource-variable/manrope": "5.3.0",
     "@tauri-apps/api": "2.12.4",
+    "@tauri-apps/plugin-notification": "2.8.0",
     "ionicons": "8.1.0",
     "lucide-react": "1.66.0",
     "playwright-core": "1.64.1",
@@ -70,10 +72,5 @@
     "typescript-eslint": "8.72.1",
     "vite": "8.3.5",
     "vitest": "5.0.5"
-  },
-  "pnpm": {
-    "ignoredBuiltDependencies": [
-      "esbuild"
-    ]
   }
 }

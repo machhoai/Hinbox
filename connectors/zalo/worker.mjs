@@ -1,8 +1,12 @@
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { Zalo, LoginQRCallbackEventType } from "zca-js";
-import { bootstrapHistory } from "./history.mjs";
+import { startListener } from "./listener.mjs";
 import { normalizeZaloMessage } from "./normalize.mjs";
+import { sendText } from "./send.mjs";
+import { FaultAgent } from "../protocol/network.mjs";
+const network = new FaultAgent();
+let terminalDuringTest = false;
 // stdout is exclusively the private host protocol. Never forward provider logs.
 for (const method of ["log", "info", "debug", "warn", "error"])
   console[method] = () => {};
@@ -96,6 +100,8 @@ async function start(params) {
   started = true;
   revision = params.revision ?? 0;
   const zalo = new Zalo({
+    agent: network,
+    polyfill: network.fetch.bind(network),
     logging: false,
     checkUpdate: false,
     selfListen: true,
@@ -142,20 +148,10 @@ async function start(params) {
   await cacheNames();
   api.listener.on("message", (message) => ingest([message], false));
   api.listener.on("old_messages", (messages) => ingest(messages, true));
-  let socketConnected = false;
-  bootstrapHistory(api.listener, (history) =>
-    status(socketConnected ? "connected" : "connecting", `history_${history}`),
-  );
-  api.listener.on("connected", () => {
-    socketConnected = true;
-    status("connected", "history_waiting");
+  startListener(api.listener, status, () => {
+    if (network.offline) terminalDuringTest = true;
+    else fail();
   });
-  api.listener.on("disconnected", () => {
-    status("disconnected", "network_disconnected");
-    setTimeout(() => process.exit(1), 100);
-  });
-  api.listener.on("error", fail);
-  api.listener.start({ retryOnClose: false });
 }
 const heartbeat = setInterval(() => write({ kind: "heartbeat" }), 10000);
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -171,6 +167,20 @@ input.on("line", (line) => {
         item.resolve();
       }
     } else if (frame.kind === "start") void start(frame).catch(fail);
+    else if (frame.kind === "network_test") {
+      if (!api || network.offline) throw Error("NOT_CONNECTED");
+      terminalDuringTest = false;
+      network.setOffline(true);
+      status("connecting");
+      setTimeout(() => {
+        network.setOffline(false);
+        if (terminalDuringTest) {
+          terminalDuringTest = false;
+          api.listener.start({ retryOnClose: true });
+        }
+      }, 45000);
+    } else if (frame.kind === "send_text")
+      void sendText(api, frame).then(write).catch(fail);
     else if (frame.kind === "stop") {
       stopped = true;
       clearInterval(heartbeat);

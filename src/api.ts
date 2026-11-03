@@ -5,7 +5,10 @@ import {
   MessageSchema,
   DiagnosticsSchema,
   ConnectionSchema,
+  OutboxSchema,
 } from "./contracts";
+// Keep writes ordered even if a conversation pane unmounts and opens again.
+const draftWrites = new Map<string, Promise<void>>();
 
 function requireDesktop() {
   if (!isTauri())
@@ -14,6 +17,63 @@ function requireDesktop() {
     );
 }
 export const api = {
+  async testRecovery(platform: "zalo" | "messenger") {
+    await invoke("test_connection_recovery", { version: 1, platform });
+  },
+  async notificationsEnabled() {
+    requireDesktop();
+    return z.boolean().parse(await invoke("get_notifications", { version: 1 }));
+  },
+  async setNotifications(enabled: boolean) {
+    requireDesktop();
+    await invoke("set_notifications", { version: 1, enabled });
+  },
+  async fetchMessengerHistory(conversationId: string, before: number) {
+    await invoke("fetch_messenger_history", {
+      version: 1,
+      conversationId,
+      before,
+    });
+  },
+  async messengerConnection() {
+    requireDesktop();
+    return ConnectionSchema.parse(
+      await invoke("get_messenger_connection", { version: 1 }),
+    );
+  },
+  async connectMessenger() {
+    requireDesktop();
+    return ConnectionSchema.parse(
+      await invoke("connect_messenger", { version: 1 }),
+    );
+  },
+  async disconnectMessenger(forget = false) {
+    requireDesktop();
+    return ConnectionSchema.parse(
+      await invoke("disconnect_messenger", { version: 1, forget }),
+    );
+  },
+  async restoreMessengerHistory(pin: string) {
+    requireDesktop();
+    await invoke("restore_messenger_history", { version: 1, pin });
+  },
+  async outbox(conversationId: string) {
+    return OutboxSchema.parse(
+      await invoke("get_outbox", { version: 1, conversationId }),
+    );
+  },
+  async queueText(conversationId: string, body: string, clientId: string) {
+    await draftWrites.get(conversationId)?.catch(() => {});
+    return z
+      .string()
+      .uuid()
+      .parse(
+        await invoke("queue_text", {
+          input: { version: 1, conversationId, body },
+          clientId,
+        }),
+      );
+  },
   async connection() {
     requireDesktop();
     return ConnectionSchema.parse(
@@ -44,12 +104,39 @@ export const api = {
       .parse(await invoke("get_messages", { version: 1, conversationId }));
   },
   async draft(conversationId: string) {
+    await draftWrites.get(conversationId)?.catch(() => {});
     return z
       .string()
       .parse(await invoke("get_draft", { version: 1, conversationId }));
   },
+  async messagePage(conversationId: string, before: string) {
+    return z.array(MessageSchema).parse(
+      await invoke("get_message_page", {
+        version: 1,
+        conversationId,
+        before,
+      }),
+    );
+  },
+  async markReadLocal(conversationId: string) {
+    await invoke("mark_read_local", { version: 1, conversationId });
+  },
   async saveDraft(conversationId: string, body: string) {
-    await invoke("save_draft", { input: { version: 1, conversationId, body } });
+    const previous = draftWrites.get(conversationId) ?? Promise.resolve();
+    const pending = previous
+      .catch(() => {})
+      .then(() =>
+        invoke<void>("save_draft", {
+          input: { version: 1, conversationId, body },
+        }),
+      );
+    draftWrites.set(conversationId, pending);
+    try {
+      await pending;
+    } finally {
+      if (draftWrites.get(conversationId) === pending)
+        draftWrites.delete(conversationId);
+    }
   },
   async diagnostics() {
     requireDesktop();
