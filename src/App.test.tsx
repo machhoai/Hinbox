@@ -1,0 +1,190 @@
+import {
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  cleanup,
+} from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import App from "./App";
+import { useUI } from "./store";
+const calls = vi.hoisted(() => ({
+  snapshot: vi.fn(),
+  fixture: vi.fn(),
+  messages: vi.fn(),
+  draft: vi.fn(),
+  saveDraft: vi.fn(),
+  diagnostics: vi.fn(),
+}));
+vi.mock("./api", () => ({ api: calls, errorText: () => "Lỗi thử nghiệm" }));
+const conversation = {
+  id: "fixture-one",
+  platform: "messenger" as const,
+  title: "An · mẫu",
+  preview: "Nội dung mẫu",
+  updatedAt: 1793667960000,
+  unread: 0,
+  kind: "user" as const,
+  fixture: true,
+};
+const empty = {
+  version: 1,
+  schemaVersion: 1,
+  conversations: [],
+  storageMode: "sqlite_plaintext_dpapi_secrets",
+  fixtureCount: 0,
+};
+beforeEach(() => {
+  vi.resetAllMocks();
+  localStorage.removeItem("unified-inbox.pinned.v1");
+  useUI.setState({ selected: null, filter: "all", query: "" });
+  calls.snapshot.mockResolvedValue(empty);
+  calls.fixture.mockResolvedValue({
+    ...empty,
+    conversations: [conversation],
+    fixtureCount: 1,
+  });
+  calls.messages.mockResolvedValue([
+    {
+      id: "m1",
+      body: "<script>Không thực thi</script>",
+      sourceTime: 1793667960000,
+      selfSent: false,
+      contentType: "text",
+      fixture: true,
+    },
+  ]);
+  calls.draft.mockResolvedValue("");
+  calls.saveDraft.mockResolvedValue(undefined);
+});
+afterEach(cleanup);
+it("switches light/dark themes and remembers the preference after remount", async () => {
+  const first = render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Nền tối" }));
+  expect(document.documentElement).toHaveAttribute("data-theme", "dark");
+  expect(localStorage.getItem("unified-inbox.theme.v1")).toBe("dark");
+  first.unmount();
+  render(<App />);
+  expect(screen.getByRole("button", { name: "Nền tối" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Nền sáng" }));
+  expect(document.documentElement).toHaveAttribute("data-theme", "light");
+  fireEvent.click(screen.getByRole("button", { name: "Theo hệ thống" }));
+  expect(localStorage.getItem("unified-inbox.theme.v1")).toBe("system");
+});
+it("loads explicit fixtures, renders messages as text and saves a draft to the selected conversation", async () => {
+  render(<App />);
+  fireEvent.click(
+    screen.getByRole("button", { name: /Khám phá với dữ liệu mẫu/ }),
+  );
+  fireEvent.click(await screen.findByRole("button", { name: /^An · mẫu/ }));
+  expect(
+    await screen.findByText("<script>Không thực thi</script>"),
+  ).toBeInTheDocument();
+  const input = await screen.findByLabelText("Bản nháp riêng cho hội thoại");
+  await waitFor(() => expect(input).toBeEnabled());
+  fireEvent.change(input, { target: { value: "Nháp riêng" } });
+  fireEvent.click(screen.getByRole("button", { name: "Lưu nháp" }));
+  await waitFor(() =>
+    expect(calls.saveDraft).toHaveBeenCalledWith("fixture-one", "Nháp riêng"),
+  );
+  expect(screen.getByRole("button", { name: "Gửi" })).toBeDisabled();
+});
+it("labels diagnostics as offline and renders the native result", async () => {
+  calls.diagnostics.mockResolvedValue({
+    version: 1,
+    fixture: true,
+    heartbeat: true,
+    checkpoint: true,
+    vaultLargeBlob: true,
+    shutdown: true,
+    providerConnected: false,
+  });
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Hệ thống" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Chạy kiểm tra hệ thống" }),
+  );
+  expect(
+    await screen.findByText(/Checkpoint đã lưu trước ACK/),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/chưa kết nối Messenger hoặc Zalo/),
+  ).toBeInTheDocument();
+});
+
+it("keeps the visual preview isolated from native drafts and toggles conversation details", async () => {
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Xem bản mẫu" }));
+  const input = await screen.findByLabelText("Bản nháp riêng cho hội thoại");
+  await waitFor(() => expect(input).toBeEnabled());
+  fireEvent.change(input, { target: { value: "Nháp trong preview" } });
+  fireEvent.click(screen.getByRole("button", { name: "Lưu nháp" }));
+  await screen.findByText("Đã giữ nháp trong bản xem mẫu");
+  expect(calls.saveDraft).not.toHaveBeenCalled();
+  expect(calls.messages).not.toHaveBeenCalled();
+  const toggle = screen.getByRole("button", {
+    name: "Thông tin hội thoại",
+  });
+  if (toggle.getAttribute("aria-expanded") === "true") fireEvent.click(toggle);
+  expect(
+    screen.queryByRole("complementary", { name: "Thông tin hội thoại" }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(toggle);
+  expect(
+    screen.getAllByRole("complementary", { name: "Thông tin hội thoại" })
+      .length,
+  ).toBeGreaterThan(0);
+  fireEvent.click(screen.getByRole("button", { name: "Về dữ liệu ứng dụng" }));
+  expect(
+    screen.queryByLabelText("Bản nháp riêng cho hội thoại"),
+  ).not.toBeInTheDocument();
+});
+
+it("persists pinning without invoking a provider or saving a draft", async () => {
+  calls.snapshot.mockResolvedValue({
+    ...empty,
+    conversations: [conversation],
+    fixtureCount: 1,
+  });
+  const first = render(<App />);
+  fireEvent.click(
+    await screen.findByRole("button", { name: "Ghim hội thoại An · mẫu" }),
+  );
+  expect(
+    screen.getByRole("button", { name: "Bỏ ghim hội thoại An · mẫu" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  expect(
+    JSON.parse(localStorage.getItem("unified-inbox.pinned.v1") ?? "[]"),
+  ).toContain("fixture-one");
+  first.unmount();
+  render(<App />);
+  expect(
+    await screen.findByRole("button", { name: "Bỏ ghim hội thoại An · mẫu" }),
+  ).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(
+    screen.getByRole("button", { name: "Bỏ ghim hội thoại An · mẫu" }),
+  );
+  expect(
+    JSON.parse(localStorage.getItem("unified-inbox.pinned.v1") ?? "[]"),
+  ).not.toContain("fixture-one");
+  expect(calls.saveDraft).not.toHaveBeenCalled();
+});
+
+it("keeps the correct sender when searching preview history", async () => {
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Xem bản mẫu" }));
+  await screen.findByText(/Bản thiết kế mới đã được thống nhất/);
+  fireEvent.click(
+    screen.getByRole("button", { name: "Tìm kiếm trong tin nhắn" }),
+  );
+  fireEvent.change(
+    screen.getByRole("textbox", { name: "Tìm trong lịch sử đã tải" }),
+    { target: { value: "thống nhất" } },
+  );
+  const body = await screen.findByText(/Bản thiết kế mới đã được thống nhất/);
+  expect(body.closest("article")).toHaveTextContent("Hoàng An");
+  expect(body.closest("article")).not.toHaveTextContent("Thảo Linh");
+});

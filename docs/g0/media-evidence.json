@@ -1,0 +1,1502 @@
+{
+  "generatedAt": "2026-11-03T02:33:27.446Z",
+  "scope": "Small media fixtures in three authorized conversations; not full media/product parity",
+  "gate": "partial_verified",
+  "summary": {
+    "messenger_user": {
+      "outbound": {
+        "image": {
+          "accepted": true,
+          "userConfirmed": true,
+          "matchingDownload": true
+        },
+        "file": {
+          "accepted": true,
+          "userConfirmed": true,
+          "matchingDownload": true
+        },
+        "document": {
+          "accepted": true,
+          "userConfirmed": true,
+          "matchingDownload": true
+        },
+        "video": {
+          "accepted": true,
+          "userConfirmed": true,
+          "matchingDownload": true
+        },
+        "audio": {
+          "accepted": true,
+          "userConfirmed": true,
+          "matchingDownload": true
+        }
+      },
+      "inbound": {
+        "image": {
+          "downloadedFromPeer": true
+        },
+        "file": {
+          "downloadedFromPeer": false
+        },
+        "video": {
+          "downloadedFromPeer": false
+        },
+        "audio": {
+          "downloadedFromPeer": false
+        }
+      },
+      "passed": false
+    },
+    "messenger_group": {
+      "outbound": {
+        "image": {
+          "accepted": true,
+          "userConfirmed": true,
+          "matchingDownload": false
+        },
+        "file": {
+          "accepted": true,
+          "userConfirmed": true,
+          "matchingDownload": true
+        },
+        "document": {
+          "accepted": true,
+          "userConfirmed": true,
+          "matchingDownload": true
+        },
+        "video": {
+          "accepted": true,
+          "userConfirmed": true,
+          "matchingDownload": false
+        },
+        "audio": {
+          "accepted": true,
+          "userConfirmed": true,
+          "matchingDownload": true
+        }
+      },
+      "inbound": {
+        "image": {
+          "downloadedFromPeer": true
+        },
+        "file": {
+          "downloadedFromPeer": true
+        },
+        "video": {
+          "downloadedFromPeer": true
+        },
+        "audio": {
+          "downloadedFromPeer": false
+        }
+      },
+      "passed": false
+    },
+    "zalo_user": {
+      "outbound": {
+        "image": {
+          "accepted": true,
+          "userConfirmed": false,
+          "matchingDownload": false
+        },
+        "file": {
+          "accepted": true,
+          "userConfirmed": true,
+          "matchingDownload": true
+        },
+        "document": {
+          "accepted": true,
+          "userConfirmed": true,
+          "matchingDownload": true
+        },
+        "video": {
+          "accepted": true,
+          "userConfirmed": true,
+          "matchingDownload": true
+        },
+        "audio": {
+          "accepted": true,
+          "userConfirmed": true,
+          "matchingDownload": true
+        }
+      },
+      "inbound": {
+        "image": {
+          "downloadedFromPeer": false
+        },
+        "file": {
+          "downloadedFromPeer": true
+        },
+        "video": {
+          "downloadedFromPeer": false
+        },
+        "audio": {
+          "downloadedFromPeer": false
+        }
+      },
+      "passed": false
+    }
+  },
+  "limitations": [
+    "No Zalo group media sends were authorized.",
+    "Albums, GIF/sticker send, large files, cancel/progress, expired URLs and media outage recovery remain separate tests.",
+    "A successful self echo/archive download does not prove receipt from another person.",
+    "Image/video transcoding can change SHA-256; matching file hashes are required only for unchanged originals.",
+    "Calls are deferred."
+  ],
+  "fixtures": [
+    {
+      "id": "image",
+      "mime": "image/png",
+      "bytes": 8962,
+      "sha256": "ea36ab3f0a3ac85ecf8ef28da56f050ee83d51f1dfb9e45eeeaea6b482ccaa06"
+    },
+    {
+      "id": "file",
+      "mime": "text/plain",
+      "bytes": 66,
+      "sha256": "1a41ce75aa0f2219b9d157d5d01dd64808e55b9eecadcce30916f67d4131005c"
+    },
+    {
+      "id": "document",
+      "mime": "application/pdf",
+      "bytes": 595,
+      "sha256": "f1d325cef0b6a04a8987a347d489bbe78db2130eedfcef198ac1681a1817faef"
+    },
+    {
+      "id": "video",
+      "mime": "video/mp4",
+      "bytes": 25330,
+      "sha256": "03e45510d7632c39dd450182bd8ba049f13ea26a4fb5185b56df1c37a7bf0aa3"
+    },
+    {
+      "id": "audio",
+      "mime": "audio/mp4",
+      "bytes": 18830,
+      "sha256": "1bb13a4951b6d5e9e1c28b21aeda2c51c86871965688fb36d73bd435af68d970"
+    }
+  ],
+  "attestations": {
+    "scope": "G0 media test 2026-11-03; calls deferred",
+    "authorizedTargets": [
+      "messenger_user",
+      "messenger_group",
+      "zalo_user"
+    ],
+    "zaloGroupExcluded": true,
+    "confirmation": {
+      "messenger_user": [
+        "image",
+        "file",
+        "document",
+        "video",
+        "audio"
+      ],
+      "messenger_group": [
+        "image",
+        "file",
+        "document",
+        "video",
+        "audio"
+      ],
+      "zalo_user": [
+        "file",
+        "document",
+        "video",
+        "audio"
+      ]
+    },
+    "notes": [
+      "User confirmed media displayed and worked; Zalo image was absent at that time.",
+      "User explicitly authorized one Zalo image retry after missing metadata reader was fixed.",
+      "User reported incoming samples were sent from other accounts/people.",
+      "User requested no further cooperation burden for Zalo; remaining peer media types are left unverified."
+    ],
+    "bindings": {
+      "da37722c-0bda-48f6-96ec-72fca03e36b8:t0a1ae4f46863": "messenger_user",
+      "da37722c-0bda-48f6-96ec-72fca03e36b8:o417fc35b4533": "messenger_group",
+      "0ae3b538-de7f-4258-bea2-75ee99d7597d:t08a71f61bb57": "messenger_user",
+      "0ae3b538-de7f-4258-bea2-75ee99d7597d:o92d625c548dc": "messenger_group",
+      "3fe39765-34ca-4276-9a51-5bf392516fc3:t1": "zalo_user",
+      "b1506f6e-3d12-4694-ae7c-230baef3bbd4:t1": "zalo_user",
+      "c43110ff-ef41-4421-b043-4c33d4b57889:t1": "zalo_user",
+      "ba4b6239-4a46-4e9a-aadf-6c0d2359e534:t1": "zalo_user"
+    }
+  },
+  "evidence": [
+    {
+      "time": "2026-11-03T02:18:37.543Z",
+      "runId": "3fe39765-34ca-4276-9a51-5bf392516fc3",
+      "platform": "zalo",
+      "event": "media.send",
+      "status": "unknown",
+      "fixture": "image",
+      "thread": "t1",
+      "kind": "user"
+    },
+    {
+      "time": "2026-11-03T02:18:40.193Z",
+      "runId": "da37722c-0bda-48f6-96ec-72fca03e36b8",
+      "platform": "messenger",
+      "event": "media.send",
+      "bytes": 8962,
+      "encrypted": true,
+      "fixture": "image",
+      "kind": "user",
+      "phase": "image",
+      "status": "accepted",
+      "thread": "t0a1ae4f46863"
+    },
+    {
+      "time": "2026-11-03T02:18:42.306Z",
+      "runId": "da37722c-0bda-48f6-96ec-72fca03e36b8",
+      "platform": "messenger",
+      "event": "media.received",
+      "encrypted": false,
+      "kind": "group",
+      "message": "m1",
+      "phase": "image",
+      "self": true,
+      "thread": "o417fc35b4533"
+    },
+    {
+      "time": "2026-11-03T02:18:42.311Z",
+      "runId": "da37722c-0bda-48f6-96ec-72fca03e36b8",
+      "platform": "messenger",
+      "event": "media.send",
+      "bytes": 8962,
+      "encrypted": false,
+      "fixture": "image",
+      "kind": "group",
+      "status": "accepted",
+      "thread": "o417fc35b4533"
+    },
+    {
+      "time": "2026-11-03T02:19:06.752Z",
+      "runId": "da37722c-0bda-48f6-96ec-72fca03e36b8",
+      "platform": "messenger",
+      "event": "media.send",
+      "bytes": 66,
+      "encrypted": true,
+      "fixture": "file",
+      "kind": "user",
+      "phase": "file",
+      "status": "accepted",
+      "thread": "t0a1ae4f46863"
+    },
+    {
+      "time": "2026-11-03T02:19:07.263Z",
+      "runId": "3fe39765-34ca-4276-9a51-5bf392516fc3",
+      "platform": "zalo",
+      "event": "media.send",
+      "status": "accepted",
+      "fixture": "file",
+      "thread": "t1",
+      "kind": "user",
+      "bytes": 66
+    },
+    {
+      "time": "2026-11-03T02:19:07.326Z",
+      "runId": "3fe39765-34ca-4276-9a51-5bf392516fc3",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "df745ee225f915d2abecacad",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "file",
+      "self": true
+    },
+    {
+      "time": "2026-11-03T02:19:07.332Z",
+      "runId": "3fe39765-34ca-4276-9a51-5bf392516fc3",
+      "platform": "zalo",
+      "event": "media.send",
+      "status": "accepted",
+      "fixture": "document",
+      "thread": "t1",
+      "kind": "user",
+      "bytes": 595
+    },
+    {
+      "time": "2026-11-03T02:19:07.347Z",
+      "runId": "3fe39765-34ca-4276-9a51-5bf392516fc3",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "4144cd6caf90e0ea4b60398d",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "file",
+      "self": true
+    },
+    {
+      "time": "2026-11-03T02:19:09.259Z",
+      "runId": "da37722c-0bda-48f6-96ec-72fca03e36b8",
+      "platform": "messenger",
+      "event": "media.received",
+      "encrypted": false,
+      "kind": "group",
+      "message": "m2",
+      "phase": "file",
+      "self": true,
+      "thread": "o417fc35b4533"
+    },
+    {
+      "time": "2026-11-03T02:19:09.529Z",
+      "runId": "da37722c-0bda-48f6-96ec-72fca03e36b8",
+      "platform": "messenger",
+      "event": "media.send",
+      "bytes": 66,
+      "encrypted": false,
+      "fixture": "file",
+      "kind": "group",
+      "status": "accepted",
+      "thread": "o417fc35b4533"
+    },
+    {
+      "time": "2026-11-03T02:19:10.132Z",
+      "runId": "da37722c-0bda-48f6-96ec-72fca03e36b8",
+      "platform": "messenger",
+      "event": "media.send",
+      "bytes": 595,
+      "encrypted": true,
+      "fixture": "document",
+      "kind": "user",
+      "phase": "file",
+      "status": "accepted",
+      "thread": "t0a1ae4f46863"
+    },
+    {
+      "time": "2026-11-03T02:19:12.716Z",
+      "runId": "da37722c-0bda-48f6-96ec-72fca03e36b8",
+      "platform": "messenger",
+      "event": "media.received",
+      "encrypted": false,
+      "kind": "group",
+      "message": "m3",
+      "phase": "file",
+      "self": true,
+      "thread": "o417fc35b4533"
+    },
+    {
+      "time": "2026-11-03T02:19:13.000Z",
+      "runId": "da37722c-0bda-48f6-96ec-72fca03e36b8",
+      "platform": "messenger",
+      "event": "media.send",
+      "bytes": 595,
+      "encrypted": false,
+      "fixture": "document",
+      "kind": "group",
+      "status": "accepted",
+      "thread": "o417fc35b4533"
+    },
+    {
+      "time": "2026-11-03T02:19:14.232Z",
+      "runId": "da37722c-0bda-48f6-96ec-72fca03e36b8",
+      "platform": "messenger",
+      "event": "media.send",
+      "bytes": 25330,
+      "encrypted": true,
+      "fixture": "video",
+      "kind": "user",
+      "phase": "video",
+      "status": "accepted",
+      "thread": "t0a1ae4f46863"
+    },
+    {
+      "time": "2026-11-03T02:19:19.140Z",
+      "runId": "3fe39765-34ca-4276-9a51-5bf392516fc3",
+      "platform": "zalo",
+      "event": "media.download",
+      "status": "failed",
+      "message": "df745ee225f915d2abecacad",
+      "thread": "t1"
+    },
+    {
+      "time": "2026-11-03T02:19:19.140Z",
+      "runId": "3fe39765-34ca-4276-9a51-5bf392516fc3",
+      "platform": "zalo",
+      "event": "media.download",
+      "status": "failed",
+      "message": "4144cd6caf90e0ea4b60398d",
+      "thread": "t1"
+    },
+    {
+      "time": "2026-11-03T02:19:19.708Z",
+      "runId": "da37722c-0bda-48f6-96ec-72fca03e36b8",
+      "platform": "messenger",
+      "event": "media.received",
+      "encrypted": false,
+      "kind": "group",
+      "message": "m4",
+      "phase": "video",
+      "self": true,
+      "thread": "o417fc35b4533"
+    },
+    {
+      "time": "2026-11-03T02:19:19.860Z",
+      "runId": "da37722c-0bda-48f6-96ec-72fca03e36b8",
+      "platform": "messenger",
+      "event": "media.send",
+      "bytes": 25330,
+      "encrypted": false,
+      "fixture": "video",
+      "kind": "group",
+      "status": "accepted",
+      "thread": "o417fc35b4533"
+    },
+    {
+      "time": "2026-11-03T02:19:20.674Z",
+      "runId": "da37722c-0bda-48f6-96ec-72fca03e36b8",
+      "platform": "messenger",
+      "event": "media.send",
+      "bytes": 18830,
+      "encrypted": true,
+      "fixture": "audio",
+      "kind": "user",
+      "phase": "audio",
+      "status": "accepted",
+      "thread": "t0a1ae4f46863"
+    },
+    {
+      "time": "2026-11-03T02:19:24.412Z",
+      "runId": "da37722c-0bda-48f6-96ec-72fca03e36b8",
+      "platform": "messenger",
+      "event": "media.received",
+      "encrypted": false,
+      "kind": "group",
+      "message": "m5",
+      "phase": "audio",
+      "self": true,
+      "thread": "o417fc35b4533"
+    },
+    {
+      "time": "2026-11-03T02:19:24.497Z",
+      "runId": "da37722c-0bda-48f6-96ec-72fca03e36b8",
+      "platform": "messenger",
+      "event": "media.send",
+      "bytes": 18830,
+      "encrypted": false,
+      "fixture": "audio",
+      "kind": "group",
+      "status": "accepted",
+      "thread": "o417fc35b4533"
+    },
+    {
+      "time": "2026-11-03T02:19:24.538Z",
+      "runId": "da37722c-0bda-48f6-96ec-72fca03e36b8",
+      "platform": "messenger",
+      "event": "media.download",
+      "bytes": 8622,
+      "encrypted": false,
+      "kind": "group",
+      "message": "m1",
+      "phase": "image",
+      "self": true,
+      "sha256": "eea386152fc6a1fde481f01cfbbd4882dda938cb5cf22cc6e903e645aa36cf8c",
+      "status": "passed",
+      "thread": "o417fc35b4533"
+    },
+    {
+      "time": "2026-11-03T02:19:53.893Z",
+      "runId": "da37722c-0bda-48f6-96ec-72fca03e36b8",
+      "platform": "messenger",
+      "event": "media.download",
+      "bytes": 66,
+      "encrypted": false,
+      "kind": "group",
+      "message": "m2",
+      "phase": "file",
+      "self": true,
+      "sha256": "1a41ce75aa0f2219b9d157d5d01dd64808e55b9eecadcce30916f67d4131005c",
+      "status": "passed",
+      "thread": "o417fc35b4533"
+    },
+    {
+      "time": "2026-11-03T02:19:54.180Z",
+      "runId": "da37722c-0bda-48f6-96ec-72fca03e36b8",
+      "platform": "messenger",
+      "event": "media.download",
+      "bytes": 595,
+      "encrypted": false,
+      "kind": "group",
+      "message": "m3",
+      "phase": "file",
+      "self": true,
+      "sha256": "f1d325cef0b6a04a8987a347d489bbe78db2130eedfcef198ac1681a1817faef",
+      "status": "passed",
+      "thread": "o417fc35b4533"
+    },
+    {
+      "time": "2026-11-03T02:19:54.522Z",
+      "runId": "da37722c-0bda-48f6-96ec-72fca03e36b8",
+      "platform": "messenger",
+      "event": "media.download",
+      "bytes": 24100,
+      "encrypted": false,
+      "kind": "group",
+      "message": "m4",
+      "phase": "video",
+      "self": true,
+      "sha256": "c27334fec72b63b3fde80d557e083097d0504689a00d7d185cd3a491479f5d6e",
+      "status": "passed",
+      "thread": "o417fc35b4533"
+    },
+    {
+      "time": "2026-11-03T02:19:54.902Z",
+      "runId": "da37722c-0bda-48f6-96ec-72fca03e36b8",
+      "platform": "messenger",
+      "event": "media.download",
+      "bytes": 18830,
+      "encrypted": false,
+      "kind": "group",
+      "message": "m5",
+      "phase": "audio",
+      "self": true,
+      "sha256": "1bb13a4951b6d5e9e1c28b21aeda2c51c86871965688fb36d73bd435af68d970",
+      "status": "passed",
+      "thread": "o417fc35b4533"
+    },
+    {
+      "time": "2026-11-03T02:20:02.806Z",
+      "runId": "b1506f6e-3d12-4694-ae7c-230baef3bbd4",
+      "platform": "zalo",
+      "event": "media.upload",
+      "status": "accepted",
+      "fixture": "video",
+      "thread": "t1",
+      "kind": "user"
+    },
+    {
+      "time": "2026-11-03T02:20:02.937Z",
+      "runId": "b1506f6e-3d12-4694-ae7c-230baef3bbd4",
+      "platform": "zalo",
+      "event": "media.send",
+      "status": "accepted",
+      "fixture": "video",
+      "thread": "t1",
+      "kind": "user",
+      "bytes": 25330
+    },
+    {
+      "time": "2026-11-03T02:20:02.945Z",
+      "runId": "b1506f6e-3d12-4694-ae7c-230baef3bbd4",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "2cc25177c9e71d345fd38eb9",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "video",
+      "self": true
+    },
+    {
+      "time": "2026-11-03T02:20:02.979Z",
+      "runId": "b1506f6e-3d12-4694-ae7c-230baef3bbd4",
+      "platform": "zalo",
+      "event": "media.upload",
+      "status": "accepted",
+      "fixture": "audio",
+      "thread": "t1",
+      "kind": "user"
+    },
+    {
+      "time": "2026-11-03T02:20:03.098Z",
+      "runId": "b1506f6e-3d12-4694-ae7c-230baef3bbd4",
+      "platform": "zalo",
+      "event": "media.send",
+      "status": "accepted",
+      "fixture": "audio",
+      "thread": "t1",
+      "kind": "user",
+      "bytes": 18830
+    },
+    {
+      "time": "2026-11-03T02:20:03.107Z",
+      "runId": "b1506f6e-3d12-4694-ae7c-230baef3bbd4",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "6da2afee3a2e8ac6f4b818b9",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "audio",
+      "self": true
+    },
+    {
+      "time": "2026-11-03T02:20:03.159Z",
+      "runId": "b1506f6e-3d12-4694-ae7c-230baef3bbd4",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "4a0901fc1a1ab6bfeda2c4da",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "image",
+      "self": true
+    },
+    {
+      "time": "2026-11-03T02:20:03.161Z",
+      "runId": "b1506f6e-3d12-4694-ae7c-230baef3bbd4",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "54c4ba654591f7a2dc773666",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "image",
+      "self": false
+    },
+    {
+      "time": "2026-11-03T02:20:03.162Z",
+      "runId": "b1506f6e-3d12-4694-ae7c-230baef3bbd4",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "e1f5d67b019adf252dc7f31c",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "image",
+      "self": true
+    },
+    {
+      "time": "2026-11-03T02:20:03.163Z",
+      "runId": "b1506f6e-3d12-4694-ae7c-230baef3bbd4",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "7be8a70ef36a768c7bde364d",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "image",
+      "self": false
+    },
+    {
+      "time": "2026-11-03T02:20:03.169Z",
+      "runId": "b1506f6e-3d12-4694-ae7c-230baef3bbd4",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "c04b8e602c93f671aa29ada1",
+      "thread": "t2",
+      "kind": "user",
+      "phase": "other",
+      "self": false
+    },
+    {
+      "time": "2026-11-03T02:20:03.170Z",
+      "runId": "b1506f6e-3d12-4694-ae7c-230baef3bbd4",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "f19155df84432203d9df2319",
+      "thread": "t3",
+      "kind": "user",
+      "phase": "other",
+      "self": false
+    },
+    {
+      "time": "2026-11-03T02:20:03.171Z",
+      "runId": "b1506f6e-3d12-4694-ae7c-230baef3bbd4",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "c7c4c1227c32285ad5c388f5",
+      "thread": "t3",
+      "kind": "user",
+      "phase": "other",
+      "self": true
+    },
+    {
+      "time": "2026-11-03T02:20:03.173Z",
+      "runId": "b1506f6e-3d12-4694-ae7c-230baef3bbd4",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "2296248a9bc641a330aa2131",
+      "thread": "t3",
+      "kind": "user",
+      "phase": "other",
+      "self": false
+    },
+    {
+      "time": "2026-11-03T02:20:03.178Z",
+      "runId": "b1506f6e-3d12-4694-ae7c-230baef3bbd4",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "238d26ee7a63cec1ce441101",
+      "thread": "t5",
+      "kind": "user",
+      "phase": "other",
+      "self": false
+    },
+    {
+      "time": "2026-11-03T02:20:03.178Z",
+      "runId": "b1506f6e-3d12-4694-ae7c-230baef3bbd4",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "5f102003c06682fd666486eb",
+      "thread": "t2",
+      "kind": "user",
+      "phase": "other",
+      "self": false
+    },
+    {
+      "time": "2026-11-03T02:20:03.179Z",
+      "runId": "b1506f6e-3d12-4694-ae7c-230baef3bbd4",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "d7eae91eb08e6f1faef79575",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "file",
+      "self": true
+    },
+    {
+      "time": "2026-11-03T02:20:03.180Z",
+      "runId": "b1506f6e-3d12-4694-ae7c-230baef3bbd4",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "c85feee48782608bc475e19a",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "file",
+      "self": true
+    },
+    {
+      "time": "2026-11-03T02:20:24.746Z",
+      "runId": "b1506f6e-3d12-4694-ae7c-230baef3bbd4",
+      "platform": "zalo",
+      "event": "media.download",
+      "status": "failed",
+      "message": "d7eae91eb08e6f1faef79575",
+      "thread": "t1",
+      "code": "INVALID_MEDIA_HOST"
+    },
+    {
+      "time": "2026-11-03T02:20:24.747Z",
+      "runId": "b1506f6e-3d12-4694-ae7c-230baef3bbd4",
+      "platform": "zalo",
+      "event": "media.download",
+      "status": "failed",
+      "message": "2cc25177c9e71d345fd38eb9",
+      "thread": "t1",
+      "code": "INVALID_MEDIA_HOST"
+    },
+    {
+      "time": "2026-11-03T02:20:24.748Z",
+      "runId": "b1506f6e-3d12-4694-ae7c-230baef3bbd4",
+      "platform": "zalo",
+      "event": "media.download",
+      "status": "failed",
+      "message": "6da2afee3a2e8ac6f4b818b9",
+      "thread": "t1",
+      "code": "INVALID_MEDIA_HOST"
+    },
+    {
+      "time": "2026-11-03T02:21:02.967Z",
+      "runId": "c43110ff-ef41-4421-b043-4c33d4b57889",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "9df7f1f598d04d862d0ccaf5",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "image",
+      "self": true
+    },
+    {
+      "time": "2026-11-03T02:21:02.969Z",
+      "runId": "c43110ff-ef41-4421-b043-4c33d4b57889",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "be0d0b093242875a3ceb8c9f",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "image",
+      "self": false
+    },
+    {
+      "time": "2026-11-03T02:21:02.970Z",
+      "runId": "c43110ff-ef41-4421-b043-4c33d4b57889",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "c290fd086895b21fe74269ea",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "image",
+      "self": true
+    },
+    {
+      "time": "2026-11-03T02:21:02.971Z",
+      "runId": "c43110ff-ef41-4421-b043-4c33d4b57889",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "4cc3acf5d23d20f21ae816a9",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "image",
+      "self": false
+    },
+    {
+      "time": "2026-11-03T02:21:02.975Z",
+      "runId": "c43110ff-ef41-4421-b043-4c33d4b57889",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "ed51c4b83b00ecc63e0d4fbe",
+      "thread": "t2",
+      "kind": "user",
+      "phase": "other",
+      "self": false
+    },
+    {
+      "time": "2026-11-03T02:21:02.976Z",
+      "runId": "c43110ff-ef41-4421-b043-4c33d4b57889",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "5f51016d8bff5c1455f95c58",
+      "thread": "t3",
+      "kind": "user",
+      "phase": "other",
+      "self": false
+    },
+    {
+      "time": "2026-11-03T02:21:02.977Z",
+      "runId": "c43110ff-ef41-4421-b043-4c33d4b57889",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "9b8d78c1929e72fc80880e85",
+      "thread": "t3",
+      "kind": "user",
+      "phase": "other",
+      "self": true
+    },
+    {
+      "time": "2026-11-03T02:21:02.979Z",
+      "runId": "c43110ff-ef41-4421-b043-4c33d4b57889",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "9ae5c9d72d93e13e82c3c586",
+      "thread": "t3",
+      "kind": "user",
+      "phase": "other",
+      "self": false
+    },
+    {
+      "time": "2026-11-03T02:21:02.983Z",
+      "runId": "c43110ff-ef41-4421-b043-4c33d4b57889",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "055ee05f19c3c6236ec656a4",
+      "thread": "t5",
+      "kind": "user",
+      "phase": "other",
+      "self": false
+    },
+    {
+      "time": "2026-11-03T02:21:02.983Z",
+      "runId": "c43110ff-ef41-4421-b043-4c33d4b57889",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "c6e01e9cbbab6d72a6e31703",
+      "thread": "t2",
+      "kind": "user",
+      "phase": "other",
+      "self": false
+    },
+    {
+      "time": "2026-11-03T02:21:02.984Z",
+      "runId": "c43110ff-ef41-4421-b043-4c33d4b57889",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "e01ea6e3541b2685a47ac590",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "file",
+      "self": true
+    },
+    {
+      "time": "2026-11-03T02:21:02.985Z",
+      "runId": "c43110ff-ef41-4421-b043-4c33d4b57889",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "3a1f9676def6db1cfa61e2c0",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "file",
+      "self": true
+    },
+    {
+      "time": "2026-11-03T02:21:02.986Z",
+      "runId": "c43110ff-ef41-4421-b043-4c33d4b57889",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "c271c57dd78e79f09e15f393",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "video",
+      "self": true
+    },
+    {
+      "time": "2026-11-03T02:21:02.987Z",
+      "runId": "c43110ff-ef41-4421-b043-4c33d4b57889",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "980bc763f6fa547b1a303dd9",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "audio",
+      "self": true
+    },
+    {
+      "time": "2026-11-03T02:21:15.174Z",
+      "runId": "c43110ff-ef41-4421-b043-4c33d4b57889",
+      "platform": "zalo",
+      "event": "media.download",
+      "status": "passed",
+      "message": "e01ea6e3541b2685a47ac590",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "file",
+      "self": true,
+      "bytes": 66,
+      "sha256": "1a41ce75aa0f2219b9d157d5d01dd64808e55b9eecadcce30916f67d4131005c"
+    },
+    {
+      "time": "2026-11-03T02:21:15.187Z",
+      "runId": "c43110ff-ef41-4421-b043-4c33d4b57889",
+      "platform": "zalo",
+      "event": "media.download",
+      "status": "passed",
+      "message": "3a1f9676def6db1cfa61e2c0",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "file",
+      "self": true,
+      "bytes": 595,
+      "sha256": "f1d325cef0b6a04a8987a347d489bbe78db2130eedfcef198ac1681a1817faef"
+    },
+    {
+      "time": "2026-11-03T02:21:15.279Z",
+      "runId": "c43110ff-ef41-4421-b043-4c33d4b57889",
+      "platform": "zalo",
+      "event": "media.download",
+      "status": "passed",
+      "message": "c271c57dd78e79f09e15f393",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "video",
+      "self": true,
+      "bytes": 25330,
+      "sha256": "03e45510d7632c39dd450182bd8ba049f13ea26a4fb5185b56df1c37a7bf0aa3"
+    },
+    {
+      "time": "2026-11-03T02:21:15.370Z",
+      "runId": "c43110ff-ef41-4421-b043-4c33d4b57889",
+      "platform": "zalo",
+      "event": "media.download",
+      "status": "passed",
+      "message": "980bc763f6fa547b1a303dd9",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "audio",
+      "self": true,
+      "bytes": 18830,
+      "sha256": "1bb13a4951b6d5e9e1c28b21aeda2c51c86871965688fb36d73bd435af68d970"
+    },
+    {
+      "time": "2026-11-03T02:22:31.784Z",
+      "runId": "0ae3b538-de7f-4258-bea2-75ee99d7597d",
+      "platform": "messenger",
+      "event": "media.received",
+      "encrypted": true,
+      "kind": "user",
+      "message": "m1",
+      "phase": "image",
+      "self": true,
+      "thread": "t08a71f61bb57"
+    },
+    {
+      "time": "2026-11-03T02:22:31.785Z",
+      "runId": "0ae3b538-de7f-4258-bea2-75ee99d7597d",
+      "platform": "messenger",
+      "event": "media.received",
+      "encrypted": true,
+      "kind": "user",
+      "message": "m2",
+      "phase": "image",
+      "self": true,
+      "thread": "t08a71f61bb57"
+    },
+    {
+      "time": "2026-11-03T02:22:31.785Z",
+      "runId": "0ae3b538-de7f-4258-bea2-75ee99d7597d",
+      "platform": "messenger",
+      "event": "media.received",
+      "encrypted": true,
+      "kind": "user",
+      "message": "m3",
+      "phase": "file",
+      "self": true,
+      "thread": "t08a71f61bb57"
+    },
+    {
+      "time": "2026-11-03T02:22:31.785Z",
+      "runId": "0ae3b538-de7f-4258-bea2-75ee99d7597d",
+      "platform": "messenger",
+      "event": "media.received",
+      "encrypted": true,
+      "kind": "user",
+      "message": "m4",
+      "phase": "file",
+      "self": true,
+      "thread": "t08a71f61bb57"
+    },
+    {
+      "time": "2026-11-03T02:22:31.786Z",
+      "runId": "0ae3b538-de7f-4258-bea2-75ee99d7597d",
+      "platform": "messenger",
+      "event": "media.received",
+      "encrypted": true,
+      "kind": "user",
+      "message": "m5",
+      "phase": "video",
+      "self": true,
+      "thread": "t08a71f61bb57"
+    },
+    {
+      "time": "2026-11-03T02:22:31.787Z",
+      "runId": "0ae3b538-de7f-4258-bea2-75ee99d7597d",
+      "platform": "messenger",
+      "event": "media.received",
+      "encrypted": true,
+      "kind": "user",
+      "message": "m6",
+      "phase": "audio",
+      "self": true,
+      "thread": "t08a71f61bb57"
+    },
+    {
+      "time": "2026-11-03T02:22:41.430Z",
+      "runId": "0ae3b538-de7f-4258-bea2-75ee99d7597d",
+      "platform": "messenger",
+      "event": "media.download",
+      "bytes": 8962,
+      "encrypted": true,
+      "kind": "user",
+      "message": "m2",
+      "phase": "image",
+      "self": true,
+      "sha256": "ea36ab3f0a3ac85ecf8ef28da56f050ee83d51f1dfb9e45eeeaea6b482ccaa06",
+      "status": "passed",
+      "thread": "t08a71f61bb57"
+    },
+    {
+      "time": "2026-11-03T02:22:41.703Z",
+      "runId": "0ae3b538-de7f-4258-bea2-75ee99d7597d",
+      "platform": "messenger",
+      "event": "media.download",
+      "bytes": 66,
+      "encrypted": true,
+      "kind": "user",
+      "message": "m3",
+      "phase": "file",
+      "self": true,
+      "sha256": "1a41ce75aa0f2219b9d157d5d01dd64808e55b9eecadcce30916f67d4131005c",
+      "status": "passed",
+      "thread": "t08a71f61bb57"
+    },
+    {
+      "time": "2026-11-03T02:22:41.960Z",
+      "runId": "0ae3b538-de7f-4258-bea2-75ee99d7597d",
+      "platform": "messenger",
+      "event": "media.download",
+      "bytes": 595,
+      "encrypted": true,
+      "kind": "user",
+      "message": "m4",
+      "phase": "file",
+      "self": true,
+      "sha256": "f1d325cef0b6a04a8987a347d489bbe78db2130eedfcef198ac1681a1817faef",
+      "status": "passed",
+      "thread": "t08a71f61bb57"
+    },
+    {
+      "time": "2026-11-03T02:22:42.207Z",
+      "runId": "0ae3b538-de7f-4258-bea2-75ee99d7597d",
+      "platform": "messenger",
+      "event": "media.download",
+      "bytes": 25330,
+      "encrypted": true,
+      "kind": "user",
+      "message": "m5",
+      "phase": "video",
+      "self": true,
+      "sha256": "03e45510d7632c39dd450182bd8ba049f13ea26a4fb5185b56df1c37a7bf0aa3",
+      "status": "passed",
+      "thread": "t08a71f61bb57"
+    },
+    {
+      "time": "2026-11-03T02:22:42.515Z",
+      "runId": "0ae3b538-de7f-4258-bea2-75ee99d7597d",
+      "platform": "messenger",
+      "event": "media.download",
+      "bytes": 18830,
+      "encrypted": true,
+      "kind": "user",
+      "message": "m6",
+      "phase": "audio",
+      "self": true,
+      "sha256": "1bb13a4951b6d5e9e1c28b21aeda2c51c86871965688fb36d73bd435af68d970",
+      "status": "passed",
+      "thread": "t08a71f61bb57"
+    },
+    {
+      "time": "2026-11-03T02:23:48.761Z",
+      "runId": "0ae3b538-de7f-4258-bea2-75ee99d7597d",
+      "platform": "messenger",
+      "event": "media.received",
+      "encrypted": false,
+      "kind": "group",
+      "message": "m7",
+      "phase": "image",
+      "self": false,
+      "thread": "o92d625c548dc"
+    },
+    {
+      "time": "2026-11-03T02:23:54.807Z",
+      "runId": "0ae3b538-de7f-4258-bea2-75ee99d7597d",
+      "platform": "messenger",
+      "event": "media.received",
+      "encrypted": true,
+      "kind": "user",
+      "message": "m8",
+      "phase": "image",
+      "self": false,
+      "thread": "t08a71f61bb57"
+    },
+    {
+      "time": "2026-11-03T02:26:42.431Z",
+      "runId": "c43110ff-ef41-4421-b043-4c33d4b57889",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "34157112552078a9c14b5166",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "file",
+      "self": false
+    },
+    {
+      "time": "2026-11-03T02:27:28.824Z",
+      "runId": "c43110ff-ef41-4421-b043-4c33d4b57889",
+      "platform": "zalo",
+      "event": "media.send",
+      "status": "accepted",
+      "fixture": "image",
+      "thread": "t1",
+      "kind": "user",
+      "bytes": 8962
+    },
+    {
+      "time": "2026-11-03T02:27:28.829Z",
+      "runId": "c43110ff-ef41-4421-b043-4c33d4b57889",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "885b5465f06454121fa184ee",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "image",
+      "self": true
+    },
+    {
+      "time": "2026-11-03T02:27:42.295Z",
+      "runId": "c43110ff-ef41-4421-b043-4c33d4b57889",
+      "platform": "zalo",
+      "event": "media.download",
+      "status": "failed",
+      "message": "885b5465f06454121fa184ee",
+      "thread": "t1",
+      "code": "INVALID_MEDIA_HOST"
+    },
+    {
+      "time": "2026-11-03T02:27:42.382Z",
+      "runId": "c43110ff-ef41-4421-b043-4c33d4b57889",
+      "platform": "zalo",
+      "event": "media.download",
+      "status": "passed",
+      "message": "34157112552078a9c14b5166",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "file",
+      "self": false,
+      "bytes": 29070,
+      "sha256": "0e8d8d9de1f57206426841fd0beed61e8800f719cbd3abbfd5f59e113a8ad5d2"
+    },
+    {
+      "time": "2026-11-03T02:27:43.806Z",
+      "runId": "0ae3b538-de7f-4258-bea2-75ee99d7597d",
+      "platform": "messenger",
+      "event": "media.download",
+      "bytes": 194441,
+      "encrypted": false,
+      "kind": "group",
+      "message": "m7",
+      "phase": "image",
+      "self": false,
+      "sha256": "33fadd0d3330609346d2347a7a7ed7d4500202c1c7e2e3e02384a2a4f6c0f0a0",
+      "status": "passed",
+      "thread": "o92d625c548dc"
+    },
+    {
+      "time": "2026-11-03T02:27:44.446Z",
+      "runId": "0ae3b538-de7f-4258-bea2-75ee99d7597d",
+      "platform": "messenger",
+      "event": "media.download",
+      "bytes": 113123,
+      "encrypted": true,
+      "kind": "user",
+      "message": "m8",
+      "phase": "image",
+      "self": false,
+      "sha256": "ef4a01dd94dc8f65c9bacbcf8cadd4b22a200401ccceab3324e80e4317d94c3d",
+      "status": "passed",
+      "thread": "t08a71f61bb57"
+    },
+    {
+      "time": "2026-11-03T02:28:56.255Z",
+      "runId": "0ae3b538-de7f-4258-bea2-75ee99d7597d",
+      "platform": "messenger",
+      "event": "media.received",
+      "encrypted": false,
+      "kind": "group",
+      "message": "m9",
+      "phase": "video",
+      "self": false,
+      "thread": "o92d625c548dc"
+    },
+    {
+      "time": "2026-11-03T02:29:11.341Z",
+      "runId": "ba4b6239-4a46-4e9a-aadf-6c0d2359e534",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "7c559cd96b0756bc07e92919",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "image",
+      "self": true,
+      "sourceTimeMs": 1793591751275,
+      "restored": true
+    },
+    {
+      "time": "2026-11-03T02:29:11.343Z",
+      "runId": "ba4b6239-4a46-4e9a-aadf-6c0d2359e534",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "6e0c3cea151157adca3731f8",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "image",
+      "self": false,
+      "sourceTimeMs": 1793591875386,
+      "restored": true
+    },
+    {
+      "time": "2026-11-03T02:29:11.344Z",
+      "runId": "ba4b6239-4a46-4e9a-aadf-6c0d2359e534",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "8ecc75c9a6eb8495f5663a4c",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "image",
+      "self": true,
+      "sourceTimeMs": 1793592344821,
+      "restored": true
+    },
+    {
+      "time": "2026-11-03T02:29:11.344Z",
+      "runId": "ba4b6239-4a46-4e9a-aadf-6c0d2359e534",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "2e037c6f41602b2652ddbd3c",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "image",
+      "self": false,
+      "sourceTimeMs": 1793592431423,
+      "restored": true
+    },
+    {
+      "time": "2026-11-03T02:29:11.348Z",
+      "runId": "ba4b6239-4a46-4e9a-aadf-6c0d2359e534",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "579138bd8eada9ce21169cb9",
+      "thread": "t2",
+      "kind": "user",
+      "phase": "other",
+      "self": false,
+      "sourceTimeMs": 1793607953375,
+      "restored": true
+    },
+    {
+      "time": "2026-11-03T02:29:11.349Z",
+      "runId": "ba4b6239-4a46-4e9a-aadf-6c0d2359e534",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "7839e6f9548ed5a177b1bf0c",
+      "thread": "t3",
+      "kind": "user",
+      "phase": "other",
+      "self": false,
+      "sourceTimeMs": 1793608678567,
+      "restored": true
+    },
+    {
+      "time": "2026-11-03T02:29:11.349Z",
+      "runId": "ba4b6239-4a46-4e9a-aadf-6c0d2359e534",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "37a5cbd4c6dcbec2f790db38",
+      "thread": "t3",
+      "kind": "user",
+      "phase": "other",
+      "self": true,
+      "sourceTimeMs": 1793608763441,
+      "restored": true
+    },
+    {
+      "time": "2026-11-03T02:29:11.352Z",
+      "runId": "ba4b6239-4a46-4e9a-aadf-6c0d2359e534",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "b24a0494ad3badc3a44a411d",
+      "thread": "t3",
+      "kind": "user",
+      "phase": "other",
+      "self": false,
+      "sourceTimeMs": 1793626443799,
+      "restored": true
+    },
+    {
+      "time": "2026-11-03T02:29:11.354Z",
+      "runId": "ba4b6239-4a46-4e9a-aadf-6c0d2359e534",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "928d10459b6fd2896d1b0619",
+      "thread": "t5",
+      "kind": "user",
+      "phase": "other",
+      "self": false,
+      "sourceTimeMs": 1793630491590,
+      "restored": true
+    },
+    {
+      "time": "2026-11-03T02:29:11.355Z",
+      "runId": "ba4b6239-4a46-4e9a-aadf-6c0d2359e534",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "65ad33e39ca9bc20422e151c",
+      "thread": "t2",
+      "kind": "user",
+      "phase": "other",
+      "self": false,
+      "sourceTimeMs": 1793666220021,
+      "restored": true
+    },
+    {
+      "time": "2026-11-03T02:29:11.355Z",
+      "runId": "ba4b6239-4a46-4e9a-aadf-6c0d2359e534",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "50cf01bf3eb463630138ffda",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "file",
+      "self": true,
+      "sourceTimeMs": 1793672343939,
+      "restored": true
+    },
+    {
+      "time": "2026-11-03T02:29:11.356Z",
+      "runId": "ba4b6239-4a46-4e9a-aadf-6c0d2359e534",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "3c614b8d45b60ce1f1024242",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "file",
+      "self": true,
+      "sourceTimeMs": 1793672344004,
+      "restored": true
+    },
+    {
+      "time": "2026-11-03T02:29:11.357Z",
+      "runId": "ba4b6239-4a46-4e9a-aadf-6c0d2359e534",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "fcd5281047474c423213a31c",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "video",
+      "self": true,
+      "sourceTimeMs": 1793672399612,
+      "restored": true
+    },
+    {
+      "time": "2026-11-03T02:29:11.357Z",
+      "runId": "ba4b6239-4a46-4e9a-aadf-6c0d2359e534",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "2cfc25652a2530e19dfea03c",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "audio",
+      "self": true,
+      "sourceTimeMs": 1793672399773,
+      "restored": true
+    },
+    {
+      "time": "2026-11-03T02:29:11.359Z",
+      "runId": "ba4b6239-4a46-4e9a-aadf-6c0d2359e534",
+      "platform": "zalo",
+      "event": "media.received",
+      "message": "03ca1d9826d7018caa074a96",
+      "thread": "t1",
+      "kind": "user",
+      "phase": "file",
+      "self": false,
+      "sourceTimeMs": 1793672799089,
+      "restored": true
+    },
+    {
+      "time": "2026-11-03T02:29:14.572Z",
+      "runId": "0ae3b538-de7f-4258-bea2-75ee99d7597d",
+      "platform": "messenger",
+      "event": "media.received",
+      "encrypted": false,
+      "kind": "group",
+      "message": "m10",
+      "phase": "file",
+      "self": false,
+      "thread": "o92d625c548dc"
+    },
+    {
+      "time": "2026-11-03T02:30:04.573Z",
+      "runId": "0ae3b538-de7f-4258-bea2-75ee99d7597d",
+      "platform": "messenger",
+      "event": "media.download",
+      "bytes": 1177321,
+      "encrypted": false,
+      "kind": "group",
+      "message": "m9",
+      "phase": "video",
+      "self": false,
+      "sha256": "a43a9defdb9ecf3235d4ef5222c5bfc7dc65adca5c9ee73ead7a17693a036a06",
+      "status": "passed",
+      "thread": "o92d625c548dc"
+    },
+    {
+      "time": "2026-11-03T02:30:05.026Z",
+      "runId": "0ae3b538-de7f-4258-bea2-75ee99d7597d",
+      "platform": "messenger",
+      "event": "media.download",
+      "bytes": 92455,
+      "encrypted": false,
+      "kind": "group",
+      "message": "m10",
+      "phase": "file",
+      "self": false,
+      "sha256": "47f6c9aba29c93ed42270442639b466e4407a5f9fc4c1fefc6423c51d78da124",
+      "status": "passed",
+      "thread": "o92d625c548dc"
+    }
+  ]
+}

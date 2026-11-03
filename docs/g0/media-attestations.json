@@ -1,0 +1,47 @@
+{
+  "scope": "G0 media test 2026-11-03; calls deferred",
+  "authorizedTargets": [
+    "messenger_user",
+    "messenger_group",
+    "zalo_user"
+  ],
+  "zaloGroupExcluded": true,
+  "confirmation": {
+    "messenger_user": [
+      "image",
+      "file",
+      "document",
+      "video",
+      "audio"
+    ],
+    "messenger_group": [
+      "image",
+      "file",
+      "document",
+      "video",
+      "audio"
+    ],
+    "zalo_user": [
+      "file",
+      "document",
+      "video",
+      "audio"
+    ]
+  },
+  "notes": [
+    "User confirmed media displayed and worked; Zalo image was absent at that time.",
+    "User explicitly authorized one Zalo image retry after missing metadata reader was fixed.",
+    "User reported incoming samples were sent from other accounts/people.",
+    "User requested no further cooperation burden for Zalo; remaining peer media types are left unverified."
+  ],
+  "bindings": {
+    "da37722c-0bda-48f6-96ec-72fca03e36b8:t0a1ae4f46863": "messenger_user",
+    "da37722c-0bda-48f6-96ec-72fca03e36b8:o417fc35b4533": "messenger_group",
+    "0ae3b538-de7f-4258-bea2-75ee99d7597d:t08a71f61bb57": "messenger_user",
+    "0ae3b538-de7f-4258-bea2-75ee99d7597d:o92d625c548dc": "messenger_group",
+    "3fe39765-34ca-4276-9a51-5bf392516fc3:t1": "zalo_user",
+    "b1506f6e-3d12-4694-ae7c-230baef3bbd4:t1": "zalo_user",
+    "c43110ff-ef41-4421-b043-4c33d4b57889:t1": "zalo_user",
+    "ba4b6239-4a46-4e9a-aadf-6c0d2359e534:t1": "zalo_user"
+  }
+}

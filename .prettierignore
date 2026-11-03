@@ -1,0 +1,13 @@
+node_modules
+research
+.tools
+.g0
+pnpm-lock.yaml
+src-tauri/target
+src-tauri/gen
+src-tauri/Cargo.lock
+docs/g0
+scripts/g0
+tests/g0
+
+src/generated

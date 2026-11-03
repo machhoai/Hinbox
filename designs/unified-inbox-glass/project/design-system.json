@@ -1,0 +1,55 @@
+{
+  "v": 3,
+  "layout": "files",
+  "createdOnFiles": {
+    "v": 1,
+    "at": "2026-11-03T03:10:06.283164+00:00"
+  },
+  "title": "UnifiedInbox",
+  "namespace": "UnifiedInbox",
+  "libraries": [
+    {
+      "name": "react",
+      "version": "19.3.1",
+      "global": "React",
+      "file": "components/lib/react.js"
+    },
+    {
+      "name": "react-dom",
+      "version": "19.3.1",
+      "global": "ReactDOM",
+      "file": "components/lib/react-dom.js"
+    }
+  ],
+  "sections": {},
+  "groups": [
+    "Logos"
+  ],
+  "assetGroups": {
+    "Logos": {
+      "name": "Logos",
+      "tile": "m",
+      "order": [
+        "app-icon.svg"
+      ],
+      "files": {
+        "app-icon.svg": {
+          "name": "app-icon.svg",
+          "blob": "e49f4a07c09467f11f533e34c7a7af32",
+          "size": 441,
+          "type": "image/svg+xml"
+        }
+      }
+    }
+  },
+  "blobs": {},
+  "docs": {
+    "sections": []
+  },
+  "lastChange": {
+    "by": "Codex",
+    "via": "Codex",
+    "at": "2026-11-03T08:55:34.639Z",
+    "note": "Aligned UI with designs/UI idea/image.png: rounded shared inbox surface, larger avatars and typography, compact grouped messages, local pinning and collapsible members; preserved frameless controls and themes."
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "checkedAt": "2026-11-03T08:03:50.234Z",
+  "scope": "Headless Edge, isolated browser fixture; not provider or native IPC evidence",
+  "viewports": [
+    "1440x1000",
+    "960x640"
+  ],
+  "checks": [
+    "light/dark theme incl selected row",
+    "image dialog open/close",
+    "audio preview play/stop state",
+    "loaded-message search",
+    "detail sidebar and narrow overlay",
+    "composer visible and no horizontal overflow"
+  ],
+  "pageErrors": [],
+  "native": {
+    "build": "pnpm tauri build --debug --no-bundle",
+    "verified": [
+      "SQLite fixture conversations loaded",
+      "Existing draft visible without editing",
+      "Explicit visual preview opened",
+      "Maximized window and information panel",
+      "Light and dark themes rendered"
+    ],
+    "providerConnected": false
+  }
+}

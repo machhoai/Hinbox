@@ -1,0 +1,31 @@
+{
+  "checkedAt": "2026-11-03T08:21:03.070Z",
+  "scope": "Headless Edge, isolated browser fixture; not provider or native IPC evidence",
+  "viewports": [
+    "1440x1000",
+    "960x640"
+  ],
+  "checks": [
+    "light/dark theme incl selected row",
+    "image dialog open/close",
+    "audio preview play/stop state",
+    "loaded-message search",
+    "detail sidebar and narrow overlay",
+    "composer visible and no horizontal overflow"
+  ],
+  "pageErrors": [],
+  "scrollbar": {
+    "engine": "Edge/WebView2 stylesheet",
+    "width": "10px",
+    "thumb": "rounded",
+    "arrowButtons": "none",
+    "historyScroll": "passed"
+  },
+  "native": {
+    "build": "passed",
+    "decorations": false,
+    "customMaximize": "passed",
+    "customClose": "passed",
+    "restart": "passed"
+  }
+}

@@ -1,0 +1,497 @@
+{
+  "generatedAt": "2026-11-03T08:53:24.736Z",
+  "scope": "Token contrast; translucent glass composited over each ambient extreme, not a full WCAG audit",
+  "failures": [],
+  "results": [
+    {
+      "theme": "light",
+      "foreground": "ink",
+      "background": "surface",
+      "ratio": 15.05,
+      "minimum": 4.5
+    },
+    {
+      "theme": "light",
+      "foreground": "ink",
+      "background": "surface-raised",
+      "ratio": 15.85,
+      "minimum": 4.5
+    },
+    {
+      "theme": "light",
+      "foreground": "ink",
+      "background": "selected",
+      "ratio": 12.74,
+      "minimum": 4.5
+    },
+    {
+      "theme": "light",
+      "foreground": "ink",
+      "background": "glass-on-canvas",
+      "ratio": 14.8,
+      "minimum": 4.5
+    },
+    {
+      "theme": "light",
+      "foreground": "ink",
+      "background": "glass-on-ambient-mint",
+      "ratio": 14.87,
+      "minimum": 4.5
+    },
+    {
+      "theme": "light",
+      "foreground": "ink",
+      "background": "glass-on-ambient-sand",
+      "ratio": 14.85,
+      "minimum": 4.5
+    },
+    {
+      "theme": "light",
+      "foreground": "ink-muted",
+      "background": "surface",
+      "ratio": 5.46,
+      "minimum": 4.5
+    },
+    {
+      "theme": "light",
+      "foreground": "ink-muted",
+      "background": "surface-raised",
+      "ratio": 5.75,
+      "minimum": 4.5
+    },
+    {
+      "theme": "light",
+      "foreground": "ink-muted",
+      "background": "selected",
+      "ratio": 4.62,
+      "minimum": 4.5
+    },
+    {
+      "theme": "light",
+      "foreground": "ink-muted",
+      "background": "glass-on-canvas",
+      "ratio": 5.37,
+      "minimum": 4.5
+    },
+    {
+      "theme": "light",
+      "foreground": "ink-muted",
+      "background": "glass-on-ambient-mint",
+      "ratio": 5.39,
+      "minimum": 4.5
+    },
+    {
+      "theme": "light",
+      "foreground": "ink-muted",
+      "background": "glass-on-ambient-sand",
+      "ratio": 5.38,
+      "minimum": 4.5
+    },
+    {
+      "theme": "light",
+      "foreground": "ink-subtle",
+      "background": "surface",
+      "ratio": 5.58,
+      "minimum": 4.5
+    },
+    {
+      "theme": "light",
+      "foreground": "ink-subtle",
+      "background": "surface-raised",
+      "ratio": 5.88,
+      "minimum": 4.5
+    },
+    {
+      "theme": "light",
+      "foreground": "ink-subtle",
+      "background": "selected",
+      "ratio": 4.72,
+      "minimum": 4.5
+    },
+    {
+      "theme": "light",
+      "foreground": "ink-subtle",
+      "background": "glass-on-canvas",
+      "ratio": 5.49,
+      "minimum": 4.5
+    },
+    {
+      "theme": "light",
+      "foreground": "ink-subtle",
+      "background": "glass-on-ambient-mint",
+      "ratio": 5.51,
+      "minimum": 4.5
+    },
+    {
+      "theme": "light",
+      "foreground": "ink-subtle",
+      "background": "glass-on-ambient-sand",
+      "ratio": 5.5,
+      "minimum": 4.5
+    },
+    {
+      "theme": "light",
+      "foreground": "white",
+      "background": "message-self",
+      "ratio": 4.94,
+      "minimum": 4.5
+    },
+    {
+      "theme": "light",
+      "foreground": "on-brand",
+      "background": "brand",
+      "ratio": 5.6,
+      "minimum": 4.5
+    },
+    {
+      "theme": "light",
+      "foreground": "messenger-ink",
+      "background": "messenger-surface",
+      "ratio": 6.57,
+      "minimum": 4.5
+    },
+    {
+      "theme": "light",
+      "foreground": "zalo-ink",
+      "background": "zalo-surface",
+      "ratio": 5.71,
+      "minimum": 4.5
+    },
+    {
+      "theme": "light",
+      "foreground": "danger",
+      "background": "danger-surface",
+      "ratio": 5.78,
+      "minimum": 4.5
+    },
+    {
+      "theme": "light",
+      "foreground": "control-border",
+      "background": "surface",
+      "ratio": 3.77,
+      "minimum": 3
+    },
+    {
+      "theme": "light",
+      "foreground": "brand",
+      "background": "surface",
+      "ratio": 5.32,
+      "minimum": 3
+    },
+    {
+      "theme": "light",
+      "foreground": "control-border",
+      "background": "surface-raised",
+      "ratio": 3.97,
+      "minimum": 3
+    },
+    {
+      "theme": "light",
+      "foreground": "brand",
+      "background": "surface-raised",
+      "ratio": 5.6,
+      "minimum": 3
+    },
+    {
+      "theme": "light",
+      "foreground": "control-border",
+      "background": "selected",
+      "ratio": 3.19,
+      "minimum": 3
+    },
+    {
+      "theme": "light",
+      "foreground": "brand",
+      "background": "selected",
+      "ratio": 4.5,
+      "minimum": 3
+    },
+    {
+      "theme": "light",
+      "foreground": "control-border",
+      "background": "glass-on-canvas",
+      "ratio": 3.71,
+      "minimum": 3
+    },
+    {
+      "theme": "light",
+      "foreground": "brand",
+      "background": "glass-on-canvas",
+      "ratio": 5.23,
+      "minimum": 3
+    },
+    {
+      "theme": "light",
+      "foreground": "control-border",
+      "background": "glass-on-ambient-mint",
+      "ratio": 3.73,
+      "minimum": 3
+    },
+    {
+      "theme": "light",
+      "foreground": "brand",
+      "background": "glass-on-ambient-mint",
+      "ratio": 5.26,
+      "minimum": 3
+    },
+    {
+      "theme": "light",
+      "foreground": "control-border",
+      "background": "glass-on-ambient-sand",
+      "ratio": 3.72,
+      "minimum": 3
+    },
+    {
+      "theme": "light",
+      "foreground": "brand",
+      "background": "glass-on-ambient-sand",
+      "ratio": 5.25,
+      "minimum": 3
+    },
+    {
+      "theme": "dark",
+      "foreground": "ink",
+      "background": "surface",
+      "ratio": 13.94,
+      "minimum": 4.5
+    },
+    {
+      "theme": "dark",
+      "foreground": "ink",
+      "background": "surface-raised",
+      "ratio": 12.68,
+      "minimum": 4.5
+    },
+    {
+      "theme": "dark",
+      "foreground": "ink",
+      "background": "selected",
+      "ratio": 10.36,
+      "minimum": 4.5
+    },
+    {
+      "theme": "dark",
+      "foreground": "ink",
+      "background": "glass-on-canvas",
+      "ratio": 14.01,
+      "minimum": 4.5
+    },
+    {
+      "theme": "dark",
+      "foreground": "ink",
+      "background": "glass-on-ambient-mint",
+      "ratio": 13.89,
+      "minimum": 4.5
+    },
+    {
+      "theme": "dark",
+      "foreground": "ink",
+      "background": "glass-on-ambient-sand",
+      "ratio": 13.94,
+      "minimum": 4.5
+    },
+    {
+      "theme": "dark",
+      "foreground": "ink-muted",
+      "background": "surface",
+      "ratio": 7.66,
+      "minimum": 4.5
+    },
+    {
+      "theme": "dark",
+      "foreground": "ink-muted",
+      "background": "surface-raised",
+      "ratio": 6.96,
+      "minimum": 4.5
+    },
+    {
+      "theme": "dark",
+      "foreground": "ink-muted",
+      "background": "selected",
+      "ratio": 5.69,
+      "minimum": 4.5
+    },
+    {
+      "theme": "dark",
+      "foreground": "ink-muted",
+      "background": "glass-on-canvas",
+      "ratio": 7.69,
+      "minimum": 4.5
+    },
+    {
+      "theme": "dark",
+      "foreground": "ink-muted",
+      "background": "glass-on-ambient-mint",
+      "ratio": 7.63,
+      "minimum": 4.5
+    },
+    {
+      "theme": "dark",
+      "foreground": "ink-muted",
+      "background": "glass-on-ambient-sand",
+      "ratio": 7.66,
+      "minimum": 4.5
+    },
+    {
+      "theme": "dark",
+      "foreground": "ink-subtle",
+      "background": "surface",
+      "ratio": 7.06,
+      "minimum": 4.5
+    },
+    {
+      "theme": "dark",
+      "foreground": "ink-subtle",
+      "background": "surface-raised",
+      "ratio": 6.42,
+      "minimum": 4.5
+    },
+    {
+      "theme": "dark",
+      "foreground": "ink-subtle",
+      "background": "selected",
+      "ratio": 5.25,
+      "minimum": 4.5
+    },
+    {
+      "theme": "dark",
+      "foreground": "ink-subtle",
+      "background": "glass-on-canvas",
+      "ratio": 7.1,
+      "minimum": 4.5
+    },
+    {
+      "theme": "dark",
+      "foreground": "ink-subtle",
+      "background": "glass-on-ambient-mint",
+      "ratio": 7.03,
+      "minimum": 4.5
+    },
+    {
+      "theme": "dark",
+      "foreground": "ink-subtle",
+      "background": "glass-on-ambient-sand",
+      "ratio": 7.06,
+      "minimum": 4.5
+    },
+    {
+      "theme": "dark",
+      "foreground": "white",
+      "background": "message-self",
+      "ratio": 7.37,
+      "minimum": 4.5
+    },
+    {
+      "theme": "dark",
+      "foreground": "on-brand",
+      "background": "brand",
+      "ratio": 7.69,
+      "minimum": 4.5
+    },
+    {
+      "theme": "dark",
+      "foreground": "messenger-ink",
+      "background": "messenger-surface",
+      "ratio": 8.1,
+      "minimum": 4.5
+    },
+    {
+      "theme": "dark",
+      "foreground": "zalo-ink",
+      "background": "zalo-surface",
+      "ratio": 8.02,
+      "minimum": 4.5
+    },
+    {
+      "theme": "dark",
+      "foreground": "danger",
+      "background": "danger-surface",
+      "ratio": 7.24,
+      "minimum": 4.5
+    },
+    {
+      "theme": "dark",
+      "foreground": "control-border",
+      "background": "surface",
+      "ratio": 5.08,
+      "minimum": 3
+    },
+    {
+      "theme": "dark",
+      "foreground": "brand",
+      "background": "surface",
+      "ratio": 7.18,
+      "minimum": 3
+    },
+    {
+      "theme": "dark",
+      "foreground": "control-border",
+      "background": "surface-raised",
+      "ratio": 4.62,
+      "minimum": 3
+    },
+    {
+      "theme": "dark",
+      "foreground": "brand",
+      "background": "surface-raised",
+      "ratio": 6.53,
+      "minimum": 3
+    },
+    {
+      "theme": "dark",
+      "foreground": "control-border",
+      "background": "selected",
+      "ratio": 3.78,
+      "minimum": 3
+    },
+    {
+      "theme": "dark",
+      "foreground": "brand",
+      "background": "selected",
+      "ratio": 5.34,
+      "minimum": 3
+    },
+    {
+      "theme": "dark",
+      "foreground": "control-border",
+      "background": "glass-on-canvas",
+      "ratio": 5.11,
+      "minimum": 3
+    },
+    {
+      "theme": "dark",
+      "foreground": "brand",
+      "background": "glass-on-canvas",
+      "ratio": 7.22,
+      "minimum": 3
+    },
+    {
+      "theme": "dark",
+      "foreground": "control-border",
+      "background": "glass-on-ambient-mint",
+      "ratio": 5.07,
+      "minimum": 3
+    },
+    {
+      "theme": "dark",
+      "foreground": "brand",
+      "background": "glass-on-ambient-mint",
+      "ratio": 7.16,
+      "minimum": 3
+    },
+    {
+      "theme": "dark",
+      "foreground": "control-border",
+      "background": "glass-on-ambient-sand",
+      "ratio": 5.09,
+      "minimum": 3
+    },
+    {
+      "theme": "dark",
+      "foreground": "brand",
+      "background": "glass-on-ambient-sand",
+      "ratio": 7.18,
+      "minimum": 3
+    }
+  ]
+}

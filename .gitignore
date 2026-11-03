@@ -1,0 +1,14 @@
+node_modules/
+.tools/
+.g0/
+research/upstream/
+connectors/messenger-probe/bin/
+*.log
+.env
+.env.*
+!.env.example
+dist/
+src-tauri/target/
+src-tauri/gen/
+test-results/
+.g1/

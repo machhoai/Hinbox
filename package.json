@@ -1,0 +1,76 @@
+{
+  "name": "unified-inbox",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.13.0",
+  "scripts": {
+    "g0:media-verify": "node scripts/g0/media-verify.mjs",
+    "g0:media-report": "node scripts/g0/media-report.mjs",
+    "g0:media-fixtures": "node scripts/g0/media-fixtures.mjs",
+    "g0:doctor": "node scripts/g0/doctor.mjs",
+    "g0:zalo": "node scripts/g0/zalo.mjs",
+    "g0:messenger": "node scripts/g0/messenger.mjs",
+    "g0:report": "node scripts/g0/report.mjs",
+    "test": "node --test tests/g0/*.test.mjs",
+    "dev": "node scripts/design/tokens.mjs && vite",
+    "build": "node scripts/design/tokens.mjs && tsc --noEmit && vite build",
+    "tauri": "tauri",
+    "desktop": "tauri dev",
+    "lint": "eslint src vite.config.ts eslint.config.js connectors/fixture scripts/g1 scripts/design",
+    "format": "prettier --write src vite.config.ts eslint.config.js index.html src-tauri/tauri.conf.json src-tauri/capabilities/main.json connectors/fixture scripts/g1 scripts/design",
+    "format:check": "prettier --check src vite.config.ts eslint.config.js index.html src-tauri/tauri.conf.json src-tauri/capabilities/main.json connectors/fixture scripts/g1 scripts/design",
+    "test:ui": "vitest run",
+    "check": "pnpm lint && pnpm build && pnpm test:ui && pnpm test",
+    "g1:check": "powershell -ExecutionPolicy Bypass -File scripts/g1/check.ps1",
+    "g1:inventory": "node scripts/g1/inventory.mjs",
+    "design:sync": "node scripts/design/tokens.mjs",
+    "design:bundle": "node scripts/design/bundle.mjs",
+    "design:contrast": "node scripts/design/contrast.mjs",
+    "design:check": "node .agents/skills/claude-design-system/scripts/artifact.mjs check designs/unified-inbox-glass",
+    "design:open": "node .agents/skills/claude-design-system/scripts/artifact.mjs open designs/unified-inbox-glass"
+  },
+  "dependencies": {
+    "@fontsource-variable/manrope": "5.3.0",
+    "@tauri-apps/api": "2.12.4",
+    "lucide-react": "1.66.0",
+    "playwright-core": "1.64.1",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zca-js": "2.2.0",
+    "zod": "4.6.7",
+    "zustand": "5.0.16"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@tailwindcss/vite": "4.3.3",
+    "@tauri-apps/cli": "2.12.4",
+    "@testing-library/jest-dom": "7.0.1",
+    "@testing-library/react": "16.3.3",
+    "@types/node": "22.20.5",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.1.2",
+    "esbuild": "0.28.2",
+    "eslint": "10.14.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "eslint-plugin-react-refresh": "0.5.7",
+    "globals": "17.14.0",
+    "jsdom": "30.1.3",
+    "postcss": "8.5.32",
+    "prettier": "3.9.10",
+    "tailwindcss": "4.3.3",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.72.1",
+    "vite": "8.3.5",
+    "vitest": "5.0.5"
+  },
+  "pnpm": {
+    "ignoredBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}

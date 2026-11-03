@@ -1,0 +1,196 @@
+{
+  "generatedAt": "2026-11-03T02:31:46.069Z",
+  "scope": "Format/container checks and complete local decoding; no personal content or names",
+  "results": [
+    {
+      "platform": "messenger",
+      "sha256": "03e45510d7632c39dd450182bd8ba049f13ea26a4fb5185b56df1c37a7bf0aa3",
+      "bytes": 25330,
+      "format": "mp4_container",
+      "fullyDecoded": true,
+      "streams": [
+        {
+          "codec_name": "h264",
+          "width": 640,
+          "height": 360
+        },
+        {
+          "codec_name": "aac"
+        }
+      ],
+      "duration": "2.000000"
+    },
+    {
+      "platform": "messenger",
+      "sha256": "1a41ce75aa0f2219b9d157d5d01dd64808e55b9eecadcce30916f67d4131005c",
+      "bytes": 66,
+      "format": "fixture_text"
+    },
+    {
+      "platform": "messenger",
+      "sha256": "1bb13a4951b6d5e9e1c28b21aeda2c51c86871965688fb36d73bd435af68d970",
+      "bytes": 18830,
+      "format": "mp4_container",
+      "fullyDecoded": true,
+      "streams": [
+        {
+          "codec_name": "aac"
+        }
+      ],
+      "duration": "2.000000"
+    },
+    {
+      "platform": "messenger",
+      "sha256": "33fadd0d3330609346d2347a7a7ed7d4500202c1c7e2e3e02384a2a4f6c0f0a0",
+      "bytes": 194441,
+      "format": "jpeg",
+      "fullyDecoded": true,
+      "streams": [
+        {
+          "codec_name": "mjpeg",
+          "width": 1536,
+          "height": 2048
+        }
+      ]
+    },
+    {
+      "platform": "messenger",
+      "sha256": "47f6c9aba29c93ed42270442639b466e4407a5f9fc4c1fefc6423c51d78da124",
+      "bytes": 92455,
+      "format": "pdf"
+    },
+    {
+      "platform": "messenger",
+      "sha256": "a43a9defdb9ecf3235d4ef5222c5bfc7dc65adca5c9ee73ead7a17693a036a06",
+      "bytes": 1177321,
+      "format": "mp4_container",
+      "fullyDecoded": true,
+      "streams": [
+        {
+          "codec_name": "h264",
+          "width": 576,
+          "height": 1252
+        },
+        {
+          "codec_name": "aac"
+        }
+      ],
+      "duration": "16.200000"
+    },
+    {
+      "platform": "messenger",
+      "sha256": "c27334fec72b63b3fde80d557e083097d0504689a00d7d185cd3a491479f5d6e",
+      "bytes": 24100,
+      "format": "mp4_container",
+      "fullyDecoded": true,
+      "streams": [
+        {
+          "codec_name": "h264",
+          "width": 640,
+          "height": 360
+        },
+        {
+          "codec_name": "aac"
+        }
+      ],
+      "duration": "2.020000"
+    },
+    {
+      "platform": "messenger",
+      "sha256": "ea36ab3f0a3ac85ecf8ef28da56f050ee83d51f1dfb9e45eeeaea6b482ccaa06",
+      "bytes": 8962,
+      "format": "png",
+      "fullyDecoded": true,
+      "streams": [
+        {
+          "codec_name": "png",
+          "width": 640,
+          "height": 360
+        }
+      ]
+    },
+    {
+      "platform": "messenger",
+      "sha256": "eea386152fc6a1fde481f01cfbbd4882dda938cb5cf22cc6e903e645aa36cf8c",
+      "bytes": 8622,
+      "format": "png",
+      "fullyDecoded": true,
+      "streams": [
+        {
+          "codec_name": "png",
+          "width": 640,
+          "height": 360
+        }
+      ]
+    },
+    {
+      "platform": "messenger",
+      "sha256": "ef4a01dd94dc8f65c9bacbcf8cadd4b22a200401ccceab3324e80e4317d94c3d",
+      "bytes": 113123,
+      "format": "jpeg",
+      "fullyDecoded": true,
+      "streams": [
+        {
+          "codec_name": "mjpeg",
+          "width": 1536,
+          "height": 2048
+        }
+      ]
+    },
+    {
+      "platform": "messenger",
+      "sha256": "f1d325cef0b6a04a8987a347d489bbe78db2130eedfcef198ac1681a1817faef",
+      "bytes": 595,
+      "format": "pdf"
+    },
+    {
+      "platform": "zalo",
+      "sha256": "0e8d8d9de1f57206426841fd0beed61e8800f719cbd3abbfd5f59e113a8ad5d2",
+      "bytes": 29070,
+      "format": "zip_container"
+    },
+    {
+      "platform": "zalo",
+      "sha256": "1a41ce75aa0f2219b9d157d5d01dd64808e55b9eecadcce30916f67d4131005c",
+      "bytes": 66,
+      "format": "fixture_text"
+    },
+    {
+      "platform": "zalo",
+      "sha256": "f1d325cef0b6a04a8987a347d489bbe78db2130eedfcef198ac1681a1817faef",
+      "bytes": 595,
+      "format": "pdf"
+    },
+    {
+      "platform": "zalo",
+      "sha256": "03e45510d7632c39dd450182bd8ba049f13ea26a4fb5185b56df1c37a7bf0aa3",
+      "bytes": 25330,
+      "format": "mp4_container",
+      "fullyDecoded": true,
+      "streams": [
+        {
+          "codec_name": "h264",
+          "width": 640,
+          "height": 360
+        },
+        {
+          "codec_name": "aac"
+        }
+      ],
+      "duration": "2.000000"
+    },
+    {
+      "platform": "zalo",
+      "sha256": "1bb13a4951b6d5e9e1c28b21aeda2c51c86871965688fb36d73bd435af68d970",
+      "bytes": 18830,
+      "format": "mp4_container",
+      "fullyDecoded": true,
+      "streams": [
+        {
+          "codec_name": "aac"
+        }
+      ],
+      "duration": "2.000000"
+    }
+  ]
+}

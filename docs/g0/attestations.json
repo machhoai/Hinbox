@@ -1,0 +1,20 @@
+{
+  "date": "2026-11-02",
+  "source": "User confirmations in this Codex chat; not inferred from send acknowledgements",
+  "deliveryConfirmed": [
+    { "platform": "messenger", "kind": "user" },
+    { "platform": "messenger", "kind": "group" },
+    { "platform": "zalo", "kind": "user" },
+    { "platform": "zalo", "kind": "group" }
+  ],
+  "probeMessagesAuthorized": 4,
+  "offlinePhoneMessagesReported": {
+    "messenger": ["user", "group"],
+    "zalo": ["user", "group"]
+  },
+  "notes": [
+    "The user confirmed all four authorized text messages appeared in the correct conversations.",
+    "The user entered the Messenger secure storage PIN in a masked local prompt; no PIN is retained in this report.",
+    "Zalo offline inputs were repeated after the probe confirmed socket closure."
+  ]
+}

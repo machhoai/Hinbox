@@ -1,0 +1,23 @@
+{
+  "verifiedOn": "2026-11-02",
+  "repositories": {
+    "zca-js": {
+      "url": "https://github.com/RFS-ADRENO/zca-js.git",
+      "commit": "2a7e360257dfe98e2eb48dc46bbf389834be7e0b",
+      "license": "MIT",
+      "npmVersion": "2.2.0",
+      "npmIntegrity": "sha512-pBU0T0/uadH3Neq7yMssUmE769VVuqKhL8YD1HqQQG8e6lkwueAopNu0vhJdqiJRHZdPIEomT2FxRzauOx4pgA=="
+    },
+    "mautrix-meta": {
+      "url": "https://github.com/mautrix/meta.git",
+      "commit": "a43d6ac3f831940a50a0810075756b7c9dd34831",
+      "license": "AGPL-3.0-or-later; named-party exceptions do not name UnifiedInbox"
+    }
+  },
+  "toolchain": {
+    "nodeTested": "22.22.3",
+    "pnpmTested": "11.13.0",
+    "go": "1.27.3",
+    "goWindowsArchiveSha256": "f26081f438319757f8a1b46d7d0b2c5ec7583d4038e485e0aa725cfde7885fff"
+  }
+}

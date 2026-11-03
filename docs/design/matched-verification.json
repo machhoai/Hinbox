@@ -1,0 +1,30 @@
+{
+  "checkedAt": "2026-11-03T08:58:15.985Z",
+  "scope": "Headless Edge, isolated browser fixture; not provider or native IPC evidence",
+  "viewports": [
+    "1383x984",
+    "960x640"
+  ],
+  "checks": [
+    "pin/unpin and local preference",
+    "member list collapse/expand",
+    "light/dark theme incl selected row",
+    "image dialog open/close",
+    "audio preview play/stop state",
+    "loaded-message search",
+    "detail sidebar and narrow overlay",
+    "composer visible and no horizontal overflow"
+  ],
+  "pageErrors": [],
+  "native": {
+    "build": "passed",
+    "verified": [
+      "Existing SQLite fixture and draft loaded",
+      "Visual preview opened with grouped messages and local artwork",
+      "Custom frameless titlebar preserved",
+      "Dark/light rendering inspected"
+    ],
+    "providerConnected": false
+  },
+  "uiTests": 10
+}

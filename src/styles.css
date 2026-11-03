@@ -1,0 +1,86 @@
+@import "tailwindcss" source(none);
+@import "@fontsource-variable/manrope";
+@import "./generated/design-tokens.css";
+@source "./";
+@custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+@layer base {
+  :root {
+    @apply [font-family:var(--font-sans)] [color:var(--ink)] [background:var(--canvas)] antialiased [font-synthesis:none] [text-rendering:optimizeLegibility] [color-scheme:light];
+  }
+  :root[data-theme="dark"] {
+    @apply [color-scheme:dark];
+  }
+  body {
+    @apply m-0 min-w-[960px] min-h-[640px];
+  }
+  * {
+    @apply [scrollbar-width:thin] [scrollbar-color:var(--control-border)_transparent];
+  }
+  /* WebView2: keep a rounded, draggable thumb without the native arrow buttons. */
+  @supports selector(::-webkit-scrollbar) {
+    * {
+      @apply [scrollbar-width:auto] [scrollbar-color:auto];
+    }
+    ::-webkit-scrollbar {
+      @apply h-2.5 w-2.5;
+    }
+    ::-webkit-scrollbar-track,
+    ::-webkit-scrollbar-corner {
+      @apply bg-transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      @apply min-h-10 rounded-full border-[3px] border-solid border-transparent bg-[var(--control-border)] bg-clip-content;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      @apply bg-[var(--brand)];
+    }
+    ::-webkit-scrollbar-button {
+      @apply hidden h-0 w-0;
+    }
+  }
+  button,
+  input,
+  textarea {
+    @apply [font:inherit];
+  }
+  button {
+    @apply cursor-pointer;
+  }
+  button:disabled {
+    @apply cursor-not-allowed opacity-40;
+  }
+  button:focus-visible,
+  input:focus-visible,
+  textarea:focus-visible,
+  summary:focus-visible {
+    @apply outline-2 outline-offset-4 outline-[var(--brand)];
+  }
+  summary {
+    @apply cursor-pointer list-none;
+  }
+  summary::-webkit-details-marker {
+    @apply hidden;
+  }
+  svg {
+    @apply shrink-0 [stroke-width:1.55];
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      @apply animate-none! transition-none! scroll-auto!;
+    }
+  }
+  @media (forced-colors: active) {
+    * {
+      @apply [scrollbar-width:auto] [scrollbar-color:auto];
+    }
+    ::-webkit-scrollbar-thumb {
+      @apply bg-[ButtonText];
+    }
+    button:focus-visible,
+    summary:focus-visible {
+      @apply [outline:2px_solid_Highlight];
+    }
+  }
+}

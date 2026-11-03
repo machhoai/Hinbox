@@ -1,0 +1,25 @@
+{
+  "generatedAt": "2026-11-03T07:34:32.796119+00:00",
+  "tailwind": "4.3.3",
+  "vitePlugin": "4.3.3",
+  "scope": "Application UI style migration and completion of light/dark glass design system",
+  "uiSlots": 143,
+  "migratedDeclarations": 1096,
+  "oldComponentCSSRulesRemaining": 0,
+  "checks": {
+    "eslint": "passed",
+    "typecheck": "passed",
+    "frontendBuild": "passed",
+    "nativeDebugBuild": "passed",
+    "format": "passed",
+    "uiAndContractTests": 5,
+    "designSystemProblems": 0,
+    "livePreviewsRendered": 5,
+    "browserStyleComparisons": 4,
+    "comparedElementsPerCase": 31,
+    "computedStyleDifferences": 0,
+    "nativeLightAndDark": "visually_verified"
+  },
+  "binarySha256": "4be6ad991a0036fad18e5b0fa9250c9cb8861374aef467f821eb5d0390e3d259",
+  "note": "CSS remaining in src/styles.css is Tailwind setup, theme values, base @apply and keyframes; provider functionality remains G2."
+}

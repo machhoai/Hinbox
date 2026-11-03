@@ -1,0 +1,71 @@
+{
+  "generatedAt": "2026-11-03T02:52:39.448301+00:00",
+  "scope": "G1 Windows desktop foundation; synthetic data only; no provider authentication or messages",
+  "gate": "passed_foundation",
+  "environment": {
+    "os": "Windows-11-10.0.26300-SP0",
+    "architecture": "AMD64",
+    "rust": "1.97.1",
+    "node": "22.22.3",
+    "pnpm": "11.13.0"
+  },
+  "automated": {
+    "localCheckScript": "passed",
+    "format": "passed",
+    "eslint": "passed",
+    "typescriptBuild": "passed",
+    "viteBuild": "passed",
+    "vitest": {
+      "passed": 4,
+      "failed": 0
+    },
+    "nodeG0Regression": {
+      "passed": 12,
+      "failed": 0
+    },
+    "rust": {
+      "passed": 6,
+      "failed": 0
+    },
+    "clippyWarningsDenied": "passed"
+  },
+  "native": {
+    "embeddedFrontend": "http://tauri.localhost/",
+    "initialEmptySnapshot": true,
+    "explicitFixtureInsert": true,
+    "fixtureConversationCount": 3,
+    "messageLoadViaIPC": true,
+    "draftSaveViaIPC": true,
+    "restartPreservesConversations": true,
+    "restartDraftVisibleInUI": true,
+    "singleInstance": true,
+    "diagnostics": {
+      "heartbeat": true,
+      "checkpointBeforeAck": true,
+      "dpapiOneMiB": true,
+      "sidecarShutdown": true
+    },
+    "fixtureWorkerLeftRunning": false,
+    "providerConnected": false,
+    "applicationLeftOpen": true
+  },
+  "binary": {
+    "path": "src-tauri/target/debug/unified-inbox.exe",
+    "sha256": "d651e629afdb9e4d1282425d6cf8231c99b401f7a836b8447c5409e94b06d12c",
+    "profile": "debug",
+    "installer": false
+  },
+  "storage": {
+    "sqliteContentEncrypted": false,
+    "sessions": "Windows DPAPI CurrentUser",
+    "migrationVersion": 1,
+    "g0SessionsImported": false
+  },
+  "limits": [
+    "Provider adapters remain G2 work.",
+    "G0 Messenger periodic checkpoints have not yet been migrated to the durable ACK protocol.",
+    "No installer/release acceptance.",
+    "Live media gaps remain in G0-MEDIA.md; calls deferred.",
+    "Drafts require the Save draft button in G1."
+  ]
+}
