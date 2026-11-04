@@ -2,10 +2,19 @@ export function normalizeZaloMessage(
   message,
   names = new Map(),
   historical = false,
+  ownId = "",
 ) {
   const data = message?.data ?? {};
   const kind = message?.type === 1 ? "group" : "user";
-  const threadId = String(message?.threadId ?? "");
+  const selfSent =
+    !!message?.isSelf ||
+    String(data.uidFrom ?? "") === "0" ||
+    (!!ownId && String(data.uidFrom ?? "") === String(ownId));
+  const threadId = String(
+    kind === "user" && selfSent && data.idTo
+      ? data.idTo
+      : (message?.threadId ?? ""),
+  );
   const sourceId = String(data.msgId ?? "");
   const sourceTime = Number(data.ts);
   if (
@@ -36,7 +45,7 @@ export function normalizeZaloMessage(
       }[contentType] ?? "[Nội dung chưa hỗ trợ]");
   const title =
     names.get(`${kind}:${threadId}`) ||
-    (kind === "user" && !message.isSelf ? data.dName : "") ||
+    (kind === "user" && !selfSent ? data.dName : "") ||
     `${kind === "group" ? "Nhóm" : "Hội thoại"} ${threadId.slice(-6)}`;
   return {
     threadId,
@@ -46,7 +55,16 @@ export function normalizeZaloMessage(
     body,
     contentType,
     sourceTime,
-    selfSent: !!message.isSelf,
+    selfSent,
+    senderName: Array.from(
+      String(
+        selfSent
+          ? "Bạn"
+          : names.get(`user:${data.uidFrom}`) || data.dName || "",
+      ),
+    )
+      .slice(0, 256)
+      .join(""),
     historical,
   };
 }

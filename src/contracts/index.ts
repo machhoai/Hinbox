@@ -17,15 +17,67 @@ export const MessageSchema = z
     body: z.string(),
     sourceTime: z.number().int(),
     selfSent: z.boolean(),
+    deliveryState: z.enum(["sent", "delivered", "read"]).nullable().optional(),
     contentType: z.string(),
+    rich: z
+      .object({
+        contextAvailable: z.boolean(),
+        attachments: z.array(
+          z
+            .object({
+              id: z.string().uuid(),
+              name: z.string(),
+              kind: z.string(),
+              mime: z.string().nullable(),
+              size: z.number().nullable(),
+              state: z.string(),
+              fileId: z.string().uuid().nullable(),
+              errorCode: z.string().nullable().optional(),
+            })
+            .strict(),
+        ),
+        reactions: z.array(
+          z
+            .object({
+              emoji: z.string(),
+              count: z.number(),
+              mine: z.boolean(),
+              myCount: z.number().int().nonnegative().optional(),
+              people: z.array(z.string()),
+            })
+            .strict(),
+        ),
+        replyTo: z.string().nullable(),
+        replyText: z.string().nullable(),
+        edited: z.boolean(),
+        recalled: z.boolean(),
+      })
+      .strict()
+      .optional(),
+    senderName: z.string().max(1024).optional(),
+    senderKey: z.string().nullable().optional(),
     fixture: z.boolean(),
   })
   .strict();
+export const ConversationCursorSchema = z
+  .object({
+    updatedAt: z.number().int().nonnegative(),
+    id: z.string().min(1).max(128),
+  })
+  .strict();
+export const ConversationPageSchema = z
+  .object({
+    conversations: z.array(ConversationSchema),
+    next: ConversationCursorSchema.nullable(),
+  })
+  .strict();
+export type ConversationCursor = z.infer<typeof ConversationCursorSchema>;
 export const SnapshotSchema = z
   .object({
     version: z.literal(1),
     schemaVersion: z.number().int(),
     conversations: z.array(ConversationSchema),
+    conversationNext: ConversationCursorSchema.nullable().optional(),
     storageMode: z.literal("sqlite_plaintext_dpapi_secrets"),
     fixtureCount: z.number().int(),
   })
@@ -47,6 +99,7 @@ export const OutboxSchema = z.array(
   z
     .object({
       id: z.string().uuid(),
+      createdAt: z.number().optional(),
       body: z.string(),
       state: z.enum(["queued", "sending", "accepted", "failed", "unknown"]),
       providerId: z.string().nullable(),
@@ -85,7 +138,7 @@ export const ConnectionSchema = z
     hasSession: z.boolean(),
     errorCode: z.enum(["connector_failed"]).nullable(),
     historyState: z
-      .enum(["idle", "waiting", "loading", "ready", "partial"])
+      .enum(["idle", "waiting", "loading", "ready", "partial", "empty"])
       .default("idle"),
   })
   .strict();

@@ -37,6 +37,7 @@ export default tseslint.config(
       "connectors/messenger/*.mjs",
       "connectors/protocol/*.mjs",
       "tests/g2/*.mjs",
+      "tests/g3/*.mjs",
       "scripts/g1/*.mjs",
       "scripts/design/*.mjs",
     ],

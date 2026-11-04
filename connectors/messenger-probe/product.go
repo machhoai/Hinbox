@@ -25,6 +25,7 @@ import (
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
 	"os"
+	"sort"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -42,17 +43,24 @@ func productID() string {
 }
 
 type productHost struct {
-	writer     func(map[string]any)
-	events     atomic.Uint64
-	decrypted  atomic.Uint64
-	failures   atomic.Uint64
-	backfill   sync.Map
-	output     sync.Mutex
-	checkpoint sync.Mutex
-	revision   uint64
-	acks       sync.Map
-	ctx        context.Context
-	catalog    *threadCatalog
+	catchup         chan struct{}
+	catchingUp      atomic.Bool
+	fetchWebHistory func(context.Context, socket.Task) (*table.LSTable, error)
+	writer          func(map[string]any)
+	events          atomic.Uint64
+	decrypted       atomic.Uint64
+	failures        atomic.Uint64
+	backfill        sync.Map
+	messageThreads  sync.Map
+	operations      sync.Map
+	sentMutex       sync.Mutex
+	sentRefresh     map[string]*time.Timer
+	output          sync.Mutex
+	checkpoint      sync.Mutex
+	revision        uint64
+	acks            sync.Map
+	ctx             context.Context
+	catalog         *threadCatalog
 }
 
 func (h *productHost) write(v map[string]any) {
@@ -103,6 +111,10 @@ func (h *productHost) event(value any) {
 		h.write(map[string]any{"kind": "status", "phase": "connecting"})
 	}
 	if v["event"] == "e2ee_connected" {
+		select {
+		case h.catchup <- struct{}{}:
+		default:
+		}
 		h.write(map[string]any{"kind": "status", "phase": "connected"})
 	}
 	if v["event"] == "history_restored" {
@@ -167,6 +179,10 @@ func (h *productHost) open(data *table.LSTable, historical bool) {
 		h.catalog.mutex.Lock()
 		thread, ok := h.catalog.threads[m.ThreadKey]
 		name := h.title(thread)
+		sender := h.catalog.contacts[m.SenderId]
+		if sender == "" {
+			sender = fmt.Sprintf("Thành viên %d", m.SenderId)
+		}
 		h.catalog.mutex.Unlock()
 		if !ok || thread.Type.IsWhatsApp() {
 			continue
@@ -181,9 +197,33 @@ func (h *productHost) open(data *table.LSTable, historical bool) {
 			content = "unsupported"
 			body = "[Nội dung chưa hỗ trợ]"
 		}
+		stickerID := m.StickerId
+		if stickerID == 0 {
+			for _, attachment := range data.LSInsertStickerAttachment {
+				if attachment.MessageId == m.MessageId && attachment.TargetId > 0 {
+					stickerID = attachment.TargetId
+					break
+				}
+			}
+		}
 		_, backfilling := h.backfill.Load(m.ThreadKey)
-		h.message(fmt.Sprint(m.ThreadKey), m.MessageId, kind, name, body, content, m.TimestampMs, m.SenderId == h.catalog.selfID, historical || backfilling)
+		attachments := openAttachments(data, m.MessageId)
+		if len(attachments) > 0 {
+			content = attachments[0].Kind
+			if m.Text == "" {
+				body = mediaLabel(content)
+			}
+		}
+		if stickerID > 0 {
+			content = "sticker"
+			if m.Text == "" {
+				body = mediaLabel(content)
+			}
+		}
+		h.richMessage(fmt.Sprint(m.ThreadKey), m.MessageId, kind, name, body, content, m.TimestampMs, m.SenderId == h.catalog.selfID, historical || backfilling, sender, map[string]any{"sender": fmt.Sprint(m.SenderId), "self": m.SenderId == h.catalog.selfID, "stickerId": stickerID}, attachments, m.ReplySourceId)
 	}
+	h.openPatches(data)
+	h.openReceipts(data)
 }
 func (h *productHost) inventory() {
 	h.catalog.mutex.Lock()
@@ -218,43 +258,41 @@ func (h *productHost) inventory() {
 		h.commit("conversations", map[string]any{"conversations": rows[i:end]})
 	}
 }
-func (h *productHost) message(thread, id, kind, title, body, content string, ts int64, self, historical bool) {
+func (h *productHost) message(thread, id, kind, title, body, content string, ts int64, self, historical bool, sender ...string) {
 	if id == "" || ts <= 0 || len(body) > 32000 {
 		return
 	}
-	h.commit("messages", map[string]any{"messages": []map[string]any{{"threadId": thread, "sourceId": id, "kind": kind, "title": title, "body": body, "contentType": content, "sourceTime": ts, "selfSent": self, "historical": historical}}})
-}
-func (h *productHost) encrypted(evt *events.FBMessage) {
-	target := evt.Info.Chat
-	name := "Hội thoại Messenger"
-	h.catalog.mutex.Lock()
-	for _, thread := range h.catalog.threads {
-		if fmt.Sprint(thread.JID) == target.User {
-			name = h.title(thread)
-			break
-		}
+	senderName := ""
+	if len(sender) > 0 {
+		senderName = sender[0]
 	}
-	h.catalog.mutex.Unlock()
-	content := evt.GetConsumerApplication().GetPayload().GetContent()
-	body := "[Nội dung chưa hỗ trợ]"
-	kind := "unsupported"
-	if content.GetMessageText() != nil {
-		body = content.GetMessageText().GetText()
-		kind = "text"
-	}
-	h.message(target.String(), string(evt.Info.ID), targetKind(target), name, body, kind, evt.Info.Timestamp.UnixMilli(), evt.Info.IsFromMe, false)
+	h.commit("messages", map[string]any{"messages": []map[string]any{{"threadId": thread, "sourceId": id, "kind": kind, "title": title, "body": body, "contentType": content, "sourceTime": ts, "selfSent": self, "historical": historical, "senderName": senderName}}})
 }
+func (h *productHost) encrypted(evt *events.FBMessage) { h.encryptedRich(evt) }
 
 type productCommand struct {
-	Version    int    `json:"version"`
-	Kind       string `json:"kind"`
-	ID         string `json:"id"`
-	Thread     string `json:"threadId"`
-	ThreadKind string `json:"threadKind"`
-	Body       string `json:"body"`
-	PIN        string `json:"pin"`
-	Before     int64  `json:"before"`
-	BeforeID   string `json:"beforeId"`
+	ThroughTime     int64           `json:"throughTime"`
+	ReadMessages    []productRead   `json:"readMessages"`
+	CreatedAt       int64           `json:"createdAt"`
+	Files           []productFile   `json:"files"`
+	OperationID     string          `json:"operationId"`
+	Operation       string          `json:"operation"`
+	TargetMessageID string          `json:"targetMessageId"`
+	Context         json.RawMessage `json:"context"`
+	Descriptor      json.RawMessage `json:"descriptor"`
+	Destination     string          `json:"destination"`
+	ThumbnailPath   string          `json:"thumbnailPath"`
+	File            productFile     `json:"file"`
+	Hold            bool            `json:"hold"`
+	Version         int             `json:"version"`
+	Kind            string          `json:"kind"`
+	ID              string          `json:"id"`
+	Thread          string          `json:"threadId"`
+	ThreadKind      string          `json:"threadKind"`
+	Body            string          `json:"body"`
+	PIN             string          `json:"pin"`
+	Before          int64           `json:"before"`
+	BeforeID        string          `json:"beforeId"`
 }
 
 func runProduct() {
@@ -278,7 +316,7 @@ func runProduct() {
 	if json.Unmarshal(scanner.Bytes(), &start) != nil || start.Version != 2 || start.Kind != "start" {
 		return
 	}
-	h := &productHost{ctx: ctx, revision: start.Revision, catalog: newCatalog()}
+	h := &productHost{ctx: ctx, revision: start.Revision, catalog: newCatalog(), catchup: make(chan struct{}, 1)}
 	productOutput = h.event
 	commands := make(chan productCommand, 8)
 	go func() {
@@ -357,6 +395,9 @@ func runProduct() {
 	}
 	defer encrypted.close()
 	encrypted.client.AddEventHandler(func(value any) {
+		if receipt, ok := value.(*events.Receipt); ok {
+			h.encryptedReceipt(receipt)
+		}
 		if evt, ok := value.(*events.FBMessage); ok {
 			encrypted.checkpoint()
 			h.encrypted(evt)
@@ -371,10 +412,15 @@ func runProduct() {
 		select {
 		case <-ctx.Done():
 			return
+		case <-h.catchup:
+			h.catchUp(encrypted)
 		case cmd := <-commands:
 			if cmd.Kind == "network_test" {
 				gate.setOffline(true)
 				h.write(map[string]any{"kind": "status", "phase": "connecting"})
+				if cmd.Hold {
+					continue
+				}
 				time.AfterFunc(45*time.Second, func() {
 					gate.setOffline(false)
 					client.ForceReconnect()
@@ -384,11 +430,32 @@ func runProduct() {
 				})
 				continue
 			}
-			if cmd.Kind == "send_text" {
+			if cmd.Kind == "network_resume" {
+				gate.setOffline(false)
+				client.ForceReconnect()
+				if !encrypted.client.IsConnected() {
+					_ = encrypted.client.Connect()
+				}
+				continue
+			}
+			if cmd.Kind == "g3_operation" {
+				operationCtx, cancelOperation := context.WithTimeout(ctx, 140*time.Second)
+				h.operations.Store(cmd.ID, cancelOperation)
+				go func(cmd productCommand) {
+					defer cancelOperation()
+					defer h.operations.Delete(cmd.ID)
+					h.richOperation(operationCtx, client, encrypted, gate, cmd)
+				}(cmd)
+			} else if cmd.Kind == "cancel_operation" {
+				if value, ok := h.operations.Load(cmd.OperationID); ok {
+					value.(context.CancelFunc)()
+				}
+			} else if cmd.Kind == "send_text" {
 				h.send(ctx, client, encrypted, cmd)
 			} else if cmd.Kind == "restore_history" {
 				encrypted.restoreHistory(cmd.PIN)
 				cmd.PIN = ""
+				h.catchUp(encrypted)
 			} else if cmd.Kind == "history" {
 				h.archive(encrypted, cmd)
 			} else {
@@ -397,7 +464,63 @@ func runProduct() {
 		}
 	}
 }
-func (h *productHost) archive(p *encryptedProbe, cmd productCommand) {
+
+// Refresh the latest encrypted page on connect/reconnect. The socket does not
+// consistently replay self-sent messages from another device. Durable database
+// source keys make this read-only replay safe. Deep history stays user-paged.
+func (h *productHost) catchUp(p *encryptedProbe) {
+	p.historyMutex.Lock()
+	available := p.history != nil && p.history.ID != ""
+	p.historyMutex.Unlock()
+	if !available {
+		return
+	}
+	h.catalog.mutex.Lock()
+	threads := []conversation{}
+	for _, thread := range h.catalog.threads {
+		if thread.Type.IsWhatsApp() && thread.JID != 0 {
+			threads = append(threads, thread)
+		}
+	}
+	h.catalog.mutex.Unlock()
+	sort.Slice(threads, func(i, j int) bool { return threads[i].Activity > threads[j].Activity })
+	complete := len(threads) <= 50
+	if len(threads) > 50 {
+		threads = threads[:50]
+	}
+	h.catchingUp.Store(true)
+	h.write(map[string]any{"kind": "status", "phase": "connected", "code": "history_loading"})
+	defer func() {
+		h.catchingUp.Store(false)
+		state := "partial"
+		if complete {
+			state = "ready"
+		}
+		h.write(map[string]any{"kind": "status", "phase": "connected", "code": "history_" + state})
+	}()
+	deadline := time.Now().Add(60 * time.Second)
+	for _, thread := range threads {
+		if time.Now().After(deadline) || p.ctx.Err() != nil {
+			complete = false
+			return
+		}
+		server := waTypes.MessengerServer
+		if !thread.Type.IsOneToOne() {
+			server = waTypes.GroupServer
+		}
+		target := waTypes.NewJID(fmt.Sprint(thread.JID), server)
+		if !h.archive(p, productCommand{Thread: target.String()}) {
+			complete = false
+		}
+	}
+}
+func (h *productHost) archive(p *encryptedProbe, cmd productCommand) bool {
+	state := "partial"
+	defer func() {
+		if !h.catchingUp.Load() {
+			h.write(map[string]any{"kind": "status", "phase": "connected", "code": "history_" + state})
+		}
+	}()
 	if id, err := strconv.ParseInt(cmd.Thread, 10, 64); err == nil {
 		ctx, cancel := context.WithTimeout(p.ctx, 30*time.Second)
 		defer cancel()
@@ -407,23 +530,29 @@ func (h *productHost) archive(p *encryptedProbe, cmd productCommand) {
 		if cmd.BeforeID == "" {
 			task = &socket.CreateThreadTask{ThreadFBID: id, SyncGroup: 1}
 		}
-		rows, err := p.meta.ExecuteTasks(ctx, task)
-		if err == nil {
-			h.open(rows, true)
+		fetch := h.fetchWebHistory
+		if fetch == nil {
+			fetch = func(ctx context.Context, task socket.Task) (*table.LSTable, error) {
+				return p.meta.ExecuteTasks(ctx, task)
+			}
 		}
-		h.write(map[string]any{"kind": "status", "phase": "connected", "code": "history_ready"})
-		return
+		rows, err := fetch(ctx, task)
+		if err != nil {
+			return false
+		}
+		h.open(rows, true)
+		state = "ready"
+		return true
 	}
 	target, err := waTypes.ParseJID(cmd.Thread)
 	if err != nil || (target.Server != waTypes.MessengerServer && target.Server != waTypes.GroupServer) {
-		return
+		return false
 	}
 	p.historyMutex.Lock()
 	device := p.history
 	p.historyMutex.Unlock()
 	if device == nil || device.ID == "" {
-		h.write(map[string]any{"kind": "status", "phase": "connected", "code": "history_partial"})
-		return
+		return false
 	}
 	ctx, cancel := context.WithTimeout(p.ctx, 45*time.Second)
 	defer cancel()
@@ -433,11 +562,11 @@ func (h *productHost) archive(p *encryptedProbe, cmd productCommand) {
 	}
 	page, err := p.meta.GetSecureHistoryClient().FetchMessages(ctx, device, target.User, true, before, 20)
 	if err != nil {
-		return
+		return false
 	}
 	updated, err := device.WithEpochs(page.Epochs)
 	if err != nil {
-		return
+		return false
 	}
 	p.historyMutex.Lock()
 	p.history = updated
@@ -466,16 +595,17 @@ func (h *productHost) archive(p *encryptedProbe, cmd productCommand) {
 			continue
 		}
 		content := decoded.GetConsumerApplication().GetPayload().GetContent()
-		body := "[Nội dung chưa hỗ trợ]"
-		kind := "unsupported"
-		if content.GetMessageText() != nil {
-			body = content.GetMessageText().GetText()
-			kind = "text"
-		}
 		meta := r.Message.Message.GetMetadata()
-		h.message(target.String(), meta.GetMessageID(), targetKind(target), name, body, kind, r.Message.TimestampMS, meta.GetSenderID() == fmt.Sprint(h.catalog.selfID), true)
+		if revoke := decoded.GetConsumerApplication().GetPayload().GetApplicationData().GetRevoke(); revoke != nil {
+			h.commit("patches", map[string]any{"patches": []productPatch{{Thread: target.String(), Kind: targetKind(target), Source: revoke.GetKey().GetID(), Operation: "recall", Timestamp: r.Message.TimestampMS}}})
+			continue
+		}
+		senderID := meta.GetSenderID()
+		sender := waTypes.NewJID(senderID, waTypes.MessengerServer).String()
+		h.encryptedContent(target, meta.GetMessageID(), name, r.Message.TimestampMS, senderID == fmt.Sprint(h.catalog.selfID), true, sender, content, decoded.FBApplication.GetMetadata().GetQuotedMessage().GetStanzaID())
 	}
-	h.write(map[string]any{"kind": "status", "phase": "connected", "code": "history_ready"})
+	state = "ready"
+	return true
 }
 func (h *productHost) send(ctx context.Context, client *messagix.Client, p *encryptedProbe, cmd productCommand) {
 	state := "failed"
@@ -525,8 +655,11 @@ func (h *productHost) send(ctx context.Context, client *messagix.Client, p *encr
 	state = "unknown"
 	response, err := p.client.SendFBMessage(sendCtx, jid, message, nil)
 	p.checkpoint()
-	if err == nil && response.ID != "" {
-		state = "accepted"
+	if response.ID != "" {
 		provider = string(response.ID)
+		if err == nil {
+			state = "accepted"
+			h.refreshSentHistory(p, jid)
+		}
 	}
 }

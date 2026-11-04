@@ -11,12 +11,91 @@ const calls = vi.hoisted(() => ({
   messages: vi.fn().mockResolvedValue([]),
   draft: vi.fn().mockResolvedValue("Synthetic draft"),
   queueText: vi.fn(),
+  saveDraft: vi.fn().mockResolvedValue(undefined),
   outbox: vi.fn().mockResolvedValue([]),
+  messagePage: vi.fn().mockResolvedValue([]),
+  fetchMessengerHistory: vi.fn().mockResolvedValue(undefined),
+  messengerConnection: vi
+    .fn()
+    .mockResolvedValue({ phase: "connected", historyState: "partial" }),
 }));
 vi.mock("../api", () => ({ api: calls, errorText: () => "Lỗi thử nghiệm" }));
+const richCalls = vi.hoisted(() => ({
+  queue: vi.fn().mockResolvedValue("operation"),
+  operations: vi.fn().mockResolvedValue([]),
+}));
+vi.mock("../rich-api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../rich-api")>()),
+  richApi: {
+    ...richCalls,
+    capabilities: vi.fn().mockResolvedValue({
+      album: false,
+      media: true,
+      reply: true,
+      reaction: true,
+      edit: true,
+      recall: true,
+      sticker: false,
+      maxBytes: 20,
+      cancelUpload: "queued_only",
+      cancelDownload: true,
+    }),
+    prepare: vi.fn().mockResolvedValue(0),
+    read: vi.fn().mockResolvedValue(undefined),
+  },
+}));
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+});
+it("loads older messages at the top and coalesces repeated scroll/wheel events", async () => {
+  const row = {
+    id: "cursor",
+    body: "Current synthetic message",
+    sourceTime: 20,
+    selfSent: false,
+    contentType: "text",
+    fixture: false,
+  };
+  calls.messages.mockResolvedValueOnce([row]);
+  let finish!: (rows: (typeof row)[]) => void;
+  calls.messagePage.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+  );
+  render(
+    <ConversationPane
+      conversation={{
+        id: "history",
+        platform: "messenger",
+        title: "Synthetic",
+        preview: "",
+        updatedAt: 20,
+        unread: 0,
+        kind: "user",
+        fixture: false,
+      }}
+      canSend
+      onError={vi.fn()}
+    />,
+  );
+  await screen.findByText("Current synthetic message");
+  expect(
+    screen.queryByText(/Nạp trang lịch sử Messenger/),
+  ).not.toBeInTheDocument();
+  const timeline = screen.getByTestId("message-timeline");
+  fireEvent.scroll(timeline, { target: { scrollTop: 0 } });
+  fireEvent.scroll(timeline, { target: { scrollTop: 0 } });
+  fireEvent.wheel(timeline, { deltaY: -100 });
+  expect(calls.messagePage).toHaveBeenCalledTimes(1);
+  expect(screen.getByText("Đang tải tin nhắn cũ…")).toBeInTheDocument();
+  finish([
+    { ...row, id: "older", sourceTime: 10, body: "Older synthetic message" },
+  ]);
+  await screen.findByText("Older synthetic message");
+  expect(calls.fetchMessengerHistory).not.toHaveBeenCalled();
 });
 it("queues a connected Zalo draft once and clears only after durable acceptance", async () => {
   let accept!: (value: string) => void;
@@ -56,4 +135,161 @@ it("queues a connected Zalo draft once and clears only after durable acceptance"
   expect(draft).toHaveValue("Synthetic draft");
   accept("accepted");
   await waitFor(() => expect(draft).toHaveValue(""));
+});
+
+it("keeps text typed while an earlier message is being enqueued", async () => {
+  let finish!: (id: string) => void;
+  calls.queueText.mockImplementation(
+    () =>
+      new Promise<string>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  render(
+    <ConversationPane
+      conversation={{
+        id: "pending",
+        platform: "messenger",
+        title: "Synthetic",
+        preview: "",
+        updatedAt: 1,
+        unread: 0,
+        kind: "user",
+        fixture: false,
+      }}
+      canSend
+      onError={vi.fn()}
+    />,
+  );
+  const send = screen.getByRole("button", { name: "Gửi" });
+  await waitFor(() => expect(send).toBeEnabled());
+  fireEvent.click(send);
+  const input = screen.getByLabelText("Bản nháp riêng cho hội thoại");
+  fireEvent.change(input, { target: { value: "Next message remains" } });
+  finish("accepted");
+  await waitFor(() => expect(send).toBeEnabled());
+  expect(input).toHaveValue("Next message remains");
+  expect(calls.queueText).toHaveBeenCalledWith(
+    "pending",
+    "Synthetic draft",
+    expect.any(String),
+  );
+});
+it("shows the provider sender name in a real group without interpreting markup", async () => {
+  calls.messages.mockResolvedValueOnce([
+    {
+      id: "peer",
+      body: "Synthetic",
+      senderName: "<b>Peer name</b>",
+      sourceTime: 1,
+      selfSent: false,
+      contentType: "text",
+      fixture: false,
+    },
+  ]);
+  render(
+    <ConversationPane
+      conversation={{
+        id: "group",
+        platform: "zalo",
+        title: "Synthetic group",
+        preview: "",
+        updatedAt: 1,
+        unread: 0,
+        kind: "group",
+        fixture: false,
+      }}
+      onError={vi.fn()}
+    />,
+  );
+  expect(await screen.findByText("<b>Peer name</b>")).toBeInTheDocument();
+  expect(document.querySelector("b")).toBeNull();
+});
+it("groups visual bubbles while reply and reaction still target individual messages", async () => {
+  const rich = {
+    contextAvailable: true,
+    attachments: [],
+    reactions: [],
+    edited: false,
+    recalled: false,
+    replyTo: null,
+    replyText: null,
+  };
+  const first = {
+    id: "first",
+    body: "First grouped text",
+    senderKey: "peer-a",
+    senderName: "Synthetic peer",
+    sourceTime: 10000,
+    selfSent: false,
+    contentType: "text",
+    fixture: false,
+    rich,
+  };
+  calls.messages.mockResolvedValueOnce([
+    first,
+    { ...first, id: "second", body: "Second grouped text", sourceTime: 11000 },
+    {
+      ...first,
+      id: "different",
+      body: "Different identity",
+      sourceTime: 12000,
+      senderKey: "peer-b",
+    },
+  ]);
+  render(
+    <ConversationPane
+      conversation={{
+        id: "grouped",
+        platform: "messenger",
+        title: "Synthetic group",
+        preview: "",
+        updatedAt: 12000,
+        unread: 0,
+        kind: "group",
+        fixture: false,
+      }}
+      canSend
+      onError={vi.fn()}
+    />,
+  );
+  await screen.findByText("First grouped text");
+  expect(screen.getAllByText("Synthetic peer")).toHaveLength(2);
+  expect(document.getElementById("message-first")).toHaveAttribute(
+    "data-message-group-position",
+    "first",
+  );
+  expect(document.getElementById("message-second")).toHaveAttribute(
+    "data-message-group-position",
+    "last",
+  );
+  expect(document.getElementById("message-different")).toHaveAttribute(
+    "data-message-group-position",
+    "single",
+  );
+  fireEvent.contextMenu(screen.getByText("First grouped text"));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Trả lời tin nhắn" }));
+  const send = screen.getByRole("button", { name: "Gửi" });
+  await waitFor(() => expect(send).toBeEnabled());
+  fireEvent.click(send);
+  await waitFor(() =>
+    expect(richCalls.queue).toHaveBeenCalledWith(
+      "grouped",
+      "reply",
+      "first",
+      "Synthetic draft",
+      undefined,
+      expect.any(String),
+    ),
+  );
+  fireEvent.contextMenu(screen.getByText("Second grouped text"));
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Thả ❤️" }));
+  await waitFor(() =>
+    expect(richCalls.queue).toHaveBeenCalledWith(
+      "grouped",
+      "reaction",
+      "second",
+      "❤️",
+    ),
+  );
 });

@@ -19,3 +19,11 @@ The host encrypts checkpoints with Windows CurrentUser DPAPI, flushes the encryp
 Three startup attempts use capped exponential backoff (250 ms to 30 s). Only idempotent `ping` is retried; checkpoint and future send mutations are not replayed. A one-shot G1 diagnostic does not run a permanent provider connection. Continuous heartbeat, capability/event frames, authentication, pagination, media, and production adapters must extend this versioned contract in G2 without allowing UI access to private checkpoint payloads.
 
 The worker path is host-owned. The UI cannot pass executable paths, methods, URLs, filesystem paths or secrets to this supervisor. `worker.mjs` is a development/offline dependency on the installed Node runtime, not a bundled provider runtime.
+
+## G2 application IPC additions
+
+The public Tauri contract remains version 1 and never exposes private provider sessions. `get_conversation_page` accepts `before: null | {updatedAt, id}` and returns `{conversations, next}` in descending activity / ascending local ID order, 200 rows per page. The cursor stores the ordering tuple rather than looking up a row that may move during live activity. `get_snapshot` includes optional `conversationNext`; clients can walk pages and deduplicate by local ID while preserving selected conversations. Search/filter scope is explicitly the rows loaded on the client.
+
+Message DTOs include `senderName` (optional for older clients/fixtures). SQLite migration 3 stores sender display names separately from group titles. Missing historical names are shown as unknown, not inferred from the group title.
+
+Debug-only `test_connection_recovery` accepts optional `hold` and `resume` booleans. Default behavior remains an automatic 45-second isolated outage. A held test pauses supervisor retries until explicit resume; it never changes OS networking and never sends a message. Always resume a held test before ending a test session. Release builds reject this command.

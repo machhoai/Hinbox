@@ -1,0 +1,45 @@
+{
+  "observedAt": "2026-11-04T08:40:18.037645+00:00",
+  "status": "implemented_ui_native_verified_zalo_multi_reaction_live_pending",
+  "checks": {
+    "g3CheckPassed": true,
+    "uiTestsAtFullGate": 38,
+    "rustTests": 28,
+    "nodeG3Tests": 13,
+    "nodeG2Tests": 12,
+    "nodeG0Tests": 12,
+    "clippyWarningsDenied": true,
+    "pinnedGoBuildTest": true,
+    "uiTestsAfterFinalMediaMenuTest": 39,
+    "finalEslintAndFrontendBuild": true
+  },
+  "native": {
+    "results": [
+      {
+        "theme": "light",
+        "menuPresent": true,
+        "withinViewport": true,
+        "quickReactionCount": 6,
+        "focusInside": true
+      },
+      {
+        "theme": "dark",
+        "menuPresent": true,
+        "withinViewport": true,
+        "quickReactionCount": 6,
+        "focusInside": true
+      }
+    ],
+    "chatMutationsSent": 0
+  },
+  "limitations": [
+    "No new chat or reaction mutations sent to live platforms",
+    "Zalo repeated reactions and selective clear/restore have synthetic contract coverage, live verification pending",
+    "Counts reflect observed deduplicated events, not a complete provider reaction history",
+    "Unknown partial clear/restore is not retried; API removal clears all our reactions before restoring other known types"
+  ],
+  "sources": [
+    "https://zca-js.tdung.com/vi/models/Reaction",
+    "https://tdung.gitbook.io/zca-js/api/addreaction"
+  ]
+}

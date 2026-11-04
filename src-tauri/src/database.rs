@@ -4,9 +4,18 @@ use std::path::Path;
 
 pub struct Database {
     pub(crate) connection: Connection,
+    pub media_store: Option<crate::media_store::MediaStore>,
     pub notification_sink: Option<tokio::sync::mpsc::Sender<String>>,
 }
 impl Database {
+    pub fn notification_preview(&self, id: &str) -> Result<(String, String), CoreError> {
+        self.connection.query_row("SELECT a.platform,c.title,m.sender_name,m.body FROM conversations c JOIN accounts a ON a.id=c.account_id JOIN messages m ON m.conversation_id=c.id WHERE c.id=?1 AND m.self_sent=0 ORDER BY m.source_time DESC,m.id DESC LIMIT 1",[id],|r| {
+            let platform:String=r.get(0)?;let title:String=r.get(1)?;let sender:String=r.get(2)?;let body:String=r.get(3)?;
+            let label=if platform=="messenger" {"Messenger"} else {"Zalo"};
+            let content=if sender.is_empty() || sender==title {body} else {format!("{sender}: {body}")};
+            Ok((format!("{label} · {title}"),content.chars().take(240).collect()))
+        }).map_err(Into::into)
+    }
     pub fn history_reference(&self, id: &str, before: i64) -> Result<String, CoreError> {
         use rusqlite::OptionalExtension;
         Ok(self.connection.query_row("SELECT source_id FROM messages WHERE conversation_id=?1 AND source_time=?2 ORDER BY id LIMIT 1",params![id,before],|r|r.get(0)).optional()?.unwrap_or_default())
@@ -15,7 +24,13 @@ impl Database {
         self.connection.query_row("SELECT c.source_id FROM conversations c JOIN accounts a ON a.id=c.account_id JOIN session_references s ON s.account_id=a.id WHERE c.id=?1 AND a.platform='messenger' AND s.vault_key='messenger-primary' AND c.fixture=0",[id],|r|r.get(0)).map_err(Into::into)
     }
     pub fn open(path: &Path) -> Result<Self, CoreError> {
-        Self::initialize(Connection::open(path)?)
+        let mut db = Self::initialize(Connection::open(path)?)?;
+        db.media_store = Some(crate::media_store::MediaStore::new(
+            path.parent().unwrap_or(Path::new(".")).join("media-cache"),
+        )?);
+        let store = db.media_store.clone().ok_or(CoreError::Storage)?;
+        store.cleanup(&mut db, false)?;
+        Ok(db)
     }
     fn initialize(mut c: Connection) -> Result<Self, CoreError> {
         c.pragma_update(None, "foreign_keys", true)?;
@@ -23,7 +38,7 @@ impl Database {
         c.pragma_update(None, "synchronous", "FULL")?;
         c.busy_timeout(std::time::Duration::from_secs(5))?;
         let version: i64 = c.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version > 2 {
+        if version > 6 {
             return Err(CoreError::Storage);
         }
         if version == 0 {
@@ -36,6 +51,31 @@ impl Database {
             tx.execute_batch(include_str!("../migrations/002_live_ingest.sql"))?;
             tx.commit()?;
         }
+        if version < 3 {
+            let tx = c.transaction()?;
+            tx.execute_batch(include_str!("../migrations/003_message_sender.sql"))?;
+            tx.commit()?;
+        }
+        if version < 4 {
+            let tx = c.transaction()?;
+            tx.execute_batch(include_str!("../migrations/004_rich_messages.sql"))?;
+            tx.commit()?;
+        }
+        if version < 5 {
+            let tx = c.transaction()?;
+            tx.execute_batch(include_str!("../migrations/005_inbox_activity.sql"))?;
+            tx.commit()?;
+        }
+        if version < 6 {
+            let tx = c.transaction()?;
+            tx.execute_batch(include_str!("../migrations/006_reaction_events.sql"))?;
+            tx.commit()?;
+        }
+        c.execute("UPDATE operations SET state=CASE WHEN operation='download' THEN 'failed' WHEN operation='read' THEN 'queued' ELSE 'unknown' END,error_code='interrupted' WHERE state='sending'",[])?;
+        c.execute(
+            "UPDATE attachments SET state='failed' WHERE state='downloading'",
+            [],
+        )?;
         c.execute(
             "UPDATE outbox SET state='unknown' WHERE state='sending'",
             [],
@@ -43,6 +83,7 @@ impl Database {
         Ok(Self {
             connection: c,
             notification_sink: None,
+            media_store: None,
         })
     }
     pub(crate) fn stored_version(&self) -> Result<i64, CoreError> {
@@ -50,32 +91,60 @@ impl Database {
             .pragma_query_value(None, "user_version", |r| r.get(0))
             .map_err(Into::into)
     }
-    pub fn snapshot(&self) -> Result<Snapshot, CoreError> {
-        let mut query=self.connection.prepare("SELECT c.id,a.platform,c.title,c.preview,c.updated_at,c.unread,c.kind,c.fixture FROM conversations c JOIN accounts a ON c.account_id=a.id ORDER BY c.updated_at DESC,c.id LIMIT 200")?;
-        let conversations = query
-            .query_map([], |r| {
-                Ok(Conversation {
-                    id: r.get(0)?,
-                    platform: if r.get::<_, String>(1)? == "messenger" {
-                        Platform::Messenger
-                    } else {
-                        Platform::Zalo
-                    },
-                    title: r.get(2)?,
-                    preview: r.get(3)?,
-                    updated_at: r.get(4)?,
-                    unread: r.get(5)?,
-                    kind: r.get(6)?,
-                    fixture: r.get(7)?,
-                })
-            })?
+    pub fn conversation_page(
+        &self,
+        before: Option<&ConversationCursor>,
+    ) -> Result<ConversationPage, CoreError> {
+        if before.is_some_and(|c| c.id.is_empty() || c.id.len() > 128 || c.updated_at < 0) {
+            return Err(CoreError::Invalid);
+        }
+        let mut query=self.connection.prepare("SELECT c.id,a.platform,c.title,c.preview,c.updated_at,c.unread,c.kind,c.fixture FROM conversations c JOIN accounts a ON c.account_id=a.id WHERE (?1 IS NULL OR c.updated_at < ?1 OR (c.updated_at=?1 AND c.id>?2)) ORDER BY c.updated_at DESC,c.id LIMIT 201")?;
+        let mut conversations = query
+            .query_map(
+                params![before.map(|c| c.updated_at), before.map(|c| c.id.as_str())],
+                |r| {
+                    Ok(Conversation {
+                        id: r.get(0)?,
+                        platform: if r.get::<_, String>(1)? == "messenger" {
+                            Platform::Messenger
+                        } else {
+                            Platform::Zalo
+                        },
+                        title: r.get(2)?,
+                        preview: r.get(3)?,
+                        updated_at: r.get(4)?,
+                        unread: r.get(5)?,
+                        kind: r.get(6)?,
+                        fixture: r.get(7)?,
+                    })
+                },
+            )?
             .collect::<Result<Vec<_>, _>>()?;
+        let more = conversations.len() > 200;
+        conversations.truncate(200);
+        let next = if more {
+            conversations.last().map(|c| ConversationCursor {
+                updated_at: c.updated_at,
+                id: c.id.clone(),
+            })
+        } else {
+            None
+        };
+        Ok(ConversationPage {
+            conversations,
+            next,
+        })
+    }
+    pub fn snapshot(&self) -> Result<Snapshot, CoreError> {
+        let page = self.conversation_page(None)?;
+        let conversations = page.conversations;
         let fixture_count = conversations.iter().filter(|x| x.fixture).count();
         Ok(Snapshot {
             version: PROTOCOL_VERSION,
             schema_version: self.stored_version()?,
             conversations,
             fixture_count,
+            conversation_next: page.next,
             storage_mode: "sqlite_plaintext_dpapi_secrets",
         })
     }
@@ -88,6 +157,11 @@ impl Database {
         }
         self.connection
             .execute("UPDATE conversations SET unread=0 WHERE id=?1", [id])?;
+        self.connection.execute(
+            "UPDATE messages SET local_read=1 WHERE conversation_id=?1",
+            [id],
+        )?;
+        self.connection.execute("INSERT INTO conversation_reads SELECT ?1,coalesce(max(source_time),0),'~' FROM messages WHERE conversation_id=?1 ON CONFLICT(conversation_id) DO UPDATE SET source_time=max(source_time,excluded.source_time),message_id='~'",[id])?;
         Ok(())
     }
     pub fn message_page(&self, id: &str, before: Option<&str>) -> Result<Vec<Message>, CoreError> {
@@ -97,8 +171,8 @@ impl Database {
         if before.is_some_and(|cursor| cursor.len() > 128) {
             return Err(CoreError::Invalid);
         }
-        let mut query=self.connection.prepare("SELECT id,body,source_time,self_sent,content_type,fixture FROM (SELECT * FROM messages WHERE conversation_id=?1 AND (?2 IS NULL OR (source_time,id)<(SELECT source_time,id FROM messages WHERE conversation_id=?1 AND id=?2)) ORDER BY source_time DESC,id DESC LIMIT 100) ORDER BY source_time,id")?;
-        Ok(query
+        let mut query=self.connection.prepare("SELECT id,body,source_time,self_sent,content_type,fixture,sender_name,sender_source FROM (SELECT * FROM messages WHERE conversation_id=?1 AND (?2 IS NULL OR (source_time,id)<(SELECT source_time,id FROM messages WHERE conversation_id=?1 AND id=?2)) ORDER BY source_time DESC,id DESC LIMIT 100) ORDER BY source_time,id")?;
+        let mut rows = query
             .query_map(params![id, before], |r| {
                 Ok(Message {
                     id: r.get(0)?,
@@ -107,9 +181,26 @@ impl Database {
                     self_sent: r.get(3)?,
                     content_type: r.get(4)?,
                     fixture: r.get(5)?,
+                    sender_name: r.get(6)?,
+                    sender_key: {
+                        use sha2::{Digest, Sha256};
+                        let source: String = r.get(7)?;
+                        if source.is_empty() {
+                            None
+                        } else {
+                            Some(format!("{:x}", Sha256::digest(format!("{id}\0{source}"))))
+                        }
+                    },
+                    delivery_state: None,
+                    rich: Default::default(),
                 })
             })?
-            .collect::<Result<Vec<_>, _>>()?)
+            .collect::<Result<Vec<_>, _>>()?;
+        for m in &mut rows {
+            m.rich = self.rich_view(&m.id)?;
+            m.delivery_state = self.delivery_state(&m.id)?;
+        }
+        Ok(rows)
     }
     pub fn save_draft(&self, input: DraftInput) -> Result<(), CoreError> {
         input.validate()?;
@@ -237,7 +328,7 @@ mod tests {
         assert_eq!(db.messages("fixture-m-user").unwrap().len(), 1);
     }
 }
-#[derive(serde::Deserialize)]
+#[derive(Clone, serde::Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct LiveMessage {
     pub thread_id: String,
@@ -246,6 +337,8 @@ pub struct LiveMessage {
     pub title: String,
     pub body: String,
     pub content_type: String,
+    #[serde(default)]
+    pub sender_name: String,
     pub source_time: i64,
     pub self_sent: bool,
     pub historical: bool,
@@ -343,6 +436,7 @@ impl Database {
                 || !["user", "group"].contains(&m.kind.as_str())
                 || m.title.len() > 1024
                 || m.body.len() > 32000
+                || m.sender_name.len() > 1024
                 || m.source_time <= 0
                 || m.source_time > 9_007_199_254_740_991
                 || ![
@@ -384,17 +478,33 @@ impl Database {
                 |r| r.get(0),
             )?;
             let mid = uuid::Uuid::new_v4().to_string();
-            let changed=tx.execute("INSERT OR IGNORE INTO messages(id,conversation_id,source_id,body,content_type,source_time,received_time,updated_time,self_sent,fixture) VALUES(?1,?2,?3,?4,?5,?6,unixepoch()*1000,?6,?7,0)",params![mid,cid,m.source_id,m.body,m.content_type,m.source_time,m.self_sent])?;
+            // A read receipt can precede its base message. Resolve its timestamp now,
+            // so older messages arriving later inherit the same read watermark.
+            let self_receipt: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM receipt_events WHERE account_id=?1 AND thread_id=?2 AND kind=?3 AND actor_id='__self__' AND source_id=?4)",params![account,m.thread_id,m.kind,m.source_id],|r|r.get(0))?;
+            if self_receipt {
+                tx.execute("INSERT INTO conversation_reads VALUES(?1,?2,'~') ON CONFLICT(conversation_id) DO UPDATE SET source_time=max(source_time,excluded.source_time),message_id=CASE WHEN excluded.source_time>=source_time THEN '~' ELSE message_id END",params![cid,m.source_time])?;
+                tx.execute(
+                    "UPDATE messages SET local_read=1 WHERE conversation_id=?1 AND source_time<=?2",
+                    params![cid, m.source_time],
+                )?;
+            }
+            let already_read:bool=m.self_sent||m.historical||tx.query_row("SELECT EXISTS(SELECT 1 FROM conversation_reads WHERE conversation_id=?1 AND (source_time,message_id)>=(?2,?3)) OR EXISTS(SELECT 1 FROM receipt_events WHERE account_id=?4 AND thread_id=?5 AND kind=?6 AND actor_id='__self__' AND (source_id=?7 OR (source_id='' AND through_time>=?2)))",params![cid,m.source_time,mid,account,m.thread_id,m.kind,m.source_id],|r|r.get(0))?;
+            let changed=tx.execute("INSERT OR IGNORE INTO messages(id,conversation_id,source_id,body,content_type,source_time,received_time,updated_time,self_sent,fixture,sender_name,local_read) VALUES(?1,?2,?3,?4,?5,?6,unixepoch()*1000,?6,?7,0,?8,?9)",params![mid,cid,m.source_id,m.body,m.content_type,m.source_time,m.self_sent,m.sender_name,already_read])?;
             if changed > 0 {
-                if !m.self_sent && !m.historical {
+                if !already_read {
                     notify.insert(cid.clone());
                 }
                 inserted += 1;
-                tx.execute("UPDATE conversations SET preview=CASE WHEN ?2>=updated_at THEN ?3 ELSE preview END, updated_at=MAX(updated_at,?2), unread=unread+?4 WHERE id=?1",params![cid,m.source_time,m.body,i64::from(!m.self_sent && !m.historical)])?;
+                tx.execute("UPDATE conversations SET preview=CASE WHEN ?2>=updated_at THEN ?3 ELSE preview END, updated_at=MAX(updated_at,?2) WHERE id=?1",params![cid,m.source_time,m.body])?;
+            }
+            if m.self_sent {
+                tx.execute("UPDATE messages SET self_sent=1,local_read=1,sender_name='Bạn' WHERE conversation_id=?1 AND source_id=?2",params![cid,m.source_id])?;
+                tx.execute("UPDATE outbox SET state='accepted' WHERE conversation_id=?1 AND provider_id=?2 AND state IN ('sending','unknown')", params![cid,m.source_id])?;
             }
             if m.historical {
                 tx.execute("INSERT INTO sync_cursors(account_id,scope,cursor) VALUES(?1,?2,?3) ON CONFLICT(account_id,scope) DO UPDATE SET cursor=CASE WHEN CAST(excluded.cursor AS INTEGER)<CAST(cursor AS INTEGER) THEN excluded.cursor ELSE cursor END",params![account,format!("history:{cid}"),m.source_time.to_string()])?;
             }
+            tx.execute("UPDATE conversations SET unread=(SELECT count(*) FROM messages WHERE conversation_id=?1 AND self_sent=0 AND local_read=0) WHERE id=?1",[&cid])?;
         }
         tx.execute("DELETE FROM live_ingest_receipts WHERE account_id=?1 AND committed_at < (unixepoch()-604800)*1000",[account])?;
         tx.commit()?;
@@ -458,6 +568,7 @@ mod live_tests {
             content_type: "text".into(),
             source_time: time,
             self_sent: false,
+            sender_name: "Synthetic peer".into(),
             historical,
         }
     }
@@ -545,7 +656,7 @@ mod live_tests {
         drop(db);
         let reopened = Database::open(&path).unwrap();
         let snapshot = reopened.snapshot().unwrap();
-        assert_eq!(snapshot.schema_version, 2);
+        assert_eq!(snapshot.schema_version, 6);
         assert_eq!(snapshot.conversations.len(), 3);
         let conversation = snapshot
             .conversations
@@ -587,5 +698,97 @@ mod live_tests {
             .is_err()
         );
         assert!(db.ingest_live(&account, "not-a-uuid", &[]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod inbox_paging_tests {
+    use super::*;
+    #[test]
+    fn inbox_pages_cover_more_than_200_with_ties_and_new_activity() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&temp.path().join("inbox.db")).unwrap();
+        let account = db
+            .provider_account("messenger", "synthetic-account", "Synthetic")
+            .unwrap();
+        let rows = (0..405)
+            .map(|i| LiveConversation {
+                thread_id: format!("thread-{i}"),
+                kind: "user".into(),
+                title: "Synthetic".into(),
+                preview: "".into(),
+                source_time: 100,
+            })
+            .collect::<Vec<_>>();
+        db.ingest_conversations(&account, &rows).unwrap();
+        let first = db.conversation_page(None).unwrap();
+        assert_eq!(first.conversations.len(), 200);
+        let cursor = first.next.clone().unwrap();
+        let second = db.conversation_page(Some(&cursor)).unwrap();
+        let third = db.conversation_page(second.next.as_ref()).unwrap();
+        assert_eq!(third.conversations.len(), 5);
+        assert!(third.next.is_none());
+        let ids = first
+            .conversations
+            .iter()
+            .chain(&second.conversations)
+            .chain(&third.conversations)
+            .map(|c| c.id.clone())
+            .collect::<std::collections::HashSet<_>>();
+        assert_eq!(ids.len(), 405);
+        // A cursor stores its ordering tuple, so changes to its source row do not invalidate the next page.
+        db.connection
+            .execute(
+                "UPDATE conversations SET updated_at=200 WHERE id=?1",
+                [&cursor.id],
+            )
+            .unwrap();
+        assert_eq!(
+            db.conversation_page(Some(&cursor))
+                .unwrap()
+                .conversations
+                .len(),
+            200
+        );
+        assert_eq!(db.snapshot().unwrap().conversations[0].id, cursor.id);
+        assert!(
+            db.conversation_page(Some(&ConversationCursor {
+                updated_at: -1,
+                id: "bad".into()
+            }))
+            .is_err()
+        );
+    }
+}
+
+#[cfg(test)]
+mod notification_preview_tests {
+    use super::*;
+    #[test]
+    fn notification_preview_uses_peer_sender_and_bounds_unicode_content() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&temp.path().join("preview.db")).unwrap();
+        let account = db
+            .provider_account("messenger", "self", "Synthetic")
+            .unwrap();
+        let message = LiveMessage {
+            thread_id: "group".into(),
+            source_id: "peer".into(),
+            kind: "group".into(),
+            title: "Synthetic group".into(),
+            body: "ẩ".repeat(500),
+            content_type: "text".into(),
+            sender_name: "Peer display name".into(),
+            source_time: 100,
+            self_sent: false,
+            historical: false,
+        };
+        db.ingest_live(&account, &uuid::Uuid::new_v4().to_string(), &[message])
+            .unwrap();
+        let cid = db.snapshot().unwrap().conversations[0].id.clone();
+        let (title, body) = db.notification_preview(&cid).unwrap();
+        assert_eq!(title, "Messenger · Synthetic group");
+        assert!(body.starts_with("Peer display name: "));
+        assert_eq!(body.chars().count(), 240);
     }
 }

@@ -2,6 +2,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { ConnectionPanel } from "./components/ConnectionPanel";
 import { MessengerPanel } from "./components/MessengerPanel";
 import { NotificationSettings } from "./components/NotificationSettings";
+import { MediaCacheSettings } from "./components/MediaCacheSettings";
 import { RecoveryCheck } from "./components/RecoveryCheck";
 import { listen } from "@tauri-apps/api/event";
 import type { Connection } from "./contracts";
@@ -15,6 +16,7 @@ import {
   Check,
   ShieldCheck,
   Options,
+  ChatBubbles,
 } from "./icons";
 import { PlatformFilters } from "./components/PlatformFilters";
 import { WindowTitleBar } from "./components/WindowTitleBar";
@@ -29,6 +31,8 @@ import type { Snapshot, Diagnostics } from "./contracts";
 
 export default function App() {
   const theme = useThemePreference();
+  const [inboxPages, setInboxPages] = useState(1);
+  const [loadingInbox, setLoadingInbox] = useState(false);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [connection, setConnection] = useState<Connection | null>(null);
   const [messenger, setMessenger] = useState<Connection | null>(null);
@@ -71,6 +75,23 @@ export default function App() {
   }
   const onError = useCallback((message: string) => setError(message), []);
   useEffect(() => {
+    const read = (event: Event) => {
+      const id = (event as CustomEvent<string>).detail;
+      setSnapshot((current) =>
+        current
+          ? {
+              ...current,
+              conversations: current.conversations.map((c) =>
+                c.id === id ? { ...c, unread: 0 } : c,
+              ),
+            }
+          : current,
+      );
+    };
+    window.addEventListener("inbox-read", read);
+    return () => window.removeEventListener("inbox-read", read);
+  }, []);
+  useEffect(() => {
     if (!isTauri()) return;
     let active = true;
     const pending = listen<string>("open-conversation", (event) => {
@@ -89,7 +110,7 @@ export default function App() {
   useEffect(() => {
     let active = true;
     api
-      .snapshot()
+      .snapshot(inboxPages)
       .then((value) => {
         if (active) setSnapshot(value);
       })
@@ -99,7 +120,7 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [inboxPages]);
   useEffect(() => {
     if (!isTauri()) return;
     let active = true;
@@ -108,7 +129,7 @@ export default function App() {
       try {
         const [value, snapshot, messengerValue] = await Promise.allSettled([
           api.connection(),
-          api.snapshot(),
+          api.snapshot(inboxPages),
           api.messengerConnection(),
         ]);
         if (active) {
@@ -128,7 +149,20 @@ export default function App() {
       active = false;
       clearTimeout(timer);
     };
-  }, []);
+  }, [inboxPages]);
+  async function loadMoreInbox() {
+    if (loadingInbox) return;
+    setLoadingInbox(true);
+    try {
+      const next = await api.snapshot(inboxPages + 1);
+      setInboxPages((n) => n + 1);
+      setSnapshot(next);
+    } catch (e) {
+      onError(errorText(e));
+    } finally {
+      setLoadingInbox(false);
+    }
+  }
   function connectionChanged(value: Connection) {
     setConnection(value);
     if (value.phase === "connecting") {
@@ -197,7 +231,7 @@ export default function App() {
             onClick={() => setShowSystem(false)}
             className={`flex w-full aspect-square flex-col items-center justify-center gap-2 rounded-2xl text-[10px] transition-colors hover:bg-white/10 ${!showSystem ? "bg-white/15 text-white" : ""}`}
           >
-            <MessageCircle size={23} />
+            <ChatBubbles size={23} />
             <span>Tin nhắn</span>
           </button>
           <div className="mt-auto flex w-full flex-col items-center">
@@ -280,6 +314,24 @@ export default function App() {
                   }}
                 />
               ))}
+              {!preview && snapshot?.conversationNext ? (
+                <div className="px-2 py-3">
+                  <p className="mb-2 text-xs text-[var(--ink-muted)]">
+                    Bộ lọc và tìm kiếm áp dụng cho {conversations.length} hội
+                    thoại đã tải.
+                  </p>
+                  <button
+                    aria-busy={loadingInbox}
+                    disabled={loadingInbox}
+                    onClick={() => void loadMoreInbox()}
+                    className="min-h-11 w-full rounded-xl bg-[var(--selected)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
+                  >
+                    {loadingInbox
+                      ? "Đang tải hội thoại…"
+                      : "Tải thêm hội thoại"}
+                  </button>
+                </div>
+              ) : null}
               {!list.length ? (
                 <p className="px-3 py-8 text-center text-xs leading-6 text-[var(--ink-muted)]">
                   {query
@@ -355,7 +407,10 @@ export default function App() {
                   onError={onError}
                 />
                 <NotificationSettings onError={onError} />
+                <MediaCacheSettings onError={onError} />
                 <RecoveryCheck
+                  messenger={messenger}
+                  zalo={connection}
                   ready={
                     connection?.phase === "connected" &&
                     messenger?.phase === "connected"

@@ -83,7 +83,20 @@ it("distinguishes an open socket and cached conversations from new ingested mess
   expect(
     screen.getByText(/Hộp thư trên máy hiện có 1 hội thoại Zalo thật/),
   ).toBeInTheDocument();
+  expect(screen.getByText(/Lượt lấy tin cũ bị giới hạn/)).toBeInTheDocument();
+});
+it("explains an empty provider response without claiming the account has no history", () => {
+  render(
+    <ConnectionPanel
+      connection={{ ...idle, phase: "connected", historyState: "empty" }}
+      onChange={vi.fn()}
+      onError={vi.fn()}
+    />,
+  );
   expect(
-    screen.getByText(/Một phần yêu cầu lịch sử chưa phản hồi/),
+    screen.getByText(/Zalo đã trả lời yêu cầu nhưng không trả về tin cũ/),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByText(/chưa có đồng bộ toàn bộ lịch sử/),
   ).toBeInTheDocument();
 });

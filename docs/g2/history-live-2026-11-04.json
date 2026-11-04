@@ -1,0 +1,48 @@
+{
+  "observedAt": "2026-11-04T02:52:09.010Z",
+  "scope": "Read-only Messenger live history requests via product IPC; no content/IDs/credentials recorded",
+  "results": [
+    {
+      "platform": "messenger",
+      "kind": "user",
+      "providerPageRequests": [
+        {
+          "attempt": 1,
+          "phase": "connected",
+          "historyState": "ready",
+          "received": 17
+        },
+        {
+          "attempt": 2,
+          "phase": "connected",
+          "historyState": "ready",
+          "received": 17
+        }
+      ],
+      "localMessages": 57,
+      "duplicateLocalIds": 0,
+      "localPages": 1
+    },
+    {
+      "platform": "messenger",
+      "kind": "group",
+      "providerPageRequests": [
+        {
+          "attempt": 1,
+          "phase": "connected",
+          "historyState": "ready",
+          "received": 17
+        },
+        {
+          "attempt": 2,
+          "phase": "connected",
+          "historyState": "ready",
+          "received": 17
+        }
+      ],
+      "localMessages": 20,
+      "duplicateLocalIds": 0,
+      "localPages": 1
+    }
+  ]
+}

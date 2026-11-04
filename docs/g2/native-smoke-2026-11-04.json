@@ -1,0 +1,10 @@
+{
+  "observedAt": "2026-11-04T02:40:25.347Z",
+  "scope": "Native WebView2 development IPC and synthetic visual preview; no live send or auth automation",
+  "schemaVersion": 3,
+  "pageCount": 4,
+  "heartbeat": true,
+  "checkpoint": true,
+  "vaultLargeBlob": true,
+  "shutdown": true
+}

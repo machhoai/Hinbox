@@ -1,0 +1,320 @@
+use crate::{database::Database, error::CoreError, rich::OperationInput, vault::Vault};
+use rusqlite::{OptionalExtension, params};
+use serde::Deserialize;
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ReceiptUpdate {
+    pub thread_id: String,
+    pub kind: String,
+    #[serde(default)]
+    pub source_id: String,
+    #[serde(default)]
+    pub through_time: i64,
+    #[serde(default)]
+    pub actor_id: String,
+    pub state: String,
+    #[serde(default)]
+    pub self_read: bool,
+}
+
+impl Database {
+    pub fn repair_message_senders(&self, vault: &Vault) -> Result<(), CoreError> {
+        let mut q=self.connection.prepare("SELECT m.id,x.vault_key FROM messages m JOIN message_contexts x ON x.message_id=m.id WHERE m.sender_source=''")?;
+        let rows = q
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(q);
+        for (mid, key) in rows {
+            // Unknown identities remain separate if their private context is unavailable.
+            if let Ok(Some((_, context))) = vault.restore(&key)
+                && let Some(sender) = context["sender"]
+                    .as_str()
+                    .filter(|v| !v.is_empty() && v.len() <= 128 && !v.contains('\0'))
+            {
+                self.connection.execute(
+                    "UPDATE messages SET sender_source=?2 WHERE id=?1",
+                    params![mid, sender],
+                )?;
+            }
+        }
+        Ok(())
+    }
+    pub fn retention_days(&self) -> Result<i64, CoreError> {
+        Ok(self.connection.query_row(
+            "SELECT CAST(value AS INTEGER) FROM app_settings WHERE key='media_retention_days'",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+    pub fn set_retention_days(&self, days: i64) -> Result<(), CoreError> {
+        if ![0, 7, 30, 90, 180, 365].contains(&days) {
+            return Err(CoreError::Invalid);
+        }
+        self.connection.execute(
+            "UPDATE app_settings SET value=?1 WHERE key='media_retention_days'",
+            [days.to_string()],
+        )?;
+        Ok(())
+    }
+    pub fn delivery_state(&self, mid: &str) -> Result<Option<String>, CoreError> {
+        let row:Option<(bool,i64)>=self.connection.query_row("SELECT m.self_sent,coalesce((SELECT max(CASE r.state WHEN 'read' THEN 2 ELSE 1 END) FROM receipt_events r WHERE r.account_id=c.account_id AND r.thread_id=c.source_id AND r.kind=c.kind AND r.actor_id<>'__self__' AND (r.source_id=m.source_id OR (r.source_id='' AND r.through_time>=m.source_time))),0) FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE m.id=?1",[mid],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
+        Ok(row.and_then(|(own, rank)| {
+            own.then(|| {
+                match rank {
+                    2 => "read",
+                    1 => "delivered",
+                    _ => "sent",
+                }
+                .to_owned()
+            })
+        }))
+    }
+    pub fn ingest_receipts(
+        &mut self,
+        account: &str,
+        rows: &[ReceiptUpdate],
+    ) -> Result<(), CoreError> {
+        if rows.len() > 100 {
+            return Err(CoreError::Protocol);
+        }
+        for r in rows {
+            if r.thread_id.is_empty()
+                || r.thread_id.len() > 64
+                || !["user", "group"].contains(&r.kind.as_str())
+                || r.source_id.len() > 128
+                || r.actor_id.len() > 128
+                || r.through_time < 0
+                || r.through_time > 9_007_199_254_740_991
+                || !["delivered", "read"].contains(&r.state.as_str())
+                || r.source_id.is_empty() && r.through_time == 0
+                || !r.self_read && r.actor_id.is_empty()
+            {
+                return Err(CoreError::Protocol);
+            }
+        }
+        let tx = self.connection.transaction()?;
+        for r in rows {
+            if r.self_read {
+                tx.execute("INSERT INTO receipt_events(account_id,thread_id,kind,source_id,through_time,actor_id,state) VALUES(?1,?2,?3,?4,?5,'__self__','read') ON CONFLICT(account_id,thread_id,kind,source_id,actor_id,state) DO UPDATE SET through_time=max(through_time,excluded.through_time)",params![account,r.thread_id,r.kind,r.source_id,r.through_time])?;
+                let cid:Option<String>=tx.query_row("SELECT id FROM conversations WHERE account_id=?1 AND source_id=?2 AND kind=?3",params![account,r.thread_id,r.kind],|r|r.get(0)).optional()?;
+                if let Some(cid) = cid {
+                    let stamp = if r.through_time > 0 {
+                        r.through_time
+                    } else {
+                        tx.query_row("SELECT coalesce(max(source_time),0) FROM messages WHERE conversation_id=?1 AND source_id=?2",params![cid,r.source_id],|r|r.get(0))?
+                    };
+                    tx.execute("INSERT INTO conversation_reads VALUES(?1,?2,'~') ON CONFLICT(conversation_id) DO UPDATE SET source_time=max(source_time,excluded.source_time),message_id=CASE WHEN excluded.source_time>=source_time THEN '~' ELSE message_id END",params![cid,stamp])?;
+                    tx.execute("UPDATE messages SET local_read=1 WHERE conversation_id=?1 AND source_time<=?2",params![cid,stamp])?;
+                    tx.execute("UPDATE conversations SET unread=(SELECT count(*) FROM messages WHERE conversation_id=?1 AND self_sent=0 AND local_read=0) WHERE id=?1",[cid])?;
+                }
+            } else {
+                tx.execute("INSERT INTO receipt_events(account_id,thread_id,kind,source_id,through_time,actor_id,state) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(account_id,thread_id,kind,source_id,actor_id,state) DO UPDATE SET through_time=max(through_time,excluded.through_time)",params![account,r.thread_id,r.kind,r.source_id,r.through_time,r.actor_id,r.state])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+    pub fn read_through(&mut self, cid: &str, mid: &str) -> Result<Option<String>, CoreError> {
+        let stamp: i64 = self.connection.query_row(
+            "SELECT source_time FROM messages WHERE id=?1 AND conversation_id=?2",
+            params![mid, cid],
+            |r| r.get(0),
+        )?;
+        let tx = self.connection.transaction()?;
+        tx.execute("INSERT INTO conversation_reads VALUES(?1,?2,?3) ON CONFLICT(conversation_id) DO UPDATE SET source_time=excluded.source_time,message_id=excluded.message_id WHERE (excluded.source_time,excluded.message_id)>(source_time,message_id)",params![cid,stamp,mid])?;
+        tx.execute("UPDATE messages SET local_read=1 WHERE conversation_id=?1 AND (source_time,id)<=(?2,?3)",params![cid,stamp,mid])?;
+        tx.execute("UPDATE conversations SET unread=(SELECT count(*) FROM messages WHERE conversation_id=?1 AND self_sent=0 AND local_read=0) WHERE id=?1",[cid])?;
+        let target:Option<String>=tx.query_row("SELECT id FROM messages WHERE conversation_id=?1 AND self_sent=0 AND fixture=0 AND recalled=0 AND (source_time,id)<=(?2,?3) ORDER BY source_time DESC,id DESC LIMIT 1",params![cid,stamp,mid],|r|r.get(0)).optional()?;
+        tx.commit()?;
+        let Some(target) = target else {
+            return Ok(None);
+        };
+        if self.operation_scope(cid).is_err() {
+            return Ok(None);
+        }
+        let prior:bool=self.connection.query_row("SELECT EXISTS(SELECT 1 FROM operations WHERE conversation_id=?1 AND operation='read' AND target_id=?2 AND state IN ('queued','sending','accepted'))",params![cid,target],|r|r.get(0))?;
+        if prior {
+            return Ok(None);
+        }
+        self.queue_operation(&OperationInput {
+            version: 1,
+            conversation_id: cid.into(),
+            client_id: uuid::Uuid::new_v4().to_string(),
+            operation: "read".into(),
+            target_id: Some(target),
+            body: String::new(),
+            file_id: None,
+            files: vec![],
+            thumbnail_id: None,
+            width: 0,
+            height: 0,
+            seconds: 0.0,
+        })
+        .map(Some)
+    }
+    pub fn prepare_media(&mut self, cid: &str, message_ids: &[String]) -> Result<usize, CoreError> {
+        if message_ids.len() > 1000
+            || message_ids
+                .iter()
+                .any(|id| !crate::media_store::valid_id(id))
+        {
+            return Err(CoreError::Invalid);
+        }
+        if self.operation_scope(cid).is_err() {
+            return Ok(0);
+        }
+        let mut query=self.connection.prepare("SELECT a.id FROM attachments a JOIN messages m ON m.id=a.message_id WHERE m.conversation_id=?1 AND m.id IN (SELECT value FROM json_each(?2)) AND a.kind IN ('image','video','audio','sticker') AND a.state='pending' AND m.recalled=0 ORDER BY m.source_time DESC,m.id DESC LIMIT 1000")?;
+        let ids = query
+            .query_map(
+                params![
+                    cid,
+                    serde_json::to_string(message_ids).map_err(|_| CoreError::Invalid)?
+                ],
+                |r| r.get::<_, String>(0),
+            )?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(query);
+        let mut count = 0;
+        for id in ids {
+            self.queue_operation(&OperationInput {
+                version: 1,
+                conversation_id: cid.into(),
+                client_id: uuid::Uuid::new_v4().to_string(),
+                operation: "download".into(),
+                target_id: Some(id),
+                body: String::new(),
+                file_id: None,
+                files: vec![],
+                thumbnail_id: None,
+                width: 0,
+                height: 0,
+                seconds: 0.0,
+            })?;
+            count += 1;
+        }
+        Ok(count)
+    }
+    pub fn repair_zalo_own_messages(&mut self, vault: &Vault) -> Result<(), CoreError> {
+        let done: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM app_settings WHERE key='zalo_self_repaired_v5')",
+            [],
+            |r| r.get(0),
+        )?;
+        if done {
+            return Ok(());
+        }
+        let mut q=self.connection.prepare("SELECT m.id,x.vault_key,a.source_id FROM messages m JOIN conversations c ON c.id=m.conversation_id JOIN accounts a ON a.id=c.account_id JOIN message_contexts x ON x.message_id=m.id WHERE a.platform='zalo' AND m.self_sent=0")?;
+        let rows = q
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(q);
+        for (mid, key, own) in rows {
+            if let Some((_, value)) = vault.restore(&key)?
+                && value["sender"].as_str() == Some(&own)
+            {
+                self.connection.execute("UPDATE messages SET self_sent=1,local_read=1,sender_name='Bạn',sender_source=?2 WHERE id=?1",params![mid,own])?;
+            }
+        }
+        self.connection.execute("UPDATE conversations SET unread=(SELECT count(*) FROM messages WHERE conversation_id=conversations.id AND self_sent=0 AND local_read=0) WHERE account_id IN (SELECT id FROM accounts WHERE platform='zalo')",[])?;
+        self.connection.execute(
+            "INSERT INTO app_settings VALUES('zalo_self_repaired_v5','1')",
+            [],
+        )?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::database::LiveMessage;
+    fn event(id: &str, time: i64, own: bool) -> LiveMessage {
+        LiveMessage {
+            thread_id: "thread".into(),
+            source_id: id.into(),
+            kind: "user".into(),
+            title: "Synthetic".into(),
+            body: "Synthetic".into(),
+            content_type: "text".into(),
+            sender_name: "Peer".into(),
+            source_time: time,
+            self_sent: own,
+            historical: false,
+        }
+    }
+    fn ingest(db: &mut Database, account: &str, row: LiveMessage) {
+        db.ingest_live(account, &uuid::Uuid::new_v4().to_string(), &[row])
+            .unwrap();
+    }
+    fn receipt(source: &str, own: bool) -> ReceiptUpdate {
+        ReceiptUpdate {
+            thread_id: "thread".into(),
+            kind: "user".into(),
+            source_id: source.into(),
+            through_time: 0,
+            actor_id: "peer".into(),
+            state: "read".into(),
+            self_read: own,
+        }
+    }
+    #[test]
+    fn read_watermark_does_not_swallow_new_messages_and_self_echo_repairs_unread() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&temp.path().join("inbox.db")).unwrap();
+        let account = db.provider_account("zalo", "self", "Synthetic").unwrap();
+        ingest(&mut db, &account, event("one", 100, false));
+        let cid = db.snapshot().unwrap().conversations[0].id.clone();
+        let mid = db.messages(&cid).unwrap()[0].id.clone();
+        db.read_through(&cid, &mid).unwrap();
+        ingest(&mut db, &account, event("two", 200, false));
+        assert_eq!(db.snapshot().unwrap().conversations[0].unread, 1);
+        ingest(&mut db, &account, event("two", 200, true));
+        assert_eq!(db.snapshot().unwrap().conversations[0].unread, 0);
+        assert!(db.messages(&cid).unwrap()[1].self_sent);
+    }
+    #[test]
+    fn reordered_receipts_are_scoped_and_self_reads_never_become_peer_reads() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&temp.path().join("inbox.db")).unwrap();
+        let account = db
+            .provider_account("messenger", "self", "Synthetic")
+            .unwrap();
+        db.ingest_receipts(&account, &[receipt("new", true)])
+            .unwrap();
+        ingest(&mut db, &account, event("old", 100, false));
+        ingest(&mut db, &account, event("new", 200, false));
+        ingest(&mut db, &account, event("late-old", 150, false));
+        assert_eq!(db.snapshot().unwrap().conversations[0].unread, 0);
+        ingest(&mut db, &account, event("out", 300, true));
+        let cid = db.snapshot().unwrap().conversations[0].id.clone();
+        let mid = db.messages(&cid).unwrap().last().unwrap().id.clone();
+        db.ingest_receipts(&account, &[receipt("out", true)])
+            .unwrap();
+        assert_eq!(db.delivery_state(&mid).unwrap().as_deref(), Some("sent"));
+        let other = db.provider_account("zalo", "other", "Synthetic").unwrap();
+        db.ingest_receipts(&other, &[receipt("out", false)])
+            .unwrap();
+        assert_eq!(db.delivery_state(&mid).unwrap().as_deref(), Some("sent"));
+        db.ingest_receipts(&account, &[receipt("out", false)])
+            .unwrap();
+        assert_eq!(db.delivery_state(&mid).unwrap().as_deref(), Some("read"));
+    }
+    #[test]
+    fn retention_defaults_to_forever_and_persists_valid_choices() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("inbox.db");
+        let db = Database::open(&path).unwrap();
+        assert_eq!(db.retention_days().unwrap(), 0);
+        assert!(db.set_retention_days(1).is_err());
+        db.set_retention_days(30).unwrap();
+        drop(db);
+        let db = Database::open(&path).unwrap();
+        assert_eq!(db.retention_days().unwrap(), 30);
+    }
+}

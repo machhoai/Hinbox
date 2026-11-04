@@ -1,9 +1,14 @@
+mod activity;
 mod database;
 mod domain;
 mod error;
+mod g3;
 mod live;
+mod media_store;
 mod notifications;
 mod outbox;
+mod reactions;
+mod rich;
 mod supervisor;
 mod vault;
 
@@ -13,7 +18,7 @@ use error::{AppError, CoreError};
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
 use vault::Vault;
-struct AppState {
+pub(crate) struct AppState {
     db: Arc<Mutex<Database>>,
     vault: Arc<Mutex<Vault>>,
     live: live::LiveManager,
@@ -21,6 +26,67 @@ struct AppState {
     notifications: notifications::Notifications,
 }
 
+#[tauri::command]
+fn get_notification_diagnostics(
+    version: u8,
+    state: tauri::State<'_, AppState>,
+) -> Result<serde_json::Value, AppError> {
+    check_version(version)?;
+    use std::sync::atomic::Ordering;
+    let n = &state.notifications;
+    #[cfg(windows)]
+    let windows_setting =
+        windows::UI::Notifications::ToastNotificationManager::CreateToastNotifierWithId(
+            &windows::core::HSTRING::from("dev.unifiedinbox.desktop"),
+        )
+        .and_then(|n| n.Setting())
+        .ok()
+        .map(|s| s.0);
+    #[cfg(not(windows))]
+    let windows_setting: Option<i32> = None;
+    Ok(
+        serde_json::json!({"appId":"dev.unifiedinbox.desktop","windowsSetting":windows_setting,"identityReady":n.identity_ready,"shown":n.shown.load(Ordering::Relaxed),"failed":n.failed.load(Ordering::Relaxed),"lastErrorCode":n.last_error.load(Ordering::Relaxed)}),
+    )
+}
+#[tauri::command]
+fn show_test_notification(
+    version: u8,
+    conversation_id: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), AppError> {
+    check_version(version)?;
+    if !cfg!(debug_assertions) || uuid::Uuid::parse_str(&conversation_id).is_err() {
+        return Err(CoreError::Invalid.into());
+    }
+    let db = state.db.lock().map_err(|_| CoreError::Storage)?;
+    db.notification_preview(&conversation_id)?;
+    db.notification_sink
+        .as_ref()
+        .ok_or(CoreError::Connector)?
+        .try_send(conversation_id)
+        .map_err(|_| CoreError::Connector)?;
+    Ok(())
+}
+#[tauri::command]
+fn get_notification_preview(
+    version: u8,
+    state: tauri::State<'_, AppState>,
+) -> Result<bool, AppError> {
+    check_version(version)?;
+    Ok(state
+        .notifications
+        .preview
+        .load(std::sync::atomic::Ordering::Relaxed))
+}
+#[tauri::command]
+fn set_notification_preview(
+    version: u8,
+    enabled: bool,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), AppError> {
+    check_version(version)?;
+    state.notifications.set_preview(enabled).map_err(Into::into)
+}
 #[tauri::command]
 fn set_notifications(
     version: u8,
@@ -145,6 +211,8 @@ async fn fetch_messenger_history(
 async fn test_connection_recovery(
     version: u8,
     platform: String,
+    hold: Option<bool>,
+    resume: Option<bool>,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), AppError> {
     check_version(version)?;
@@ -156,13 +224,17 @@ async fn test_connection_recovery(
         "messenger" => &state.messenger,
         _ => return Err(CoreError::Invalid.into()),
     };
-    if manager.status(&state.vault)?.phase != "connected" {
+    if !resume.unwrap_or(false) && manager.status(&state.vault)?.phase != "connected" {
         return Err(CoreError::Invalid.into());
     }
-    manager
-        .submit(serde_json::json!({"version":2,"kind":"network_test"}))
-        .await
-        .map_err(Into::into)
+    manager.hold_recovery(hold.unwrap_or(false) && !resume.unwrap_or(false));
+    let result = manager
+        .submit(serde_json::json!({"version":2,"kind":if resume.unwrap_or(false) {"network_resume"} else {"network_test"},"hold":hold.unwrap_or(false)}))
+        .await;
+    if result.is_err() {
+        manager.hold_recovery(false);
+    }
+    result.map_err(Into::into)
 }
 #[tauri::command]
 fn get_connection(
@@ -207,6 +279,20 @@ async fn disconnect_zalo(
         .map_err(Into::into)
 }
 
+#[tauri::command]
+fn get_conversation_page(
+    version: u8,
+    before: Option<ConversationCursor>,
+    state: tauri::State<'_, AppState>,
+) -> Result<ConversationPage, AppError> {
+    check_version(version)?;
+    state
+        .db
+        .lock()
+        .map_err(|_| CoreError::Storage)?
+        .conversation_page(before.as_ref())
+        .map_err(Into::into)
+}
 #[tauri::command]
 fn get_snapshot(version: u8, state: tauri::State<'_, AppState>) -> Result<Snapshot, AppError> {
     check_version(version)?;
@@ -312,6 +398,8 @@ async fn run_diagnostics(
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
+        .register_uri_scheme_protocol("uim", g3::asset)
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
@@ -324,13 +412,23 @@ pub fn run() {
             std::fs::create_dir_all(&root)?;
             let (notify_tx,notify_rx)=tokio::sync::mpsc::channel(128);
             let mut database=Database::open(&root.join("inbox.sqlite3"))?;
+            let vault=Vault::new(root.join("sessions"))?;
+            database.repair_zalo_own_messages(&vault)?;
+            database.repair_message_senders(&vault)?;
             database.notification_sink=Some(notify_tx);
+            let db=Arc::new(Mutex::new(database));
+            let cache_db=db.clone();
+            tauri::async_runtime::spawn(async move{
+                let mut interval=tokio::time::interval(std::time::Duration::from_secs(3600));
+                interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                loop{interval.tick().await;let db=cache_db.clone();let _=tauri::async_runtime::spawn_blocking(move||{if let Ok(mut db)=db.lock()&&let Some(store)=db.media_store.clone(){let _=store.cleanup(&mut db,false);}}).await;}
+            });
             let state = AppState {
-                db: Arc::new(Mutex::new(database)),
-                vault: Arc::new(Mutex::new(Vault::new(root.join("sessions"))?)),
+                db: db.clone(),
+                vault: Arc::new(Mutex::new(vault)),
                 live: live::LiveManager::default(),
                 messenger: live::LiveManager::new("messenger"),
-                notifications: notifications::start(app.handle().clone(),root.join("notifications.enabled"),notify_rx),
+                notifications: notifications::start(app.handle().clone(),root.join("notifications.enabled"),notify_rx,db.clone()),
             };
             #[cfg(debug_assertions)]
             {let diagnostic_root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.g2");
@@ -342,11 +440,18 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            g3::read_conversation,g3::g3_prepare_media,g3::g3_attachment,g3::g3_set_retention,g3::g3_reveal,
+            g3::g3_pick_media,g3::g3_stage_blob,g3::g3_capabilities,g3::g3_queue,g3::g3_operations,g3::g3_cancel,g3::g3_export,g3::g3_cache_status,g3::g3_clear_cache,g3::g3_stage_fixture,
             get_snapshot,
+            get_conversation_page,
             queue_text,
             get_notifications,
             test_connection_recovery,
             set_notifications,
+            get_notification_preview,
+            show_test_notification,
+            get_notification_diagnostics,
+            set_notification_preview,
             get_outbox,
             load_fixture,
             get_messages,

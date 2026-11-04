@@ -1,16 +1,17 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   X,
   Image,
   Video,
   Files,
   Music,
-  Link,
-  Mic,
+  Sticker,
   ChevronDown,
   Users,
 } from "../icons";
-import type { Conversation } from "../contracts";
+import type { Conversation, Message } from "../contracts";
+import { api } from "../api";
+import { mediaURL } from "../rich-api";
 import { Avatar } from "./DesignSystem";
 import { MediaPreview } from "./SharedMedia";
 import { previewMembers } from "../demo";
@@ -26,17 +27,84 @@ export function ConversationInfo({
   overlay?: boolean;
 }) {
   const [membersOpen, setMembersOpen] = useState(true);
+  const [media, setMedia] = useState<{
+    conversationId: string;
+    rows: Message[];
+    error: boolean;
+  } | null>(null);
+  useEffect(() => {
+    if (preview || conversation.fixture) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function refresh() {
+      try {
+        const rows = await api.messages(conversation.id);
+        if (active)
+          setMedia({ conversationId: conversation.id, rows, error: false });
+      } catch {
+        if (active)
+          setMedia((current) => ({
+            conversationId: conversation.id,
+            rows:
+              current?.conversationId === conversation.id ? current.rows : [],
+            error: true,
+          }));
+      } finally {
+        if (active) timer = setTimeout(() => void refresh(), 4000);
+      }
+    }
+    void refresh();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [conversation.id, conversation.fixture, preview]);
+  const items =
+    media?.conversationId === conversation.id
+      ? media.rows.flatMap((message) =>
+          message.rich?.recalled
+            ? []
+            : (message.rich?.attachments ?? []).map((file) => ({
+                file,
+                messageId: message.id,
+              })),
+        )
+      : [];
   const members =
     conversation.kind === "group"
       ? previewMembers
       : [{ name: conversation.title }, { name: "Bạn" }];
   const groups = [
-    { name: "ảnh", Icon: Image, count: preview ? 2 : 0 },
-    { name: "video", Icon: Video, count: 0 },
-    { name: "tệp", Icon: Files, count: 0 },
-    { name: "âm thanh", Icon: Music, count: preview ? 1 : 0 },
-    { name: "liên kết", Icon: Link, count: 0 },
-    { name: "tin thoại", Icon: Mic, count: 0 },
+    {
+      name: "ảnh",
+      Icon: Image,
+      kind: "image",
+      count: preview ? 2 : items.filter((x) => x.file.kind === "image").length,
+    },
+    {
+      name: "video",
+      Icon: Video,
+      kind: "video",
+      count: items.filter((x) => x.file.kind === "video").length,
+    },
+    {
+      name: "tệp",
+      Icon: Files,
+      kind: "file",
+      count: items.filter((x) => x.file.kind === "file").length,
+    },
+    {
+      name: "âm thanh",
+      Icon: Music,
+      kind: "audio",
+      count: preview ? 1 : items.filter((x) => x.file.kind === "audio").length,
+    },
+    {
+      name: "nhãn dán",
+      Icon: Sticker,
+      kind: "sticker",
+      count: items.filter((x) => x.file.kind === "sticker").length,
+    },
   ];
   return (
     <aside
@@ -61,18 +129,20 @@ export function ConversationInfo({
         <h3 className="mb-2 text-[13px] font-bold">Nội dung đã chia sẻ</h3>
         {!preview ? (
           <p className="mb-2 text-[11px] leading-5 text-[var(--ink-subtle)]">
-            Phần lịch sử đã tải. Media chưa được đồng bộ vào app.
+            Media trong tối đa 100 tin gần nhất đã tải. Chọn tệp để đi tới tin
+            nhắn và tải hoặc lưu.
           </p>
         ) : null}
-        {groups.map(({ name, Icon, count }, index) => (
+        {media?.conversationId === conversation.id && media.error ? (
+          <p role="alert" className="text-xs">
+            Chưa đọc được danh sách media. Đang thử lại…
+          </p>
+        ) : null}
+        {groups.map(({ name, Icon, count, kind }, index) => (
           <details key={name} open={index === 0} className="group">
             <summary className="flex min-h-12 items-center gap-3 text-[13px]">
               <Icon size={20} />
-              <span className="flex-1">
-                {preview
-                  ? `${count} ${name}`
-                  : name.charAt(0).toUpperCase() + name.slice(1)}
-              </span>
+              <span className="flex-1">{`${count} ${name}`}</span>
               <ChevronDown
                 size={16}
                 className="text-[var(--ink-muted)] transition-transform group-open:rotate-180"
@@ -84,6 +154,49 @@ export function ConversationInfo({
                   <MediaPreview variant={0} compact />
                   <MediaPreview variant={1} compact />
                 </div>
+              ) : !preview && count ? (
+                <ul className="max-h-56 space-y-2 overflow-y-auto">
+                  {items
+                    .filter((x) => x.file.kind === kind)
+                    .map(({ file, messageId }) => (
+                      <li key={file.id}>
+                        <button
+                          onClick={() =>
+                            document
+                              .getElementById(`message-${messageId}`)
+                              ?.scrollIntoView({
+                                block: "center",
+                                behavior: "smooth",
+                              })
+                          }
+                          className="flex w-full items-center gap-2 rounded-xl bg-[var(--surface)] p-2 text-left text-xs hover:bg-[var(--selected)]"
+                        >
+                          {kind === "image" &&
+                          file.state === "ready" &&
+                          file.fileId ? (
+                            <img
+                              className="size-12 rounded-lg object-cover"
+                              src={mediaURL(file.fileId)}
+                              alt=""
+                              loading="lazy"
+                            />
+                          ) : null}
+                          <span className="min-w-0 flex-1 break-all">
+                            {file.name}
+                            <span className="mt-1 block text-[var(--ink-subtle)]">
+                              {file.state === "ready"
+                                ? "Đã tải"
+                                : file.state === "failed"
+                                  ? "Tải lỗi"
+                                  : file.state === "downloading"
+                                    ? "Đang tải…"
+                                    : "Chưa tải"}
+                            </span>
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                </ul>
               ) : (
                 <p className="rounded-[12px] bg-[var(--surface)] px-3 py-2 text-[11px] leading-5 text-[var(--ink-subtle)]">
                   {count

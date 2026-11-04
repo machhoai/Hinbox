@@ -41,7 +41,7 @@ test("history waits for cipher key and serializes user/group requests", () => {
   listener.emit("old_messages", [], 0);
   assert.deepEqual(requests, [0, 1]);
   listener.emit("old_messages", [], 1);
-  assert.equal(states.at(-1), "ready");
+  assert.equal(states.at(-1), "empty");
   assert.equal(JSON.stringify(states).includes("DO_NOT_FORWARD"), false);
   stop();
   assert.equal(listener.listenerCount("cipher_key"), 0);
@@ -57,6 +57,20 @@ test("missing user history times out to group history without retrying mutations
   listener.emit("cipher_key", "x");
   await new Promise((resolve) => setTimeout(resolve, 45));
   assert.deepEqual(requests, [0, 1]);
+  assert.equal(states.at(-1), "partial");
+  stop();
+});
+test("a late response after timeout cannot turn partial into complete or empty", async () => {
+  const listener = new EventEmitter(),
+    states = [];
+  listener.requestOldMessages = () => {};
+  const stop = bootstrapHistory(listener, (s) => states.push(s), {
+    timeoutMs: 15,
+  });
+  listener.emit("cipher_key", "private");
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  listener.emit("old_messages", [], 0);
+  listener.emit("old_messages", [], 1);
   assert.equal(states.at(-1), "partial");
   stop();
 });

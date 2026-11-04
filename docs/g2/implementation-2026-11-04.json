@@ -1,0 +1,108 @@
+{
+  "generatedAt": "2026-11-04T03:21:18.678950+00:00",
+  "gate": "passed_core_with_user_exclusion",
+  "phase": "G2",
+  "baseCommit": "96a96b2d290ac33e954f5f8cb3bc820527d07ee9",
+  "implementation": "Current working tree, not committed by this task",
+  "scope": "Windows unified personal inbox; core acceptance with explicit user exclusion, not full platform parity",
+  "automated": {
+    "fullG2Check": "passed",
+    "format": "passed",
+    "lint": "passed",
+    "typescriptAndViteBuild": "passed",
+    "uiAndContracts": 24,
+    "nodeG2": 12,
+    "nodeG0Regression": 12,
+    "rustLib": 18,
+    "cargoFmt": "passed",
+    "clippyAllTargetsWarningsDenied": "passed",
+    "goTestFunctions": 13,
+    "goHistorySubcases": 4,
+    "messengerUpstreamPin": "matched",
+    "messengerBuild": "passed; staged artifact matches running executable"
+  },
+  "liveSendCountThisTask": 3,
+  "liveTextSends": [
+    {
+      "platform": "messenger",
+      "kind": "user",
+      "count": 1,
+      "state": "accepted",
+      "echoMatched": true,
+      "userConfirmedDelivery": true
+    },
+    {
+      "platform": "messenger",
+      "kind": "group",
+      "count": 1,
+      "state": "accepted",
+      "echoMatched": true,
+      "userConfirmedDelivery": true
+    },
+    {
+      "platform": "zalo",
+      "kind": "user",
+      "count": 1,
+      "state": "accepted",
+      "echoMatched": true,
+      "userConfirmedDelivery": true
+    }
+  ],
+  "native": {
+    "schemaVersion": 3,
+    "ipcAndFixtureDiagnostics": "passed",
+    "lightAndDarkPreview": "Inspected in native WebView2 using synthetic content",
+    "savedSessionsResumeWithoutFreshAuthenticationObserved": true,
+    "outboxAcceptedAndEchoSurvivedRestarts": true,
+    "bootstrapReplayAddedZeroMessagesObserved": true
+  },
+  "network": {
+    "firstTest": "network-first-2026-11-04.json",
+    "firstTestFoundBug": "Encrypted personal self-sent catch-up needed manual archive before fix; marker numeric suffix differed from the requested sample",
+    "fixedTest": "network-r2-live.json",
+    "fixedTestOutageSeconds": 317,
+    "fixedTestExactlyOneNewMarker": true,
+    "fixedTestManualHistoryFetchUsed": false,
+    "bothConnectorFaultsReleased": true
+  },
+  "notifications": {
+    "userConfirmedBanner": true,
+    "userConfirmedCorrectContent": true,
+    "userConfirmedClickOpensCorrectConversation": true,
+    "identity": "dev.unifiedinbox.desktop",
+    "displayName": "UnifiedInbox",
+    "registration": "CurrentUser AppUserModelId and Start Menu shortcut with explicit AUMID",
+    "nativeShowCountFinalProcess": 1,
+    "nativeShowFailuresFinalProcess": 0,
+    "windowsSetting": 0,
+    "contentBoundCharacters": 240,
+    "previews": "Enabled following user request; user can hide previews",
+    "testNotificationsWereLocalOnly": true
+  },
+  "userExcludedCases": [
+    {
+      "case": "zalo_group_send_live",
+      "status": "not_tested_by_user_request",
+      "messagesSentToAnyZaloGroupThisTask": 0
+    }
+  ],
+  "knownLimits": [
+    "Encrypted reconnect catch-up: latest 20 messages in up to 50 known encrypted conversations, recent activity first, 60-second between-page budget and per-request timeouts; deep or long outages remain bounded",
+    "Zalo history bootstrap at most 5 pages per kind; partial surfaced when limited",
+    "Live ambiguous-ACK send not injected; Rust/SQLite/two-worker integration verifies interrupted sends become unknown without blind retry and known source-ID echo reconciliation",
+    "Unknown without provider ID requires manual confirmation; identical text is not delivery proof",
+    "Toast activation verified while app runs; closed-app activation and installer remain G6",
+    "Message database plaintext; session/device/history checkpoints protected with DPAPI CurrentUser",
+    "G3 media and later calling, installer and full parity are outside G2"
+  ],
+  "evidenceFiles": [
+    "docs/g2/native-smoke-2026-11-04.json",
+    "docs/g2/history-live-2026-11-04.json",
+    "docs/g2/network-first-2026-11-04.json",
+    "docs/g2/network-r2-live.json",
+    "docs/g2/final-aggregates-2026-11-04.json",
+    "docs/g2/ACCEPTANCE.md",
+    "docs/g2/audit-2026-11-04.json"
+  ],
+  "privacy": "No private message bodies, contact names, identifiers, cookies, QR, PIN or session payloads in this report. Dedicated network evidence contains only known test markers and aggregates."
+}

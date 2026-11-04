@@ -2,11 +2,23 @@ import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
 import { Zalo, LoginQRCallbackEventType } from "zca-js";
 import { startListener } from "./listener.mjs";
-import { normalizeZaloMessage } from "./normalize.mjs";
+import { richZaloMessage, zaloPatches, zaloReceipts } from "./rich.mjs";
+import { executeZaloOperation, imageMetadata } from "./operations.mjs";
 import { sendText } from "./send.mjs";
 import { FaultAgent } from "../protocol/network.mjs";
 const network = new FaultAgent();
 let terminalDuringTest = false;
+let outageTimer;
+const operations = new Map();
+function resumeNetwork() {
+  clearTimeout(outageTimer);
+  if (!api || !network.offline) return;
+  network.setOffline(false);
+  if (terminalDuringTest) {
+    terminalDuringTest = false;
+    api.listener.start({ retryOnClose: true });
+  }
+}
 // stdout is exclusively the private host protocol. Never forward provider logs.
 for (const method of ["log", "info", "debug", "warn", "error"])
   console[method] = () => {};
@@ -20,6 +32,7 @@ let api,
   queue = Promise.resolve(),
   queued = 0,
   lastPhase = "idle";
+let ownId = "";
 const write = (value) => {
   if (!stopped)
     process.stdout.write(JSON.stringify({ version: VERSION, ...value }) + "\n");
@@ -81,7 +94,7 @@ async function cacheNames() {
 }
 function ingest(messages, historical) {
   const records = messages
-    .map((m) => normalizeZaloMessage(m, names, historical))
+    .map((m) => richZaloMessage(m, names, historical, ownId))
     .filter(Boolean);
   for (let i = 0; i < records.length; i += 25) {
     if (++queued > 256) {
@@ -90,7 +103,7 @@ function ingest(messages, historical) {
     }
     const batch = records.slice(i, i + 25);
     queue = queue
-      .then(() => acknowledged("messages", { messages: batch }))
+      .then(() => acknowledged("rich_messages", { messages: batch }))
       .catch(fail)
       .finally(() => queued--);
   }
@@ -105,6 +118,7 @@ async function start(params) {
     logging: false,
     checkUpdate: false,
     selfListen: true,
+    imageMetadataGetter: imageMetadata,
   });
   status("connecting");
   if (params.session) api = await zalo.login(params.session);
@@ -135,6 +149,7 @@ async function start(params) {
     },
   });
   const sourceId = api.getOwnId();
+  ownId = String(sourceId);
   let displayName = "Tài khoản Zalo";
   try {
     displayName =
@@ -146,6 +161,41 @@ async function start(params) {
   await acknowledged("account", { sourceId, displayName });
   status("connecting");
   await cacheNames();
+  for (const [event, state] of [
+    ["seen_messages", "read"],
+    ["delivered_messages", "delivered"],
+  ])
+    api.listener.on(event, (values) => {
+      const receipts = values.flatMap((value) =>
+        zaloReceipts(value, state, ownId),
+      );
+      for (let i = 0; i < receipts.length; i += 100) {
+        const batch = receipts.slice(i, i + 100);
+        queue = queue
+          .then(() => acknowledged("receipts", { receipts: batch }))
+          .catch(fail);
+      }
+    });
+  for (const [event, type] of [
+    ["reaction", "reaction"],
+    ["undo", "recall"],
+  ])
+    api.listener.on(event, (value) => {
+      const patches = zaloPatches(value, type, ownId, names);
+      if (patches.length)
+        queue = queue
+          .then(() => acknowledged("patches", { patches }))
+          .catch(fail);
+    });
+  api.listener.on("old_reactions", (values) => {
+    const patches = values.flatMap((v) => zaloPatches(v, "reaction"));
+    for (let i = 0; i < patches.length; i += 100)
+      queue = queue
+        .then(() =>
+          acknowledged("patches", { patches: patches.slice(i, i + 100) }),
+        )
+        .catch(fail);
+  });
   api.listener.on("message", (message) => ingest([message], false));
   api.listener.on("old_messages", (messages) => ingest(messages, true));
   startListener(api.listener, status, () => {
@@ -172,17 +222,29 @@ input.on("line", (line) => {
       terminalDuringTest = false;
       network.setOffline(true);
       status("connecting");
-      setTimeout(() => {
-        network.setOffline(false);
-        if (terminalDuringTest) {
-          terminalDuringTest = false;
-          api.listener.start({ retryOnClose: true });
-        }
-      }, 45000);
+      if (!frame.hold) outageTimer = setTimeout(resumeNetwork, 45000);
+    } else if (frame.kind === "network_resume") {
+      resumeNetwork();
+    } else if (frame.kind === "g3_operation") {
+      if (operations.has(frame.id)) throw Error("DUPLICATE_OPERATION");
+      const controller = new AbortController();
+      operations.set(frame.id, controller);
+      void executeZaloOperation(
+        api,
+        frame,
+        network.fetch.bind(network),
+        controller.signal,
+      )
+        .then((result) => acknowledged("g3_result", result))
+        .catch(fail)
+        .finally(() => operations.delete(frame.id));
+    } else if (frame.kind === "cancel_operation") {
+      operations.get(frame.operationId)?.abort();
     } else if (frame.kind === "send_text")
       void sendText(api, frame).then(write).catch(fail);
     else if (frame.kind === "stop") {
       stopped = true;
+      for (const controller of operations.values()) controller.abort();
       clearInterval(heartbeat);
       api?.listener.stop();
       process.exit(0);

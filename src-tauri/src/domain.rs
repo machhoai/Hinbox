@@ -35,7 +35,11 @@ pub struct Message {
     pub source_time: i64,
     pub self_sent: bool,
     pub content_type: String,
+    pub sender_name: String,
+    pub sender_key: Option<String>,
+    pub delivery_state: Option<String>,
     pub fixture: bool,
+    pub rich: crate::rich::RichView,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -63,6 +67,20 @@ pub struct Snapshot {
     pub version: u8,
     pub schema_version: i64,
     pub conversations: Vec<Conversation>,
+    pub conversation_next: Option<ConversationCursor>,
     pub storage_mode: &'static str,
     pub fixture_count: usize,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ConversationCursor {
+    pub updated_at: i64,
+    pub id: String,
+}
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConversationPage {
+    pub conversations: Vec<Conversation>,
+    pub next: Option<ConversationCursor>,
 }

@@ -1,8 +1,10 @@
 import { PreviewPortrait } from "./PreviewPortrait";
+import { MessageStatus } from "./MessageStatus";
 import { useState } from "react";
 import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from "react";
 import { Sun, Moon, Monitor, Star, ThumbsUp } from "../icons";
 import type { Conversation, Message } from "../contracts";
+import type { BubblePosition } from "../message-grouping";
 export type ThemeChoice = "light" | "dark" | "system";
 export function ThemeSwitcher({
   value,
@@ -79,7 +81,7 @@ export function Avatar({
 }: {
   name: string;
   platform?: "messenger" | "zalo";
-  size?: "small" | "normal" | "chat";
+  size?: "small" | "normal" | "chat" | "bubble";
   illustrated?: boolean;
 }) {
   const initials = name
@@ -92,7 +94,7 @@ export function Avatar({
   return (
     <div
       aria-hidden="true"
-      className={`grid shrink-0 overflow-hidden place-items-center rounded-[11px] font-semibold tracking-tight ${size === "small" ? "size-11 text-[12px]" : size === "chat" ? "size-14 text-base" : "size-14 text-base"} ${platform === "zalo" ? "bg-[var(--zalo-surface)] text-[var(--zalo-ink)]" : "bg-[var(--messenger-surface)] text-[var(--messenger-ink)]"}`}
+      className={`grid shrink-0 overflow-hidden place-items-center ${size === "bubble" ? "size-8 rounded-full text-[10px]" : "rounded-[11px]"} font-semibold tracking-tight ${size === "small" ? "size-11 text-[12px]" : size === "bubble" ? "" : "size-14 text-base"} ${platform === "zalo" ? "bg-[var(--zalo-surface)] text-[var(--zalo-ink)]" : "bg-[var(--messenger-surface)] text-[var(--messenger-ink)]"}`}
     >
       {illustrated ? <PreviewPortrait name={name} /> : initials || "U"}
     </div>
@@ -176,27 +178,49 @@ export function MessageBubble({
   children,
   sender,
   showReaction = true,
+  status,
+  group = false,
+  position = "single",
 }: {
   message: Message;
   children?: ReactNode;
   sender?: string;
   showReaction?: boolean;
+  status?: string;
+  group?: boolean;
+  position?: BubblePosition;
 }) {
   const [liked, setLiked] = useState(false);
   return (
     <article
-      className={`relative w-fit rounded-[18px] px-4 py-2.5 ${message.selfSent ? "ml-auto max-w-[360px] rounded-br-[5px] bg-[var(--message-self)] text-white" : "max-w-[min(100%,430px)] rounded-bl-[5px] bg-[var(--brand-soft)] text-[var(--ink)]"}`}
+      data-bubble-position={position}
+      title={new Date(message.sourceTime).toLocaleString("vi-VN")}
+      className={`relative w-fit rounded-[18px] px-4 py-2 ${message.selfSent ? "ml-auto max-w-[450px] bg-[var(--message-self)] text-white" : "max-w-[min(100%,430px)] bg-[var(--brand-soft)] text-[var(--ink)]"} ${message.selfSent ? (position === "first" ? "rounded-br-[5px]" : position === "middle" ? "rounded-tr-[5px] rounded-br-[5px]" : position === "last" ? "rounded-tr-[5px]" : "") : position === "first" ? "rounded-bl-[5px]" : position === "middle" ? "rounded-tl-[5px] rounded-bl-[5px]" : position === "last" ? "rounded-tl-[5px]" : ""}`}
     >
       {sender ? (
-        <p className="mb-1.5 text-[12px] font-bold text-[var(--ink)]">
+        <p className="text-[13px] w-fit truncate font-bold text-[var(--ink)] mb-1.5">
           {sender}
         </p>
       ) : null}
-      <p className="whitespace-pre-wrap break-words text-[14px] leading-[1.5]">
-        {message.body}
+      <p
+        className={`whitespace-pre-wrap break-words text-[14px] leading-[1.5] ${message.rich?.recalled && children ? "sr-only" : ""}`}
+      >
+        {message.rich?.recalled ? "Tin nhắn đã được thu hồi" : message.body}
       </p>
       {children}
-      <footer className="mt-1.5 flex items-center justify-end gap-3">
+      <footer
+        className={
+          position !== "single" && !message.selfSent && !message.fixture
+            ? "sr-only"
+            : "mt-1.5 flex items-center justify-end gap-3"
+        }
+      >
+        {message.selfSent && !message.fixture ? (
+          <MessageStatus
+            group={group}
+            state={status ?? message.deliveryState ?? "sent"}
+          />
+        ) : null}
         {showReaction && message.fixture && !message.selfSent ? (
           <button
             aria-label={liked ? "Bỏ thích mẫu" : "Thích tin mẫu"}

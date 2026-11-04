@@ -96,6 +96,63 @@ C2* tại M04–M06 chỉ áp dụng phần đã thử thật trong [G0-MEDIA](G
 App Tauri Windows đã có UI hộp thư chung, lọc nền tảng/tìm tên/chọn hội thoại và lưu nháp bằng SQLite. U01–U05 là I1 vì mới nối dữ liệu mẫu có nhãn, chưa có sự kiện tài khoản thật hoặc đầy đủ draft/theme/accessibility/shortcut. Không đổi M01 hay các dòng provider thành đã triển khai chỉ vì probe G0 chạy được. Kho phiên DPAPI, migration, FTS5, supervisor và kiểm tra local xem [G1](G1.md). Nghe/gọi vẫn để sau.
 
 
-## G2 đang triển khai — đợt Zalo nhận tin
+## G2 đang triển khai — cập nhật 04/11/2026
 
-Luồng QR/resume, checkpoint DPAPI ACK và ingest SQLite v2 đã có code. Người dùng đăng nhập mới; quan sát aggregate có một hội thoại nhóm/một tin thật. Chỉ ghi nhận phần này đang tích hợp (I1), không nâng toàn ma trận text/media/reconnect lên hoàn thành. Messenger, outbox/gửi, phân trang/cursor và nghiệm thu cả hai nền tảng còn chờ; xem [G2](G2.md).
+Bảng ban đầu và ghi chú G1/G0 phía trên là lịch sử yêu cầu/kiểm chứng theo từng giai đoạn; trạng thái tích hợp mới nhất theo bảng bổ sung này và [G2](G2.md).
+
+| Phạm vi | Trạng thái cập nhật | Giới hạn nghiệm thu |
+|---|---|---|
+| A01/A02/A04 | I2 cho tích hợp hai adapter/auth/checkpoint/resume | Người dùng xác nhận Messenger kết nối và hai nền tảng nhận tin mới; chưa đủ restart/hết phiên |
+| U01–U05 | I1 cho dòng tổng; inbox/filter/order/draft đã có code | Chưa đủ nghiệm thu mọi shortcut/accessibility và phân trang danh sách ngoài 200 hội thoại |
+| M01 | I1 cho dòng gửi/nhận cá nhân/nhóm tổng | Nhận mới hai nền tảng được xác nhận; Zalo My Documents có ca gửi đúng một tin; chưa đủ gửi Messenger và ma trận bốn tổ hợp |
+| M02/M03 | I1 cho lịch sử tích hợp | Người dùng nhận một phần history Messenger; còn lỗi trạng thái và kiểm chứng nhiều trang/giới hạn |
+| S01/S04 | I1 | Outbox hai nền tảng có code và test; accepted không có nghĩa delivered/read; unknown/network còn nghiệm thu |
+| S02 | I2 cho đọc/unread local | Không đồng bộ read receipt remote; còn nghiệm thu native |
+| S05 | I1 | Retry/backoff và công cụ 45 giây đã có; người dùng đã thử nhưng chưa đủ bằng chứng nhận bù không trùng |
+| D01 | I1 cho dòng tổng | Notification/opt-in/click có code; chưa nghiệm thu Windows; tray để G6 |
+
+Không nâng bất kỳ dòng tổng nào lên I3 từ việc adapter kết nối được. Media G3 và nghe/gọi vẫn chưa đổi phạm vi. Chi tiết kiểm tra và bằng chứng ở [audit](g2/audit-2026-11-04.json).
+
+### Hoàn thiện sau audit 04/11
+
+M01: nghiệm thu gửi Messenger cá nhân/nhóm và Zalo cá nhân qua outbox sản phẩm, accepted + echo + người dùng xác nhận. Gửi nhóm Zalo không thử theo yêu cầu người dùng, vì vậy không nâng dòng tổng M01 lên I3 cho toàn bộ bốn tổ hợp. Có tin peer cá nhân/nhóm hai nền tảng trong aggregate runtime hiện tại.
+
+M02/U01: đã thêm phân trang danh sách inbox và cursor tuple, không còn giới hạn truy cập tại 200 dòng. M03/S05: bổ sung encrypted catch-up khi nối lại, đang kiểm tra lại sau lỗi thiếu replay self-sent. S04 có late-echo theo ID và ca unknown/restart hai worker tổng hợp, không tự retry. D01: banner thật đã xuất hiện, đang xác nhận sửa nguồn UnifiedInbox/preview/click; không quy test sink thành popup đạt. Xem báo cáo G2 và evidence mới nhất.
+
+### Đóng cổng G2 — 04/11/2026
+
+G2 đạt cổng cơ bản với ngoại lệ gửi nhóm Zalo theo yêu cầu người dùng. Đã nghiệm thu gửi Messenger cá nhân/nhóm, Zalo cá nhân; có peer cá nhân/nhóm hai nền tảng; history giới hạn, resume, tự nhận bù mã hóa 317 giây không trùng, banner preview/click đúng chat. Không nâng dòng tổng M01 lên I3 cho gửi nhóm Zalo. Unknown không có provider ID cần đối chiếu; không cam kết history vượt giới hạn catch-up. Xem [evidence cuối](g2/implementation-2026-11-04.json). G3–G6 chưa tính hoàn thành.
+
+### G3 đang triển khai — 04/11/2026
+
+M04/M05/M06 có bộ PNG/TXT/PDF/MP4/M4A tại ba đích được xác nhận mở/phát đúng và 10 self round-trip. Album Zalo/Messenger thường, sticker Messenger và micro thật đã nghiệm thu; Messenger mã hóa chưa có album. Có emoji/received-sticker picker, quote/tombstone và sửa/reaction được đối chiếu chính chủ. Zalo sửa tin không hỗ trợ, không hiện nút. M16 có download lỗi/placeholder. Còn giới hạn peer coverage, catalog/search/GIF và các tổ hợp chưa thử; không nâng dòng tổng lên I3 chỉ từ một số đích. Xem trạng thái chốt dưới đây, [G3](G3.md) và [evidence](g3/evidence.json).
+
+### Chốt cổng G3 cơ bản — 04/11/2026
+
+Trạng thái cuối thay ghi chú đang triển khai ở trên: album hai nền tảng, sticker Messenger cá nhân và micro thật đã được người dùng xác nhận; phép thử cuối xác minh cả nội dung sửa và ❤️ Messenger mã hóa trên app chính chủ, sau đó gỡ/thu hồi. Zalo sticker bỏ qua theo chỉ dẫn mới. G3 đạt cổng cơ bản theo capability; [biên bản](g3/ACCEPTANCE.md) ghi giới hạn và các tổ hợp chưa thử, không coi tất cả dòng tổng là I3.
+
+| Dòng | Phần sản phẩm được nghiệm thu | Phần dòng tổng còn thiếu |
+|---|---|---|
+| M04/M05 | Gửi 5 loại × 3 đích, tải/preview/cache, album Messenger thường/Zalo, hủy theo khả năng | Không gửi nhóm Zalo; không album mã hóa; chưa đủ mọi peer/tổ hợp lỗi thực tế |
+| M06 | M4A gửi/phát, MediaRecorder MP4 tổng hợp và micro thật nghe trước | Peer audio chưa đủ; chưa gửi tiếng nói riêng của người dùng |
+| M07 | Emoji và received-sticker picker; sticker mã hóa nhận/gửi/mở đúng | Sticker Zalo không thử; catalog/search/GIF còn G4 |
+| M08/M12 | Quote đúng tin gốc; thu hồi/tombstone ở ba đích thử | Chưa xác minh mọi định dạng quote và quyền thu hồi nhóm |
+| M09/M11 | Reaction thêm/đổi/gỡ; sửa Messenger, native/SDK và đối chiếu chính chủ mã hóa | Không sửa Zalo; actor list aggregate-only và edit chưa ánh xạ thread còn giới hạn |
+
+Ma trận ban đầu vẫn là mốc lịch sử. Với các dòng G3 tổng chưa đủ toàn bộ tổ hợp, trạng thái hiện tại là **I2 có các phạm vi nghiệm thu cục bộ nêu trên**, không phải I0; M07/M10/S03 có phần việc chung tiếp tục G4. Chưa gán I3 cho toàn bộ một dòng chỉ từ ca thành công ở một đích.
+
+
+Bổ sung G3 04/11: M04–M06 tự tải media hiển thị và thẻ tệp có tải/mở thư mục; trạng thái sent/delivered/read lấy receipt thật; mở chat foreground tự đọc, nhận diện Zalo self từ thiết bị khác theo UID; lưu media không quota tổng và mặc định không tự dọn. Đã có triển khai, cần đối chiếu native theo tiêu chí mới trong PLAN; không tự nâng mức nghiệm thu tổng.
+
+
+### Cập nhật phạm vi và tiến độ 04/11 — G3 bổ sung/G3.5
+
+| Phạm vi | Tình trạng hiện tại | Nghiệm thu còn thiếu |
+|---|---|---|
+| Cuộn cuối, tự đọc foreground, receipt icon, Zalo self UID | Có code, kiểm tra UI/Rust; một phần native có evidence | Không suy ACK ra delivered/read; coverage tùy sự kiện provider |
+| Media tự tải, thẻ tệp/context menu, kho không quota tổng và mặc định giữ | Có code và kiểm thử; cấu hình native đã kiểm tra | Không cố tình làm đầy ổ đĩa người dùng; mở/lưu thư mục cần đối chiếu thêm |
+| Nhiều loại/nhiều lần reaction Zalo, gỡ một loại và tooltip | I2, có event dedup/count và clear/restore theo SDK | Cộng dồn/clear-selective live, độ đầy đủ lịch sử reaction |
+| Tự nạp trang khi cuộn lên, gom cụm 5 phút theo sender | I2, UI/logic và browser fixture; giữ thao tác từng ID | Đối chiếu trải nghiệm native/live của luồng mới |
+| Đồng bộ lịch sử Zalo từ điện thoại | C1 nghiên cứu upstream, I0 — giao **G3.5** | Probe xác nhận, đọc/ánh xạ, import/dedup, cá nhân/nhóm/media thật |
+
+M02 listener/local paging không đồng nghĩa mobile/cloud sync. G3.5 tách từ khoảng thiếu G5 để làm trước G4; phần chưa giải mới quay lại G5, không tính trùng thời lượng hoặc nâng trạng thái từ tài liệu upstream. Xem [G3.5](G3.5.md) và [STATUS](STATUS.md).

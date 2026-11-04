@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/google/uuid"
+	"go.mau.fi/mautrix-meta/pkg/messagix/socket"
 	"go.mau.fi/mautrix-meta/pkg/messagix/table"
 	waTypes "go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
@@ -16,11 +18,12 @@ func TestProductReceivesDecryptedMessageOnCanonicalJID(t *testing.T) {
 	h.catalog.threads[42] = conversation{ID: 42, JID: 91, Name: "Synthetic user", Type: table.ONE_TO_ONE}
 	called := false
 	h.writer = func(frame map[string]any) {
-		if frame["kind"] != "messages" {
+		if frame["kind"] != "rich_messages" {
 			t.Fatal("unexpected frame")
 		}
 		rows := frame["messages"].([]map[string]any)
-		if rows[0]["threadId"] != waTypes.NewJID("91", waTypes.MessengerServer).String() || rows[0]["title"] != "Synthetic user" || rows[0]["historical"] != false {
+		row := rows[0]["message"].(map[string]any)
+		if row["threadId"] != waTypes.NewJID("91", waTypes.MessengerServer).String() || row["title"] != "Synthetic user" || row["historical"] != false {
 			t.Fatal("wrong routing")
 		}
 		called = true
@@ -65,5 +68,49 @@ func TestProductCommandUsesSourceDestination(t *testing.T) {
 	}
 	if cmd.Thread != "123@msgr" || cmd.Body != "Synthetic" || cmd.ThreadKind != "user" {
 		t.Fatal("destination changed")
+	}
+}
+
+func TestArchiveAlwaysEndsLoadingAndReportsWebFailure(t *testing.T) {
+	for _, test := range []struct {
+		name, thread, expected string
+		failure                bool
+	}{
+		{"web failed", "42", "history_partial", true},
+		{"web succeeded", "42", "history_ready", false},
+		{"secure keys missing", "91@msgr", "history_partial", false},
+		{"invalid target", "invalid", "history_partial", false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var frames []map[string]any
+			h := productHost{catalog: newCatalog(), writer: func(v map[string]any) { frames = append(frames, v) }, fetchWebHistory: func(context.Context, socket.Task) (*table.LSTable, error) {
+				if test.failure {
+					return nil, errors.New("synthetic fetch failure")
+				}
+				return &table.LSTable{}, nil
+			}}
+			h.archive(&encryptedProbe{ctx: context.Background()}, productCommand{Thread: test.thread})
+			if len(frames) != 1 || frames[0]["code"] != test.expected {
+				t.Fatalf("expected terminal %s, got %v", test.expected, frames)
+			}
+		})
+	}
+}
+
+func TestReconnectSchedulesOneReadOnlyCatchupWithoutBlockingEvents(t *testing.T) {
+	h := productHost{catchup: make(chan struct{}, 1), writer: func(map[string]any) {}}
+	h.event(map[string]any{"event": "e2ee_connected"})
+	h.event(map[string]any{"event": "e2ee_connected"})
+	if len(h.catchup) != 1 {
+		t.Fatal("reconnect should coalesce catch-up requests")
+	}
+	h.catchingUp.Store(true)
+	writes := 0
+	h.writer = func(map[string]any) { writes++ }
+	if h.archive(&encryptedProbe{ctx: context.Background()}, productCommand{Thread: "invalid"}) {
+		t.Fatal("invalid history succeeded")
+	}
+	if writes != 0 {
+		t.Fatal("per-thread completion must not end the global loading barrier")
 	}
 }

@@ -186,8 +186,12 @@ it("keeps the correct sender when searching preview history", async () => {
     { target: { value: "thống nhất" } },
   );
   const body = await screen.findByText(/Bản thiết kế mới đã được thống nhất/);
-  expect(body.closest("article")).toHaveTextContent("Hoàng An");
-  expect(body.closest("article")).not.toHaveTextContent("Thảo Linh");
+  expect(body.closest("[data-message-group-position]")).toHaveTextContent(
+    "Hoàng An",
+  );
+  expect(body.closest("[data-message-group-position]")).not.toHaveTextContent(
+    "Thảo Linh",
+  );
 });
 
 it("filters inside the conversation list and combines platform with search", async () => {
@@ -229,4 +233,33 @@ it("filters inside the conversation list and combines platform with search", asy
   expect(
     await within(list).findByText("Hoàng An", { exact: true }),
   ).toBeInTheDocument();
+});
+it("loads conversations beyond the first page and keeps the selected conversation", async () => {
+  const next = { updatedAt: 100, id: "cursor" };
+  const older = {
+    ...conversation,
+    id: "older-thread",
+    title: "Hội thoại cũ hơn",
+    updatedAt: 1,
+  };
+  calls.snapshot.mockImplementation((pages = 1) =>
+    Promise.resolve({
+      ...empty,
+      conversations: pages > 1 ? [conversation, older] : [conversation],
+      conversationNext: pages > 1 ? null : next,
+    }),
+  );
+  render(<App />);
+  const selected = await screen.findByRole("button", { name: /^An · mẫu/ });
+  fireEvent.click(selected);
+  fireEvent.click(screen.getByRole("button", { name: "Tải thêm hội thoại" }));
+  expect(
+    await screen.findByRole("button", { name: /^Hội thoại cũ hơn/ }),
+  ).toBeInTheDocument();
+  expect(
+    screen.getByRole("region", { name: "Hội thoại An · mẫu" }),
+  ).toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: "Tải thêm hội thoại" }),
+  ).not.toBeInTheDocument();
 });

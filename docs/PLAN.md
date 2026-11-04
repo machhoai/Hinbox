@@ -1,6 +1,8 @@
 # Kế hoạch UnifiedInbox
 
-Phiên bản kế hoạch: 1.2 — 03/11/2026. G0 đạt cổng cơ bản có giới hạn; G1 đã triển khai và qua kiểm tra nền tảng Windows. Xem G0.md, G0-MEDIA.md, G1.md và STATUS.md. G2 đang triển khai; chưa qua cổng nghiệm thu. Xem G2.md.
+Phiên bản kế hoạch: 1.2 — 03/11/2026. G0 đạt cổng cơ bản có giới hạn; G1 đã triển khai và qua kiểm tra nền tảng Windows. Xem G0.md, G0-MEDIA.md, G1.md và STATUS.md. G2 đã qua cổng cơ bản ngày 04/11/2026 với ngoại lệ gửi nhóm Zalo theo yêu cầu người dùng. Xem G2.md.
+
+Cập nhật thực thi 04/11/2026: hai adapter Messenger/Zalo đã tích hợp, người dùng xác nhận nhận tin mới và history Messenger một phần. Sau hoàn thiện, G2 đã qua cổng cơ bản có giới hạn (gửi nhóm Zalo bỏ qua theo người dùng); xem [G2](G2.md) và [audit](g2/audit-2026-11-04.json). Không thay phạm vi, ước lượng hoặc tiêu chí chỉ từ kết quả kết nối.
 
 ## 1. Mục tiêu sản phẩm
 
@@ -153,7 +155,7 @@ Các chức năng local như ghim, lưu trữ, mute phải phân biệt với th
 - Luồng xác thực và session phải đánh giá riêng cho từng connector, không mặc định là OAuth. Không yêu cầu người dùng gửi mật khẩu/cookie trong chat phát triển.
 - Không log nội dung tin, cookie, token hoặc khóa giải mã. Diagnostic xuất ra phải có bước xem trước và che dữ liệu.
 - SQLite thường không tự mã hóa nội dung. G1 chốt lựa chọn: mã hóa DB bằng giải pháp tương thích đã thử, hoặc ghi rõ dùng DB chưa mã hóa và bảo vệ bằng quyền Windows. Không quảng bá mã hóa toàn bộ khi chỉ mã hóa token.
-- Tệp media nằm trong cache có quota, TTL và thao tác xóa; không tự mở file thực thi. Kiểm tra tên, đường dẫn tải và loại tệp.
+- Tệp media nằm trong kho cục bộ không giới hạn tổng dung lượng, mặc định không tự xóa; có tùy chọn giữ theo thời gian và dọn thủ công; không tự mở file thực thi. Kiểm tra tên, đường dẫn tải và loại tệp.
 - Nội dung người khác gửi là dữ liệu không tin cậy: không thực thi HTML/script, hạn chế URL nguy hiểm, không gán quyền Tauri cho trang ngoài.
 - Khi đăng xuất, cho chọn giữ/xóa lịch sử local; mô tả chính xác việc xóa trên máy so với xóa trên nền tảng và giới hạn xóa an toàn trên ổ đĩa.
 - Khóa/phiên mã hóa Messenger phải có lifecycle riêng; không mặc định mã hóa đầu cuối của nền tảng bao phủ cả DB, log hoặc bridge của app.
@@ -163,23 +165,28 @@ Các chức năng local như ghim, lưu trữ, mute phải phân biệt với th
 
 Ước lượng ban đầu cho một lập trình viên làm toàn thời gian với hỗ trợ công cụ, có tài khoản và thiết bị thử nghiệm sẵn. Không phải cam kết thời gian chạy của agent. Tính theo tuần làm việc tương đối từ lúc bắt đầu triển khai; chưa ấn định ngày bắt đầu. Khối lượng nghiên cứu giao thức có độ bất định cao.
 
-| Giai đoạn | Thời lượng | Lịch theo phương án 15 tuần | Đầu ra | Điều kiện hoàn thành |
+| Giai đoạn | Thời lượng | Lịch cơ sở cập nhật (tối đa 17 tuần) | Đầu ra | Điều kiện hoàn thành |
 |---|---:|---|---|---|
 | G0 — Kiểm chứng kết nối | 1–2 tuần | Tuần 1–2 | Hai spike connector, ma trận khả năng, quyết định kiến trúc Messenger | Chạy thật đăng nhập/gửi/nhận/nhóm/khôi phục; báo cáo lịch sử, mã hóa, media, gọi; xác định cổng khả thi |
 | G1 — Nền tảng ứng dụng | 1 tuần | Tuần 3 | Tauri/React, schema, migrations, secret store, supervisor, CI local | App chạy Windows; IPC có schema; migration và quản lý bí mật qua kiểm thử |
 | G2 — Hộp thư cơ bản chạy thật | 2–3 tuần | Tuần 4–6 | Hai tài khoản trong một inbox, chat cá nhân/nhóm, outbox và sync | Tin mới đúng hội thoại/thứ tự, gửi đúng tài khoản, khởi động lại và mất mạng không gây nhân đôi trong các ca thử |
 | G3 — Media và tương tác | 2 tuần | Tuần 7–8 | Ảnh/video/file/voice, reply/reaction/sticker và thao tác tin theo capability | Các dòng tính năng được giao G3 có bằng chứng; gửi lỗi và payload lạ được xử lý |
-| G4 — Hội thoại và tính năng riêng | 2–3 tuần | Tuần 9–11 | Tìm kiếm, nhóm, mute/pin/archive, nhiều tài khoản, tính năng riêng | Phân biệt local/remote; quyền nhóm và các biến thể nền tảng được thử |
-| G5 — Khoảng thiếu và tính năng khó | 2 tuần nghiên cứu có giới hạn | Tuần 12–13 | Đánh giá/tích hợp phần còn thiếu: gọi, screen share, lịch sử mã hóa, đồng bộ đặc thù | Mỗi khoảng thiếu có kết quả và bằng chứng; chỉ đánh dấu tương đương khi thực sự chạy |
-| G6 — Ổn định và đóng gói | 2 tuần | Tuần 14–15 | Bản Windows thử nghiệm, báo cáo QA, installer, hướng dẫn và danh sách giới hạn | Qua các tiêu chí phát hành bên dưới; thời gian theo dõi ổn định nằm trong G6 |
+| G3.5 — Đồng bộ lịch sử Zalo từ điện thoại | 1–2 tuần, kiểm chứng trước tích hợp | Sau G3, khoảng tuần 9–10 | Probe pullMobile/xác nhận trên điện thoại, đọc và ánh xạ dữ liệu; importer nếu khả thi | Đúng tài khoản/hội thoại/sender, nhập không trùng; phân biệt cá nhân/nhóm/media và ghi rõ phần chưa đạt |
+| G4 — Hội thoại và tính năng riêng | 2–3 tuần | Sau G3.5, khoảng tuần 10–13 | Tìm kiếm, nhóm, mute/pin/archive, nhiều tài khoản, tính năng riêng | Phân biệt local/remote; quyền nhóm và các biến thể nền tảng được thử |
+| G5 — Khoảng thiếu và tính năng khó | 2 tuần nghiên cứu có giới hạn | Sau G4, khoảng tuần 13–15 | Đánh giá/tích hợp phần còn thiếu: gọi, screen share, lịch sử mã hóa, đồng bộ đặc thù | Mỗi khoảng thiếu có kết quả và bằng chứng; chỉ đánh dấu tương đương khi thực sự chạy |
+| G6 — Ổn định và đóng gói | 2 tuần | Sau G5, khoảng tuần 15–17 | Bản Windows thử nghiệm, báo cáo QA, installer, hướng dẫn và danh sách giới hạn | Qua các tiêu chí phát hành bên dưới; thời gian theo dõi ổn định nằm trong G6 |
 
-Tổng cơ sở G0–G6: **12–15 tuần**, với điều kiện qua cổng G0 và không cần nghiên cứu giao thức ngoài khả năng connector. Đây là thời gian dự kiến đến bản thử nghiệm tích hợp theo phạm vi đã xác minh, không phải cam kết đủ 100% tính năng chính chủ.
+Tổng cơ sở G0–G6, gồm G3.5 mới bổ sung: **13–17 tuần**, với điều kiện qua cổng G0 và không cần nghiên cứu giao thức ngoài khả năng connector. Đây là thời gian dự kiến đến bản thử nghiệm tích hợp theo phạm vi đã xác minh, không phải cam kết đủ 100% tính năng chính chủ.
 
 Cập nhật sau G0 ngày 02/11/2026: cổng cơ bản đã đạt trong đợt thử hiện tại; thời lượng 1–2 tuần của G0 phía trên là ước lượng ban đầu. G1 sau đó đã triển khai ngày 03/11/2026; G2 đang triển khai, G3–G6 chưa bắt đầu và chưa đo vận tốc tích hợp, vì vậy không tự rút ngắn lịch chỉ từ tốc độ spike. Media đầy đủ và gọi còn chưa được nghiệm thu, tiếp tục giữ trong ma trận khoảng thiếu.
 
-Mốc G2 có thể đạt khoảng **tuần 4–6** kể từ ngày bắt đầu. Mốc G3 khoảng **tuần 6–8**. Dự phòng thay đổi upstream/đóng gói: **3–5 tuần**, nâng khoảng kế hoạch bản thử lên **15–20 tuần** nếu sử dụng hết dự phòng. Không cộng trùng thời gian nghiên cứu đã nằm trong G0/G5.
+Cập nhật 04/11/2026 thay trạng thái tiến độ ở ghi chú trên: G2 đã qua cổng cơ bản có ngoại lệ gửi nhóm Zalo; G3 đã triển khai và qua cổng media/tương tác cơ bản theo capability. Media tại ba đích, album hai nền tảng, sticker Messenger, micro thật, sửa/❤️ mã hóa đã được đối chiếu; còn các giới hạn và tổ hợp chưa thử trong [biên bản G3](g3/ACCEPTANCE.md). Không coi đạt đầy đủ ma trận hoặc tự rút ngắn lịch G4–G6; xem [G3](G3.md) và [STATUS](STATUS.md).
+
+Mốc G2 có thể đạt khoảng **tuần 4–6** kể từ ngày bắt đầu. Mốc G3 khoảng **tuần 6–8**. Dự phòng thay đổi upstream/đóng gói: **3–5 tuần**, nâng khoảng kế hoạch bản thử lên **16–22 tuần** nếu sử dụng hết dự phòng. G3.5 bổ sung 1–2 tuần so với kế hoạch cơ sở cũ 12–15 tuần; các cửa sổ lịch phía trên co giãn theo kết quả và đi tuần tự, không chạy chồng bắt buộc. Phần mobile sync đã giao G3.5 không tính thêm lần nữa trong G5; G5 chỉ nhận khoảng thiếu còn lại.
 
 G5 chỉ là thời gian nghiên cứu ban đầu; nếu cuộc gọi, mã hóa hoặc giao thức riêng cần tự xây lại, phải lập nhánh kế hoạch và ước lượng mới. Mốc đầy đủ mọi chức năng hiện **chưa thể ước lượng đáng tin cậy**, có thể không khả thi với các kết nối có sẵn. Không báo G5 hoàn thành chức năng chỉ vì hết thời gian nghiên cứu.
+
+Cập nhật phạm vi G3.5 ngày 04/11/2026: đã lập kế hoạch, chưa triển khai/live. Ưu tiên nhánh đồng bộ điện thoại sau G3 trước G4; không coi catch-up G2 là đồng bộ lịch sử đầy đủ. Xem [kế hoạch G3.5](G3.5.md). G3 bổ sung đã có cuộn/read receipt/prefetch/media retention/menu/reaction nhiều lần/tự nạp trang/gom cụm; còn các điểm chờ đối chiếu live ở [G3](G3.md).
 
 ### Công việc cụ thể theo giai đoạn
 
@@ -189,7 +196,30 @@ G5 chỉ là thời gian nghiên cứu ban đầu; nếu cuộc gọi, mã hóa 
 
 **G2:** Tích hợp sự kiện thật của hai nền tảng; list/pagination; mapping ID; text composer; draft; thông báo; unread; cursor; outbox và đối soát echo; reconnect; bảo toàn lựa chọn khi thứ tự inbox thay đổi.
 
-**G3:** Upload/download/cancel theo khả năng, cache/quota, preview; reply/reaction/edit/recall/sticker; voice recording nếu connector hỗ trợ; trạng thái media lỗi và tin không hỗ trợ; xác minh thao tác cập nhật trên app chính chủ.
+**G3:** Upload/download/cancel theo khả năng, lưu media theo dung lượng đĩa và chính sách giữ do người dùng chọn, preview; reply/reaction/edit/recall/sticker; voice recording nếu connector hỗ trợ; trạng thái media lỗi và tin không hỗ trợ; xác minh thao tác cập nhật trên app chính chủ.
+
+
+### Bổ sung bắt buộc G3 — trải nghiệm hội thoại và media (04/11/2026)
+
+Các góp ý dưới đây thuộc G3 hiện tại. Kết quả nghiệm thu media cơ bản trước đó vẫn được giữ làm bằng chứng lịch sử; không dùng để thay nghiệm thu các hành vi mới này. Hoàn tất triển khai và kiểm thử hồi quy trước khi đối chiếu trải nghiệm native với người dùng.
+
+1. Mở hội thoại tại tin mới nhất; ảnh/video tải xong vẫn giữ cuối trang nếu đang ở cuối. Khi người dùng cuộn đọc tin cũ, tin mới và media tải xong không kéo họ xuống; nạp trang cũ giữ vị trí đang đọc.
+2. Upload/download và thông báo “Nền tảng đã chấp nhận” xử lý ngầm, không tạo bong bóng dịch vụ trong timeline. Lỗi cần xử lý hiện ở tệp/composer, không trộn thành nội dung chat.
+3. Tin tự gửi có icon đang gửi/đã gửi/đã nhận/đã đọc và lỗi/chưa xác định. Delivered/read chỉ lấy từ receipt thật của nền tảng, không suy ra từ ACK. Nhóm ghi rõ ít nhất một người đã nhận/đọc. Nền tảng chưa cung cấp receipt thì giữ trạng thái đã gửi.
+4. Tự tải ảnh, video, âm thanh và sticker trong phần hội thoại đã nạp để xem/phát ngay khi sẵn sàng; có trạng thái tải/lỗi, không tự tải toàn bộ lịch sử. Tệp khác có biểu tượng loại tệp, tên/dung lượng, nút tải về và mở vị trí trong thư mục; vị trí ưu tiên bản người dùng đã lưu.
+5. Bỏ quota tổng 256 MiB và TTL mặc định 7 ngày. Mặc định không tự dọn; giới hạn tổng phụ thuộc dung lượng trống của ổ đĩa. Tùy chọn dọn sau 1 tuần, 1 tháng, 3/6/12 tháng kể từ lần dùng gần nhất; lưu lựa chọn qua restart. Báo rõ hết dung lượng khi stage/download/lưu tệp, giữ dữ liệu đã có và không tự xóa để lấy chỗ. Giới hạn mỗi tệp theo connector là quy tắc độc lập với tổng kho.
+6. Hội thoại đang mở và cửa sổ đang được dùng tự đánh dấu đã đọc cục bộ và gửi read event theo khả năng connector; bỏ nút đánh dấu đọc thủ công trên máy. Tin đến sau mốc đọc vẫn chưa đọc; cửa sổ chạy nền không âm thầm đánh dấu đọc.
+7. Zalo gửi từ điện thoại/app chính chủ phải nhận diện bằng UID tài khoản, đặt đúng đích người nhận và self-sent; không tăng chưa đọc hoặc tạo thông báo tin đến. Đối soát self echo và sửa cờ của dữ liệu cũ khi có ngữ cảnh xác thực; không đoán danh tính bằng tên hiển thị.
+
+8. Menu chuột phải trên toàn bộ bong bóng tin (và nút thao tác thay thế): hàng cảm xúc nhanh + bộ chọn khác, trả lời, tải về/mở thư mục cho đúng media, thu hồi tin tự gửi; giữ sửa/sticker theo capability. Không đặt các nút thao tác media lặp trong timeline. Có Escape, điều hướng bàn phím, đóng khi bấm ngoài và giới hạn menu trong cửa sổ sáng/tối.
+9. Bấm lại cảm xúc đã chọn để gỡ. Zalo hỗ trợ nhiều loại và số lần thả qua +1 hoặc lô 1/2/3/5/10/20; số đếm và tooltip tên/số lần lấy từ sự kiện thực. Schema 6 giữ event identity để không đếm trùng khi replay. API hiện chỉ xóa toàn bộ reaction của mình, nên gỡ một loại thực hiện xóa rồi khôi phục các loại/số lần khác đã biết; có giới hạn lô và không tự retry khi kết quả mơ hồ. Cần đối chiếu live trước khi coi tương đương app chính chủ; lịch sử thiếu sự kiện không suy ra được toàn bộ số đếm cũ.
+10. Lịch sử Zalo phải phân biệt đang chờ, đang lấy, phản hồi rỗng, có phản hồi và bị giới hạn/timeout. Đăng nhập thành công không đồng nghĩa đồng bộ lịch sử; không quảng bá listener catch-up thành toàn bộ lịch sử điện thoại/cloud. Đồng bộ lịch sử Zalo từ điện thoại được giao kiểm chứng trước tại G3.5; phần chưa giải sau đó mới chuyển G5; điều tra phiên cụ thể cần trạng thái live, không lấy evidence cũ thay cho phiên người dùng đang chạy.
+11. Cuộn lên đầu timeline tự nạp trang lịch sử: ưu tiên trang local rồi yêu cầu thêm Messenger theo cursor cũ nhất. Không cần nút nạp trang thủ công, không cuộn nhảy khi chèn tin cũ. Có trạng thái đang tải/không lấy được trang; khóa một yêu cầu mỗi hội thoại, hủy chờ khi đổi hội thoại, không tự retry vô hạn hoặc coi ACK dispatch là tải xong. Thiếu khóa mã hóa hướng dẫn khôi phục PIN trong Tài khoản; không yêu cầu PIN trong timeline và không giả vờ bỏ qua yêu cầu nền tảng. Zalo chỉ tự phân trang phần local hiện có theo giới hạn connector đã ghi.
+12. Gom cụm hiển thị các tin liên tiếp cùng người gửi, cách nhau tối đa 5 phút và cùng ngày: chỉ hiện tên ở đầu, avatar cuối cụm, khoảng cách và góc bo phân biệt đầu/giữa/cuối. Đối chiếu sender identity, không gộp người trùng tên trong nhóm; thiếu identity thì giữ riêng. Đây chỉ là nhóm giao diện, không gộp message ID: reaction/reply/edit/recall và media luôn theo từng tin. Tìm kiếm không gộp qua các tin đã bị lọc; tombstone/system tách cụm.
+
+Kiểm chứng: regression SQLite về watermark/receipt đảo thứ tự/namespace/self echo; connector contract về UID/seen; UI về cuộn/focus/prefetch/icon; kiểm tra native không gửi thêm tin thử ngoài phạm vi được phép. Xem [báo cáo bổ sung G3](G3.md#bổ-sung-trải-nghiệm-hội-thoại-04112026).
+
+**G3.5:** Nghiên cứu và pin nhánh mobile sync/pullMobile; người dùng xác nhận trên điện thoại, tải/đọc dữ liệu trong staging; giải quyết ánh xạ ID/sender/hội thoại; đối soát rồi import có transaction/checkpoint/dedup nếu khả thi; test riêng cá nhân/nhóm/media, không tạo unread hay thông báo giả. Mốc nghiên cứu 3–5 ngày, tích hợp tiếp 2–5 ngày nếu qua cổng đọc/ánh xạ; xem [G3.5](G3.5.md).
 
 **G4:** Quản lý nhóm và quyền; tìm kiếm local/remote tách biệt; local pin/mute/archive và remote khi có; nhiều tài khoản; message requests/archived conversations; poll, mention, nội dung riêng sau khi kiểm chứng.
 
@@ -249,7 +279,7 @@ Quyết định cần chốt ở G0/G1: kiến trúc Messenger, bản Windows m�
 | Matrix làm tăng hạ tầng | Khác giả định cục bộ, tăng vận hành | G0 lập sơ đồ dữ liệu và chi phí; chốt kiến trúc trước triển khai |
 | Cuộc gọi không có giao thức dùng được | Không đạt mục tiêu đầy đủ | G0 thăm dò, G5 nghiên cứu có giới hạn; lập kế hoạch bổ sung nếu có hướng khả thi |
 | Retry/echo không rõ | Gửi trùng hoặc mất trạng thái | Outbox unknown, đối soát, test lỗi trước/sau gửi |
-| Dữ liệu nhạy cảm/cache tăng | Rò rỉ hoặc hết đĩa | Secret store, log redaction, quota, TTL, chính sách xóa và mã hóa minh bạch |
+| Dữ liệu nhạy cảm/cache tăng | Rò rỉ hoặc hết đĩa | Secret store, log redaction, đo dung lượng đĩa còn lại, báo đầy đĩa, mặc định giữ media và chính sách dọn tùy chọn |
 | License/đóng gói sidecar | Không phân phối được như dự kiến | Rà soát sớm, artifact/license inventory; không chốt license app tùy tiện |
 
 ## 12. Nguồn và giới hạn xác minh

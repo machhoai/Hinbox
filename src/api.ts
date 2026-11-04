@@ -2,6 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { z } from "zod";
 import {
   SnapshotSchema,
+  ConversationPageSchema,
   MessageSchema,
   DiagnosticsSchema,
   ConnectionSchema,
@@ -19,6 +20,16 @@ function requireDesktop() {
 export const api = {
   async testRecovery(platform: "zalo" | "messenger") {
     await invoke("test_connection_recovery", { version: 1, platform });
+  },
+  async notificationPreview() {
+    requireDesktop();
+    return z
+      .boolean()
+      .parse(await invoke("get_notification_preview", { version: 1 }));
+  },
+  async setNotificationPreview(enabled: boolean) {
+    requireDesktop();
+    await invoke("set_notification_preview", { version: 1, enabled });
   },
   async notificationsEnabled() {
     requireDesktop();
@@ -90,9 +101,26 @@ export const api = {
       await invoke("disconnect_zalo", { version: 1, forget }),
     );
   },
-  async snapshot() {
+  async snapshot(pages = 1) {
     requireDesktop();
-    return SnapshotSchema.parse(await invoke("get_snapshot", { version: 1 }));
+    const snapshot = SnapshotSchema.parse(
+      await invoke("get_snapshot", { version: 1 }),
+    );
+    let next = snapshot.conversationNext;
+    const conversations = new Map(snapshot.conversations.map((c) => [c.id, c]));
+    for (let i = 1; i < pages && next; i++) {
+      const page = ConversationPageSchema.parse(
+        await invoke("get_conversation_page", { version: 1, before: next }),
+      );
+      for (const row of page.conversations)
+        if (!conversations.has(row.id)) conversations.set(row.id, row);
+      next = page.next;
+    }
+    return {
+      ...snapshot,
+      conversations: [...conversations.values()],
+      conversationNext: next,
+    };
   },
   async fixture() {
     requireDesktop();
@@ -149,6 +177,8 @@ export function errorText(error: unknown) {
   if (error && typeof error === "object" && "code" in error) {
     const code = String(error.code);
     const messages: Record<string, string> = {
+      disk_full:
+        "Ổ đĩa lưu media đã đầy. Giải phóng dung lượng hoặc dọn media trong Tài khoản.",
       storage_failed: "Không thể truy cập dữ liệu trên máy.",
       vault_failed: "Không thể mở kho phiên Windows.",
       protocol_rejected: "Connector không đúng hợp đồng.",

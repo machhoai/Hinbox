@@ -4,6 +4,8 @@ use serde::Serialize;
 pub enum CoreError {
     #[error("storage operation failed")]
     Storage,
+    #[error("disk is full")]
+    DiskFull,
     #[error("secret store operation failed")]
     Vault,
     #[error("invalid request")]
@@ -21,8 +23,12 @@ impl From<rusqlite::Error> for CoreError {
     }
 }
 impl From<std::io::Error> for CoreError {
-    fn from(_: std::io::Error) -> Self {
-        Self::Storage
+    fn from(error: std::io::Error) -> Self {
+        #[cfg(windows)]
+        let full = matches!(error.raw_os_error(), Some(112 | 39));
+        #[cfg(not(windows))]
+        let full = error.raw_os_error() == Some(28);
+        if full { Self::DiskFull } else { Self::Storage }
     }
 }
 
@@ -32,9 +38,19 @@ pub struct AppError {
     pub message: &'static str,
     pub retryable: bool,
 }
+impl From<rusqlite::Error> for AppError {
+    fn from(error: rusqlite::Error) -> Self {
+        CoreError::from(error).into()
+    }
+}
 impl From<CoreError> for AppError {
     fn from(error: CoreError) -> Self {
         let (code, message, retryable) = match error {
+            CoreError::DiskFull => (
+                "disk_full",
+                "Ổ đĩa lưu media đã đầy. Giải phóng dung lượng hoặc dọn media trong Tài khoản.",
+                false,
+            ),
             CoreError::Storage => (
                 "storage_failed",
                 "Không thể truy cập dữ liệu trên máy.",

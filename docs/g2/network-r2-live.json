@@ -1,0 +1,21 @@
+{
+  "startedAt": "2026-11-04T03:03:18.932Z",
+  "platform": "messenger",
+  "kind": "user",
+  "baseline": 0,
+  "held": false,
+  "afterDisconnect": {
+    "phase": "connecting",
+    "historyState": "ready"
+  },
+  "resumedAt": "2026-11-04T03:08:35.831Z",
+  "afterResume": {
+    "phase": "connected",
+    "historyState": "ready",
+    "markerCount": 1
+  },
+  "isolatedSeconds": 317,
+  "exactlyOneNewMarker": true,
+  "manualHistoryFetchUsed": false,
+  "observedAt": "2026-11-04T03:09:00.607Z"
+}

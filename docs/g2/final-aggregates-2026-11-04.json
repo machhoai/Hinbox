@@ -1,0 +1,61 @@
+{
+  "observedAt": "2026-11-04T03:18:22.081143+00:00",
+  "scope": "Read-only aggregates from the current native runtime canonical database; no bodies, names, source IDs or credentials",
+  "schemaVersion": 3,
+  "providers": [
+    {
+      "platform": "messenger",
+      "accounts": 1,
+      "conversations": 52,
+      "messages": 379
+    },
+    {
+      "platform": "zalo",
+      "accounts": 1,
+      "conversations": 3,
+      "messages": 14
+    }
+  ],
+  "kinds": [
+    {
+      "platform": "messenger",
+      "kind": "group",
+      "messages": 69,
+      "peerMessages": 46
+    },
+    {
+      "platform": "messenger",
+      "kind": "user",
+      "messages": 310,
+      "peerMessages": 143
+    },
+    {
+      "platform": "zalo",
+      "kind": "group",
+      "messages": 6,
+      "peerMessages": 6
+    },
+    {
+      "platform": "zalo",
+      "kind": "user",
+      "messages": 8,
+      "peerMessages": 4
+    }
+  ],
+  "outboxStates": [
+    {
+      "platform": "messenger",
+      "state": "accepted",
+      "count": 2
+    },
+    {
+      "platform": "zalo",
+      "state": "accepted",
+      "count": 1
+    }
+  ],
+  "duplicateSourceKeys": 0,
+  "conversationOrderMismatches": 0,
+  "quickCheck": "ok",
+  "foreignKeyViolations": 0
+}

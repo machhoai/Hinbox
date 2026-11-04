@@ -1,0 +1,31 @@
+{
+  "observedAt": "2026-11-04T03:10:05.671Z",
+  "scope": "Known test-marker aggregates only; no private content, IDs or credentials",
+  "isolatedSeconds": 80,
+  "requestedMarker": "G2-OFFLINE-1104",
+  "actualMarker": "G2-OFFLINE-1140",
+  "results": [
+    {
+      "platform": "messenger",
+      "kind": "user",
+      "markerCount": 1,
+      "sourceTimeInsideOutage": true
+    },
+    {
+      "platform": "messenger",
+      "kind": "group",
+      "markerCount": 1,
+      "sourceTimeInsideOutage": true
+    },
+    {
+      "platform": "zalo",
+      "kind": "user",
+      "markerCount": 1,
+      "sourceTimeInsideOutage": true
+    }
+  ],
+  "manualArchiveWasNeededBeforeFix": [
+    "messenger_user"
+  ],
+  "afterFixEvidence": "network-r2-live.json"
+}

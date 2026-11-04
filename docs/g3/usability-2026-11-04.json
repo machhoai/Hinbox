@@ -1,0 +1,73 @@
+{
+  "observedAt": "2026-11-04T08:13:57.831063+00:00",
+  "scope": "G3 conversation usability follow-up; synthetic automated tests plus native WebView2 and canonical database aggregates; no private conversation IDs, names, bodies, paths or credentials",
+  "status": "implemented_and_regression_verified_pending_user_experience_confirmation",
+  "checks": {
+    "command": "pnpm g3:check",
+    "passed": true,
+    "uiTests": 34,
+    "rustTests": 26,
+    "nodeG3Tests": 9,
+    "nodeG2Tests": 12,
+    "nodeG0Tests": 12,
+    "goTopLevelTests": 18,
+    "format": true,
+    "eslint": true,
+    "frontendBuild": true,
+    "clippyWarningsDenied": true,
+    "pinnedGoBuildAndTest": true
+  },
+  "native": {
+    "schema": 5,
+    "quotaRemoved": true,
+    "retentionDefaultForever": true,
+    "freeDiskReported": true,
+    "bottomGap": -0.2001953125,
+    "initialAtBottom": true,
+    "overflow": true,
+    "scrolledUpHeld": true,
+    "manualReadButtonAbsent": true,
+    "chatMessagesSent": 0
+  },
+  "database": {
+    "unreadCountMismatches": 0,
+    "selfMessagesMarkedUnread": 0,
+    "receiptCounts": [
+      {
+        "platform": "messenger",
+        "state": "read",
+        "count": 30
+      }
+    ],
+    "backgroundOperations": [
+      {
+        "operation": "download",
+        "state": "accepted",
+        "count": 22
+      },
+      {
+        "operation": "download",
+        "state": "queued",
+        "count": 4
+      },
+      {
+        "operation": "read",
+        "state": "accepted",
+        "count": 2
+      }
+    ],
+    "quickCheck": "ok",
+    "foreignKeyViolations": 0
+  },
+  "connections": {
+    "messenger": "connected",
+    "zalo": "connected"
+  },
+  "limits": [
+    "No new chat messages were sent in this follow-up",
+    "No physical disk-full condition was induced on the user disk",
+    "Real peer delivered/read availability depends on provider events; ACK never establishes these states",
+    "Save dialog and Explorer interaction have UI/command implementation and synthetic coverage; not user-confirmed in this follow-up",
+    "User confirmation of the new conversation behaviors remains separate from prior basic G3 media acceptance"
+  ]
+}

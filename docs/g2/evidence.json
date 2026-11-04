@@ -1,42 +1,98 @@
 {
-  "generatedAt": "2026-11-03T10:40:59.565Z",
-  "gate": "in_progress_readonly_zalo_first_slice",
-  "scope": "G2 initial implementation; not full phase acceptance",
+  "generatedAt": "2026-11-04T03:21:18.678950+00:00",
+  "gate": "passed_core_with_user_exclusion",
+  "scope": "Windows unified personal inbox; core acceptance with explicit user exclusion, not full platform parity",
   "automated": {
-    "localCheckScript": "passed",
-    "rust": 11,
-    "uiAndContracts": 14,
-    "nodeG2": 6,
+    "fullG2Check": "passed",
+    "format": "passed",
+    "lint": "passed",
+    "typescriptAndViteBuild": "passed",
+    "uiAndContracts": 24,
+    "nodeG2": 12,
     "nodeG0Regression": 12,
-    "clippyWarningsDenied": "passed",
-    "typescriptAndViteBuild": "passed"
+    "rustLib": 18,
+    "cargoFmt": "passed",
+    "clippyAllTargetsWarningsDenied": "passed",
+    "goTestFunctions": 13,
+    "goHistorySubcases": 4,
+    "messengerUpstreamPin": "matched",
+    "messengerBuild": "passed; staged artifact matches running executable"
   },
-  "live": {
-    "freshLoginReportedByUser": true,
-    "initialNewMessageCountReportedByUser": 0,
-    "aggregateObservation": {
-      "scope": "Read-only aggregate observation from running G2 application; no message bodies, source identifiers or credentials",
-      "schemaVersion": 2,
-      "liveAccounts": 1,
-      "liveConversations": 1,
-      "liveMessages": 1,
-      "committedBatches": 1,
-      "duplicateSourceKeys": 0,
-      "previewOrderMismatches": 0,
-      "kinds": {
-        "group": 1
-      }
+  "liveSendCountThisTask": 3,
+  "liveTextSends": [
+    {
+      "platform": "messenger",
+      "kind": "user",
+      "count": 1,
+      "state": "accepted",
+      "echoMatched": true,
+      "userConfirmedDelivery": true
     },
-    "historyBootstrapFixApplied": true,
-    "postFixHistoryUserConfirmation": "pending",
-    "assistantSentMessages": 0,
-    "g0SessionsImported": false
+    {
+      "platform": "messenger",
+      "kind": "group",
+      "count": 1,
+      "state": "accepted",
+      "echoMatched": true,
+      "userConfirmedDelivery": true
+    },
+    {
+      "platform": "zalo",
+      "kind": "user",
+      "count": 1,
+      "state": "accepted",
+      "echoMatched": true,
+      "userConfirmedDelivery": true
+    }
+  ],
+  "native": {
+    "schemaVersion": 3,
+    "ipcAndFixtureDiagnostics": "passed",
+    "lightAndDarkPreview": "Inspected in native WebView2 using synthetic content",
+    "savedSessionsResumeWithoutFreshAuthenticationObserved": true,
+    "outboxAcceptedAndEchoSurvivedRestarts": true,
+    "bootstrapReplayAddedZeroMessagesObserved": true
   },
-  "remaining": [
-    "Messenger product adapter and durable ratchet checkpoints",
-    "Zalo personal/group bootstrap and pagination acceptance",
-    "Text sending and outbox unknown/echo reconciliation",
-    "Autosave, unread policy, notifications and automatic reconnect",
-    "Full restart/network/dedup acceptance on both platforms"
-  ]
+  "network": {
+    "firstTest": "network-first-2026-11-04.json",
+    "firstTestFoundBug": "Encrypted personal self-sent catch-up needed manual archive before fix; marker numeric suffix differed from the requested sample",
+    "fixedTest": "network-r2-live.json",
+    "fixedTestOutageSeconds": 317,
+    "fixedTestExactlyOneNewMarker": true,
+    "fixedTestManualHistoryFetchUsed": false,
+    "bothConnectorFaultsReleased": true
+  },
+  "notifications": {
+    "userConfirmedBanner": true,
+    "userConfirmedCorrectContent": true,
+    "userConfirmedClickOpensCorrectConversation": true,
+    "identity": "dev.unifiedinbox.desktop",
+    "displayName": "UnifiedInbox",
+    "registration": "CurrentUser AppUserModelId and Start Menu shortcut with explicit AUMID",
+    "nativeShowCountFinalProcess": 1,
+    "nativeShowFailuresFinalProcess": 0,
+    "windowsSetting": 0,
+    "contentBoundCharacters": 240,
+    "previews": "Enabled following user request; user can hide previews",
+    "testNotificationsWereLocalOnly": true
+  },
+  "userExcludedCases": [
+    {
+      "case": "zalo_group_send_live",
+      "status": "not_tested_by_user_request",
+      "messagesSentToAnyZaloGroupThisTask": 0
+    }
+  ],
+  "knownLimits": [
+    "Encrypted reconnect catch-up: latest 20 messages in up to 50 known encrypted conversations, recent activity first, 60-second between-page budget and per-request timeouts; deep or long outages remain bounded",
+    "Zalo history bootstrap at most 5 pages per kind; partial surfaced when limited",
+    "Live ambiguous-ACK send not injected; Rust/SQLite/two-worker integration verifies interrupted sends become unknown without blind retry and known source-ID echo reconciliation",
+    "Unknown without provider ID requires manual confirmation; identical text is not delivery proof",
+    "Toast activation verified while app runs; closed-app activation and installer remain G6",
+    "Message database plaintext; session/device/history checkpoints protected with DPAPI CurrentUser",
+    "G3 media and later calling, installer and full parity are outside G2"
+  ],
+  "implementationReport": "implementation-2026-11-04.json",
+  "initialAudit": "audit-2026-11-04.json",
+  "finalDatabaseAggregates": "final-aggregates-2026-11-04.json"
 }

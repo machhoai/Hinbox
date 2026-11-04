@@ -1,0 +1,16 @@
+ALTER TABLE attachments ADD COLUMN source_key TEXT NOT NULL DEFAULT '';
+ALTER TABLE attachments ADD COLUMN filename TEXT NOT NULL DEFAULT '';
+ALTER TABLE attachments ADD COLUMN private_key TEXT;
+ALTER TABLE attachments ADD COLUMN updated_at INTEGER NOT NULL DEFAULT 0;
+CREATE UNIQUE INDEX attachment_source ON attachments(message_id,source_key);
+CREATE TABLE message_contexts(message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE, vault_key TEXT NOT NULL, reply_source TEXT);
+CREATE TABLE message_patches(account_id TEXT NOT NULL REFERENCES accounts(id),thread_id TEXT NOT NULL,kind TEXT NOT NULL,source_id TEXT NOT NULL,actor_id TEXT NOT NULL DEFAULT '',actor_name TEXT NOT NULL DEFAULT '',mine INTEGER NOT NULL DEFAULT 0,operation TEXT NOT NULL,body TEXT NOT NULL DEFAULT '',source_time INTEGER NOT NULL,PRIMARY KEY(account_id,thread_id,kind,source_id,operation,actor_id));
+ALTER TABLE messages ADD COLUMN recalled INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN edited INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE reactions ADD COLUMN actor_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE reactions ADD COLUMN mine INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE reactions ADD COLUMN source_time INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE media_files(id TEXT PRIMARY KEY,name TEXT NOT NULL,mime TEXT NOT NULL,kind TEXT NOT NULL,size INTEGER NOT NULL,sha256 TEXT NOT NULL,created_at INTEGER NOT NULL,last_used INTEGER NOT NULL,purpose TEXT NOT NULL);
+CREATE TABLE operations(id TEXT PRIMARY KEY,client_id TEXT NOT NULL UNIQUE,conversation_id TEXT NOT NULL REFERENCES conversations(id),operation TEXT NOT NULL,target_id TEXT,body TEXT NOT NULL DEFAULT '',payload TEXT NOT NULL DEFAULT '{}',state TEXT NOT NULL CHECK(state IN ('queued','sending','accepted','failed','unknown','cancelled')),provider_id TEXT,error_code TEXT,created_at INTEGER NOT NULL);
+CREATE INDEX operations_queue ON operations(state,created_at,id);
+PRAGMA user_version=4;

@@ -128,12 +128,19 @@ export function ConnectionPanel({
               loading: "Đang nạp lịch sử cá nhân và nhóm…",
               ready:
                 "Đã nhận phản hồi lịch sử ban đầu; đây chưa phải toàn bộ lịch sử.",
+              empty:
+                "Zalo đã trả lời yêu cầu nhưng không trả về tin cũ trong lượt này. Điều này không có nghĩa tài khoản không có lịch sử.",
               partial:
-                "Một phần yêu cầu lịch sử chưa phản hồi. Tin mới vẫn tiếp tục được nhận.",
+                "Lượt lấy tin cũ bị giới hạn hoặc một phần yêu cầu chưa phản hồi. Chưa đồng bộ đầy đủ lịch sử; tin mới vẫn tiếp tục được nhận.",
             }[connection?.historyState ?? "idle"]
           }
         </p>
       ) : null}
+      <p className="mt-3 text-[11px] leading-5 text-[var(--ink-muted)]">
+        App chỉ lấy phần tin cũ Zalo trả qua kết nối hiện tại, chưa có đồng bộ
+        toàn bộ lịch sử từ điện thoại hoặc bản sao lưu cloud. Tin đã nhận được
+        lưu trên máy này; chạy app trên máy khác không tự chuyển kho tin cục bộ.
+      </p>
       <p className="mt-3 text-[11px] leading-5 text-[var(--ink-muted)]">
         {!isTauri() ? "Mở bản desktop bằng pnpm desktop để đăng nhập. " : ""}
         Connector Zalo không chính thức; có thể xung đột với phiên Zalo Web đang

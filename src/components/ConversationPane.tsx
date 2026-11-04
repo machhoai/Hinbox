@@ -1,19 +1,22 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  Search,
-  Phone,
-  MoreVertical,
-  Paperclip,
-  Mic,
-  Send,
-  Save,
-  X,
-} from "../icons";
+import { Search, Phone, MoreVertical, Send, Save, X } from "../icons";
 import { MessageBubble, Avatar } from "./DesignSystem";
 import { MediaPreview, AudioPreview } from "./SharedMedia";
 import { api, errorText } from "../api";
 import type { Conversation, Message, OutboxItem } from "../contracts";
 import { previewMessages } from "../demo";
+import { RichMessage } from "./RichMessage";
+import { MediaComposer } from "./MediaComposer";
+import { useConversationActivity } from "./useConversationActivity";
+import { olderHistoryPage } from "../older-history";
+import { joinsMessages, bubblePosition } from "../message-grouping";
+import {
+  richApi,
+  mediaURL,
+  type Action,
+  type Capabilities,
+  type RichOperation,
+} from "../rich-api";
 export function ConversationPane({
   conversation,
   onError,
@@ -31,18 +34,56 @@ export function ConversationPane({
 }) {
   const revision = useRef(0);
   const sendingLock = useRef(false);
-  const requestId = useRef<string | null>(null);
+  const stickerLock = useRef(false);
+  const [sendingSticker, setSendingSticker] = useState(false);
+  const requestId = useRef<{ id: string; body: string } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
+  const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
+  const [operations, setOperations] = useState<RichOperation[]>([]);
+  const [quote, setQuote] = useState<{
+    message: Message;
+    edit: boolean;
+  } | null>(null);
+  useEffect(() => {
+    if (preview || conversation.fixture) return;
+    let active = true;
+    void richApi
+      .capabilities(conversation.id)
+      .then((value) => {
+        if (active) setCapabilities(value);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [conversation.id, conversation.fixture, preview]);
+  async function action(operation: Action, targetId: string, body = "") {
+    await richApi.queue(conversation.id, operation, targetId, body);
+    setOperations(await richApi.operations(conversation.id));
+  }
   async function send() {
     if (!canSend || !ready || !draft.trim() || sendingLock.current) return;
+    follow();
     sendingLock.current = true;
     setSubmitting(true);
-    requestId.current ??= crypto.randomUUID();
+    const body = draft;
+    if (!requestId.current || requestId.current.body !== body)
+      requestId.current = { id: crypto.randomUUID(), body };
     try {
-      await api.queueText(conversation.id, draft, requestId.current);
+      if (quote) {
+        await richApi.queue(
+          conversation.id,
+          quote.edit ? "edit" : "reply",
+          quote.message.id,
+          body,
+          undefined,
+          requestId.current.id,
+        );
+        setQuote(null);
+      } else await api.queueText(conversation.id, body, requestId.current.id);
       requestId.current = null;
-      setDraft("");
+      setDraft((current) => (current === body ? "" : current));
       setSaved(false);
       setOutbox(await api.outbox(conversation.id));
     } catch (e) {
@@ -52,30 +93,70 @@ export function ConversationPane({
       setSubmitting(false);
     }
   }
-  const timeline = useRef<HTMLDivElement>(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
-  const [hasOlder, setHasOlder] = useState(true);
+  const [historyNotice, setHistoryNotice] = useState("");
+  const olderRequest = useRef<AbortController | null>(null);
+  const olderCooldown = useRef(false);
+  const cooldownTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
+    undefined,
+  );
+  const topEntered = useRef(false);
+  useEffect(
+    () => () => {
+      olderRequest.current?.abort();
+      clearTimeout(cooldownTimer.current);
+    },
+    [conversation.id],
+  );
   async function loadOlder() {
-    if (!messages.length || loadingOlder) return;
+    if (
+      !ready ||
+      preview ||
+      conversation.fixture ||
+      query ||
+      olderRequest.current ||
+      olderCooldown.current
+    )
+      return;
+    const controller = new AbortController();
+    olderRequest.current = controller;
     setLoadingOlder(true);
-    const height = timeline.current?.scrollHeight ?? 0;
-    const top = timeline.current?.scrollTop ?? 0;
+    setHistoryNotice("");
     try {
-      const rows = await api.messagePage(conversation.id, messages[0].id);
-      setMessages((current) => [
-        ...rows.filter((row) => !current.some((m) => m.id === row.id)),
-        ...current,
-      ]);
-      setHasOlder(rows.length === 100);
-      requestAnimationFrame(() => {
-        if (timeline.current)
-          timeline.current.scrollTop =
-            top + timeline.current.scrollHeight - height;
-      });
+      const { rows, notice } = await olderHistoryPage(
+        conversation.id,
+        messages[0],
+        conversation.platform === "messenger" && canSend,
+        controller.signal,
+      );
+      if (controller.signal.aborted) return;
+      setHistoryNotice(notice);
+      if (rows.length) {
+        hold();
+        const { height, top } = metrics();
+        setMessages((current) => {
+          const byId = new Map(current.map((row) => [row.id, row]));
+          for (const row of rows) if (!byId.has(row.id)) byId.set(row.id, row);
+          return [...byId.values()].sort(
+            (a, b) => a.sourceTime - b.sourceTime || a.id.localeCompare(b.id),
+          );
+        });
+        restoreOlder(height, top);
+      }
     } catch (e) {
-      onError(errorText(e));
+      if (!controller.signal.aborted) {
+        setHistoryNotice("Không tải được tin cũ. Cuộn lên đầu để thử lại.");
+        onError(errorText(e));
+      }
     } finally {
-      setLoadingOlder(false);
+      if (!controller.signal.aborted) {
+        setLoadingOlder(false);
+        olderCooldown.current = true;
+        cooldownTimer.current = setTimeout(() => {
+          olderCooldown.current = false;
+        }, 1000);
+        olderRequest.current = null;
+      }
     }
   }
   const [messages, setMessages] = useState<Message[]>([]),
@@ -85,6 +166,22 @@ export function ConversationPane({
     [saved, setSaved] = useState(false),
     [searching, setSearching] = useState(false),
     [query, setQuery] = useState("");
+  const {
+    setTimeline,
+    setContent,
+    onScroll,
+    follow,
+    hold,
+    metrics,
+    restoreOlder,
+  } = useConversationActivity({
+    conversationId: conversation.id,
+    messages,
+    ready,
+    enabled: !preview && !conversation.fixture,
+    query,
+    onError,
+  });
   useEffect(() => {
     let active = true;
     const request = preview
@@ -119,6 +216,8 @@ export function ConversationPane({
           api.outbox(conversation.id),
         ]);
         if (active) setOutbox(pending);
+        const richPending = await richApi.operations(conversation.id);
+        if (active) setOperations(richPending);
         if (active)
           setMessages((current) => {
             const incoming = new Map(rows.map((row) => [row.id, row]));
@@ -173,12 +272,12 @@ export function ConversationPane({
       aria-label={`Hội thoại ${conversation.title}`}
       className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--surface)]"
     >
-      <header className="flex min-h-[94px] shrink-0 items-center justify-between gap-3 px-6 py-5 max-[1100px]:px-4">
+      <header className="flex min-h-[50px] shrink-0 items-start justify-between gap-3 p-4 max-[1100px]:px-4">
         <div className="min-w-0">
           <h1 className="truncate text-[29px] font-semibold tracking-[-1px] max-[1100px]:text-xl">
             {conversation.title}
           </h1>
-          <p className="mt-1 text-[13px] text-[var(--ink-muted)]">
+          <p className="text-[13px] text-[var(--ink-muted)]">
             {preview
               ? `${conversation.kind === "group" ? "6 thành viên mẫu" : "Hội thoại cá nhân mẫu"} · Chưa kết nối`
               : `${conversation.platform === "zalo" ? "Zalo" : "Messenger"} · ${conversation.kind === "group" ? "Nhóm" : "Cá nhân"}${conversation.fixture ? " · Dữ liệu mẫu" : ""}`}
@@ -214,25 +313,13 @@ export function ConversationPane({
           </button>
         </div>
       </header>
-      {!preview &&
-      !conversation.fixture &&
-      conversation.platform === "messenger" ? (
-        <button
-          disabled={!canSend}
-          onClick={() =>
-            void api
-              .fetchMessengerHistory(
-                conversation.id,
-                messages.length
-                  ? Math.min(...messages.map((m) => m.sourceTime))
-                  : 0,
-              )
-              .catch((e) => onError(errorText(e)))
-          }
-          className="mx-6 mb-3 rounded-xl bg-[var(--selected)] px-4 py-2 text-sm"
+      {!preview && (loadingOlder || historyNotice) ? (
+        <p
+          role="status"
+          className="mx-6 mb-2 text-center text-xs text-[var(--ink-muted)]"
         >
-          Nạp trang lịch sử Messenger cũ hơn · cần khôi phục PIN
-        </button>
+          {loadingOlder ? "Đang tải tin nhắn cũ…" : historyNotice}
+        </p>
       ) : null}
       {searching ? (
         <div className="mx-6 mb-3 flex items-center gap-2 rounded-xl bg-[var(--selected)] px-3 py-2">
@@ -257,31 +344,23 @@ export function ConversationPane({
         </div>
       ) : null}
       <div
-        ref={timeline}
+        ref={setTimeline}
+        onScroll={(e) => {
+          onScroll();
+          const nearTop = e.currentTarget.scrollTop <= 48;
+          if (!nearTop) topEntered.current = false;
+          else if (!topEntered.current) {
+            topEntered.current = true;
+            void loadOlder();
+          }
+        }}
+        onWheel={(e) => {
+          if (e.deltaY < 0 && e.currentTarget.scrollTop <= 48) void loadOlder();
+        }}
+        data-testid="message-timeline"
         aria-live="polite"
         className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-5 max-[1100px]:px-4"
       >
-        {!preview && messages.length >= 100 && hasOlder ? (
-          <button
-            disabled={loadingOlder}
-            onClick={() => void loadOlder()}
-            className="mx-auto mb-4 block rounded-xl bg-[var(--selected)] px-4 py-2 text-sm"
-          >
-            {loadingOlder ? "Đang tải…" : "Tải tin cũ hơn trên máy"}
-          </button>
-        ) : null}
-        {!preview && conversation.unread > 0 ? (
-          <button
-            onClick={() =>
-              void api
-                .markReadLocal(conversation.id)
-                .catch((e) => onError(errorText(e)))
-            }
-            className="mb-3 rounded-xl bg-[var(--selected)] px-4 py-2 text-sm"
-          >
-            Đánh dấu đã đọc trên máy
-          </button>
-        ) : null}
         <div className={preview ? "sr-only" : "mb-4 flex justify-center"}>
           <span className="rounded-full bg-[var(--selected)] px-3 py-1 text-[9px] font-medium tracking-wide text-[var(--ink-subtle)]">
             {preview
@@ -289,61 +368,104 @@ export function ConversationPane({
               : "PHẦN LỊCH SỬ ĐÃ TẢI"}
           </span>
         </div>
-        <div className="mx-auto flex w-full flex-col gap-2.5">
-          {visible.map((message, index) => (
-            <div
-              key={message.id}
-              className={`flex items-end gap-2.5 ${message.selfSent ? "flex-row-reverse" : ""}`}
-            >
-              {preview &&
-              !message.selfSent &&
-              visible[index + 1] &&
-              !visible[index + 1].selfSent &&
-              previewSender(visible[index + 1]) === previewSender(message) ? (
-                <div className="w-14 shrink-0" />
-              ) : preview ? (
-                <Avatar name={previewSender(message)} size="chat" illustrated />
-              ) : null}
+        <div ref={setContent} className="mx-auto flex w-full flex-col">
+          {visible.map((message, index) => {
+            const previous =
+              !query &&
+              joinsMessages(
+                visible[index - 1],
+                message,
+                conversation.kind,
+                previewSender,
+              );
+            const next =
+              !query &&
+              joinsMessages(
+                message,
+                visible[index + 1],
+                conversation.kind,
+                previewSender,
+              );
+            const position = bubblePosition(previous, next);
+            const sender = preview
+              ? previewSender(message)
+              : message.senderName ||
+                (conversation.kind === "user"
+                  ? conversation.title
+                  : "Người gửi chưa rõ");
+            return (
               <div
-                className={`flex min-w-0 flex-1 ${message.selfSent ? "justify-end" : ""}`}
+                key={message.id}
+                id={`message-${message.id}`}
+                data-message-group-position={position}
+                className={`flex items-end gap-2.5 ${index === 0 ? "" : previous ? "mt-[3px]" : "mt-3"} ${message.selfSent ? "flex-row-reverse" : ""}`}
               >
-                <MessageBubble
-                  message={message}
-                  showReaction={!preview || message.id !== "preview-m2"}
-                  sender={
-                    preview && !message.selfSent
-                      ? previewSender(message)
-                      : undefined
-                  }
-                />
+                {!message.selfSent ? (
+                  next ? (
+                    <div
+                      className={preview ? "w-14 shrink-0" : "w-8 shrink-0"}
+                    />
+                  ) : (
+                    <Avatar
+                      name={sender}
+                      size={preview ? "chat" : "bubble"}
+                      illustrated={preview}
+                    />
+                  )
+                ) : null}
+                <div
+                  className={`flex min-w-0 flex-1 flex-col ${message.selfSent ? "items-end" : "items-start"}`}
+                >
+                  {!previous && !message.selfSent ? (
+                    <p
+                      data-sender-label
+                      className="mb-1 ml-3 max-w-full truncate text-xs font-medium text-[var(--ink-muted)]"
+                    >
+                      {sender}
+                    </p>
+                  ) : null}
+                  <MessageBubble
+                    message={message}
+                    group={conversation.kind === "group"}
+                    showReaction={!preview || message.id !== "preview-m2"}
+                    position={position}
+                  >
+                    {!preview && !conversation.fixture ? (
+                      <RichMessage
+                        platform={conversation.platform}
+                        message={message}
+                        capabilities={canSend ? capabilities : null}
+                        onAction={action}
+                        onError={onError}
+                        onQuote={(row, edit = false) => {
+                          setQuote({ message: row, edit });
+                          requestId.current = null;
+                          if (edit) setDraft(row.body);
+                          document.getElementById("draft")?.focus();
+                        }}
+                      />
+                    ) : null}
+                  </MessageBubble>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
           {outbox
             .filter((item) => !item.echoed)
             .map((item) => (
-              <div
-                key={item.id}
-                className="ml-auto max-w-[80%] rounded-xl bg-[var(--brand-soft)] px-4 py-3"
-              >
-                <p className="whitespace-pre-wrap break-words text-sm">
-                  {item.body}
-                </p>
-                <p
-                  role="status"
-                  className="mt-2 text-xs text-[var(--ink-muted)]"
-                >
-                  {
-                    {
-                      queued: "Đang chờ gửi",
-                      sending: "Đang gửi…",
-                      accepted: "Nền tảng đã chấp nhận",
-                      failed: "Không gửi được",
-                      unknown:
-                        "Chưa rõ kết quả · kiểm tra trên nền tảng trước khi gửi lại",
-                    }[item.state]
-                  }
-                </p>
+              <div key={item.id} className="mt-3 flex justify-end">
+                <MessageBubble
+                  group={conversation.kind === "group"}
+                  status={item.state}
+                  message={{
+                    id: item.id,
+                    body: item.body,
+                    sourceTime: item.createdAt ?? 0,
+                    selfSent: true,
+                    fixture: false,
+                    contentType: "text",
+                  }}
+                />
               </div>
             ))}
           {!visible.length && ready ? (
@@ -373,18 +495,164 @@ export function ConversationPane({
       </div>
       <div className="shrink-0 px-6 pb-2 pt-3 max-[1100px]:px-3">
         <div className="rounded-[18px] bg-[var(--brand-soft)] px-3 py-1">
+          {operations
+            .filter(
+              (o) =>
+                ["failed", "unknown"].includes(o.state) &&
+                !["download", "read"].includes(o.operation),
+            )
+            .slice(0, 2)
+            .map((o) => (
+              <p
+                key={o.id}
+                role="alert"
+                className="mb-2 rounded-lg bg-[var(--selected)] p-2 text-xs"
+              >
+                {o.state === "unknown"
+                  ? "Chưa xác định kết quả thao tác. Kiểm tra trên nền tảng trước khi thử lại."
+                  : "Không thể hoàn tất thao tác. Kiểm tra kết nối và thử lại."}
+              </p>
+            ))}
           <label className="sr-only" htmlFor="draft">
             Bản nháp riêng cho hội thoại
           </label>
+          {!preview && !conversation.fixture ? (
+            <div className="mb-2 flex flex-wrap gap-2 text-xs text-[var(--ink)]">
+              <details className="rounded-lg bg-[var(--selected)] px-3 py-2">
+                <summary className="cursor-pointer">Emoji</summary>
+                <div
+                  aria-label="Chọn emoji cho bản nháp"
+                  className="mt-2 flex max-w-64 flex-wrap gap-1"
+                >
+                  {[
+                    "😀",
+                    "😊",
+                    "😂",
+                    "❤️",
+                    "👍",
+                    "🎉",
+                    "🙏",
+                    "😮",
+                    "😢",
+                    "😡",
+                    "✅",
+                    "🔥",
+                  ].map((emoji) => (
+                    <button
+                      key={emoji}
+                      disabled={!ready || submitting}
+                      aria-label={`Chèn ${emoji}`}
+                      className="min-h-9 min-w-9 rounded-lg text-lg hover:bg-[var(--brand-soft)]"
+                      onClick={() => {
+                        const text = (draft + emoji).slice(0, 8000);
+                        setDraft(text);
+                        requestId.current = null;
+                        setSaved(false);
+                        void save(text);
+                      }}
+                    >
+                      {emoji}
+                    </button>
+                  ))}
+                </div>
+              </details>
+              {capabilities?.sticker ? (
+                <details className="rounded-lg bg-[var(--selected)] px-3 py-2">
+                  <summary className="cursor-pointer">Nhãn dán đã nhận</summary>
+                  <div className="mt-2 flex max-h-36 max-w-72 flex-wrap gap-2 overflow-y-auto">
+                    {messages
+                      .filter(
+                        (m) =>
+                          m.contentType === "sticker" &&
+                          m.rich?.contextAvailable &&
+                          !m.rich.recalled,
+                      )
+                      .slice(-20)
+                      .map((m) => (
+                        <button
+                          key={m.id}
+                          disabled={!canSend || sendingSticker}
+                          aria-label="Gửi nhãn dán đã nhận"
+                          className="grid min-h-12 min-w-12 place-items-center rounded-lg bg-[var(--surface)] p-2 disabled:opacity-40"
+                          onClick={() => {
+                            if (stickerLock.current) return;
+                            stickerLock.current = true;
+                            setSendingSticker(true);
+                            void action("sticker", m.id)
+                              .catch((e) => onError(errorText(e)))
+                              .finally(() => {
+                                stickerLock.current = false;
+                                setSendingSticker(false);
+                              });
+                          }}
+                        >
+                          {m.rich?.attachments[0]?.fileId ? (
+                            <img
+                              className="size-12 object-contain"
+                              src={mediaURL(m.rich.attachments[0].fileId)}
+                              alt="Nhãn dán"
+                            />
+                          ) : (
+                            "Gửi nhãn dán"
+                          )}
+                        </button>
+                      ))}
+                    {!messages.some(
+                      (m) =>
+                        m.contentType === "sticker" &&
+                        m.rich?.contextAvailable &&
+                        !m.rich.recalled,
+                    ) ? (
+                      <p className="max-w-60 text-[var(--ink-muted)]">
+                        Chưa có nhãn dán trong phần lịch sử đã tải. Nhận hoặc
+                        tải lại lịch sử để chọn.
+                      </p>
+                    ) : null}
+                  </div>
+                </details>
+              ) : null}
+            </div>
+          ) : null}
+          {!preview && !conversation.fixture ? (
+            <MediaComposer
+              onAlbum={
+                capabilities?.album
+                  ? async (files, clientId) => {
+                      await richApi.album(conversation.id, files, clientId);
+                      setOperations(await richApi.operations(conversation.id));
+                    }
+                  : undefined
+              }
+              disabled={!canSend || !capabilities?.media}
+              onError={onError}
+              onSend={async (file) => {
+                await richApi.queue(
+                  conversation.id,
+                  "media",
+                  null,
+                  "",
+                  file,
+                  file.id,
+                );
+                setOperations(await richApi.operations(conversation.id));
+              }}
+            />
+          ) : null}
+          {quote ? (
+            <div className="mb-2 flex items-center gap-2 rounded-xl bg-[var(--selected)] p-3 text-sm">
+              <span className="min-w-0 flex-1 truncate">
+                {quote.edit ? "Sửa tin" : "Trả lời"}: {quote.message.body}
+              </span>
+              <button
+                aria-label="Hủy trả lời hoặc chỉnh sửa"
+                onClick={() => setQuote(null)}
+                className="p-2"
+              >
+                <X size={16} />
+              </button>
+            </div>
+          ) : null}
           <div className="flex items-end gap-2">
-            <button
-              disabled
-              aria-label="Đính kèm tệp"
-              title="Đính kèm media sẽ có khi tích hợp connector"
-              className="mb-2 p-1.5 text-[var(--ink-muted)]"
-            >
-              <Paperclip size={20} />
-            </button>
             <textarea
               id="draft"
               rows={1}
@@ -406,14 +674,6 @@ export function ConversationPane({
               }}
               className="max-h-[120px] min-h-[45px] min-w-0 flex-1 resize-none bg-transparent py-3 text-[14px] leading-6 text-[var(--ink)] outline-none placeholder:text-[var(--ink-subtle)]"
             />
-            <button
-              disabled
-              aria-label="Ghi âm"
-              title="Ghi âm sẽ được bổ sung sau"
-              className="mb-2 p-1.5 text-[var(--ink-muted)]"
-            >
-              <Mic size={19} />
-            </button>
             <button
               aria-label="Lưu nháp"
               title="Lưu nháp · Ctrl+Enter"

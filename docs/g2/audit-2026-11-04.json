@@ -1,0 +1,143 @@
+{
+  "generatedAt": "2026-11-04T02:25:29.512257+00:00",
+  "dateLocal": "2026-11-04",
+  "timezone": "Asia/Saigon",
+  "sourceCommit": "96a96b2d290ac33e954f5f8cb3bc820527d07ee9",
+  "gate": "in_progress_not_accepted",
+  "scope": "Source review, offline verification, local read-only aggregates and separately attributed user report; not a fresh two-provider live acceptance",
+  "userReported": {
+    "reportedOn": "2026-11-04",
+    "workPerformedOn": "2026-11-03",
+    "environment": "home computer",
+    "messengerAdapterConnected": true,
+    "newMessagesReceived": [
+      "messenger",
+      "zalo"
+    ],
+    "messengerOlderMessages": "some messages loaded; coverage unspecified",
+    "networkOutageTestSeconds": 45,
+    "outageTestPerformed": true,
+    "recoveryOutcome": "not specified",
+    "offlineMarkerRecovery": "not specified",
+    "duplicateCountAfterRecovery": "not specified",
+    "g2MessengerSendConfirmed": "not supplied"
+  },
+  "automated": {
+    "fullG2Check": {
+      "status": "failed",
+      "stoppedAt": "pnpm format:check",
+      "prettierFilesNeedingFormatting": 22
+    },
+    "separateChecks": {
+      "eslint": "passed",
+      "typescriptAndViteBuild": "passed",
+      "uiAndContracts": {
+        "passed": 15,
+        "failed": 0
+      },
+      "nodeG2": {
+        "passed": 11,
+        "failed": 0
+      },
+      "nodeG0Regression": {
+        "passed": 12,
+        "failed": 0
+      },
+      "cargoFmt": "passed",
+      "rustLib": {
+        "passed": 14,
+        "failed": 0
+      },
+      "clippyAllTargetsWarningsDenied": "passed",
+      "messengerUpstreamPin": "matched",
+      "goTests": {
+        "passed": 11,
+        "failed": 0
+      },
+      "goMessengerBuild": "passed"
+    }
+  },
+  "localDatabase": {
+    "observedAt": "2026-11-04T02:20:55.850168+00:00",
+    "scope": "local read-only aggregates; no content, names, IDs or credentials",
+    "schemaVersion": 2,
+    "providers": [
+      {
+        "platform": "zalo",
+        "accounts": 1,
+        "conversations": 1,
+        "messages": 1
+      }
+    ],
+    "kinds": [
+      {
+        "platform": "zalo",
+        "kind": "group",
+        "conversations": 1,
+        "messages": 1
+      }
+    ],
+    "outbox": [],
+    "duplicateSourceKeys": 0,
+    "conversationsOlderThanNewestMessage": 0,
+    "integrityCheck": "ok",
+    "foreignKeyViolations": 0
+  },
+  "localObservationLimits": [
+    "Runtime PID was not running at inspection",
+    "Local database does not contain the home-computer Messenger test dataset",
+    "No message bodies, names, source IDs or credentials included",
+    "Small local dataset is not a two-platform live acceptance"
+  ],
+  "sourceFindings": [
+    {
+      "id": "G2-AUDIT-01",
+      "priority": "high",
+      "file": "connectors/messenger-probe/product.go",
+      "symbol": "productHost.archive",
+      "finding": "Web archive emits history_ready even if ExecuteTasks fails; secure archive fetch/epoch errors return without terminal history status. Rust loading state gates outbox dispatch, so secure-history error can leave sending blocked until a new status or reconnect.",
+      "status": "open_source_review_not_fault_injected"
+    },
+    {
+      "id": "G2-AUDIT-02",
+      "priority": "medium",
+      "file": "src/components/RecoveryCheck.tsx",
+      "finding": "60-second UI timer is not a recovery/marker/dedup verdict.",
+      "status": "acceptance_evidence_needed"
+    },
+    {
+      "id": "G2-AUDIT-03",
+      "priority": "medium",
+      "file": "src-tauri/src/database.rs",
+      "symbol": "Database.snapshot",
+      "finding": "Inbox limited to 200 conversations without list pagination; timeline pagination exists.",
+      "status": "open"
+    },
+    {
+      "id": "G2-AUDIT-04",
+      "priority": "medium",
+      "file": "src-tauri/src/outbox.rs",
+      "finding": "Unknown sends without provider ID require an explicit acceptance case/resolution; source-ID echo alone does not prove resolution of every ambiguous send. No blind retry is present.",
+      "status": "acceptance_evidence_needed"
+    }
+  ],
+  "remainingAcceptance": [
+    "Fix history failure states and test them",
+    "Pass full g2:check including formatting",
+    "Inbox list pagination and multi-page history acceptance with explicit coverage limits",
+    "Text sending/receiving in Messenger and Zalo personal and group conversations",
+    "Restart/resume with Messenger device/history checkpoint, drafts/unread and no duplicate sends",
+    "Offline markers recovered exactly once in tested cases; disconnect during send and unknown/echo reconciliation",
+    "Native Windows notification click routes to correct conversation and local read behavior"
+  ],
+  "actionsThisAudit": {
+    "liveMessagesSent": 0,
+    "networkOutagesInjected": 0,
+    "credentialsImported": false,
+    "productSourceChanged": false
+  },
+  "historicalEvidence": [
+    "live-observation.json",
+    "outbox-observation.json"
+  ]
+}

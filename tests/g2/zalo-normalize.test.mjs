@@ -62,3 +62,17 @@ test("rejects messages missing reliable IDs/time instead of inventing IDs", () =
   );
   assert.equal(normalizeZaloMessage({ ...incoming, threadId: "../x" }), null);
 });
+
+test("keeps group sender distinct from the conversation title", () => {
+  const row = normalizeZaloMessage(
+    { ...incoming, type: 1, data: { ...incoming.data, uidFrom: "peer" } },
+    new Map([
+      ["group:123", "Group title"],
+      ["user:peer", "Peer display name"],
+    ]),
+  );
+  assert.equal(row.title, "Group title");
+  assert.equal(row.senderName, "Peer display name");
+  const self = normalizeZaloMessage({ ...incoming, isSelf: true });
+  assert.equal(self.senderName, "Bạn");
+});

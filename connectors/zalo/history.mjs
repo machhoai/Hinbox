@@ -9,12 +9,14 @@ export function bootstrapHistory(
   const cursors = new Map(),
     pages = new Map();
   let limited = false;
+  let returnedMessages = 0;
   const request = (type, cursor) => {
     clearTimeout(timer);
     pages.set(type, (pages.get(type) ?? 0) + 1);
     if (cursor === undefined) listener.requestOldMessages(type);
     else listener.requestOldMessages(type, cursor);
     timer = setTimeout(() => {
+      limited = true;
       if (stage === "user") {
         stage = "group";
         onState("partial");
@@ -40,6 +42,7 @@ export function bootstrapHistory(
       (stage === "group" && type !== groupType)
     )
       return;
+    returnedMessages += _messages.length;
     const ids = _messages
       .map((message) => String(message?.data?.msgId ?? ""))
       .filter((id) => /^\d{1,128}$/.test(id));
@@ -62,7 +65,13 @@ export function bootstrapHistory(
     } else if (stage === "group" && type === groupType) {
       stage = "done";
       clearTimeout(timer);
-      onState(batches.has(userType) && !limited ? "ready" : "partial");
+      onState(
+        batches.has(userType) && !limited
+          ? returnedMessages
+            ? "ready"
+            : "empty"
+          : "partial",
+      );
     }
   };
   listener.on("cipher_key", key);

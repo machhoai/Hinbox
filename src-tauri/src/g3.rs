@@ -1,0 +1,397 @@
+use crate::{
+    AppState,
+    domain::check_version,
+    error::{AppError, CoreError},
+    media_store::MediaFile,
+    rich::{Capabilities, OperationInput, OperationView},
+};
+use base64::Engine;
+use serde_json::json;
+use tauri::Manager;
+use tauri_plugin_dialog::DialogExt;
+
+#[tauri::command]
+pub fn read_conversation(
+    version: u8,
+    conversation_id: String,
+    through_message_id: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), AppError> {
+    check_version(version)?;
+    state
+        .db
+        .lock()
+        .map_err(|_| CoreError::Storage)?
+        .read_through(&conversation_id, &through_message_id)?;
+    Ok(())
+}
+#[tauri::command]
+pub fn g3_prepare_media(
+    version: u8,
+    conversation_id: String,
+    message_ids: Vec<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<usize, AppError> {
+    check_version(version)?;
+    state
+        .db
+        .lock()
+        .map_err(|_| CoreError::Storage)?
+        .prepare_media(&conversation_id, &message_ids)
+        .map_err(Into::into)
+}
+#[tauri::command]
+pub fn g3_attachment(
+    version: u8,
+    attachment_id: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<crate::rich::AttachmentView, AppError> {
+    check_version(version)?;
+    let db = state.db.lock().map_err(|_| CoreError::Storage)?;
+    db.connection
+        .query_row(
+            "SELECT id,filename,kind,mime,size,state,cache_key,(SELECT error_code FROM operations WHERE target_id=attachments.id AND operation='download' ORDER BY created_at DESC,id DESC LIMIT 1) FROM attachments WHERE id=?1",
+            [attachment_id],
+            |r| {
+                Ok(crate::rich::AttachmentView {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    kind: r.get(2)?,
+                    mime: r.get(3)?,
+                    size: r.get(4)?,
+                    state: r.get(5)?,
+                    file_id: r.get(6)?,
+                    error_code:r.get(7)?,
+                })
+            },
+        )
+        .map_err(Into::into)
+}
+#[tauri::command]
+pub fn g3_set_retention(
+    version: u8,
+    days: i64,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), AppError> {
+    check_version(version)?;
+    state
+        .db
+        .lock()
+        .map_err(|_| CoreError::Storage)?
+        .set_retention_days(days)?;
+    Ok(())
+}
+#[tauri::command]
+pub async fn g3_reveal(
+    version: u8,
+    attachment_id: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), AppError> {
+    check_version(version)?;
+    let path = {
+        let db = state.db.lock().map_err(|_| CoreError::Storage)?;
+        use rusqlite::OptionalExtension;
+        let exported: Option<String> = db
+            .connection
+            .query_row(
+                "SELECT path FROM attachment_exports WHERE attachment_id=?1",
+                [&attachment_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if let Some(path) = exported.filter(|p| std::path::Path::new(p).is_file()) {
+            std::path::PathBuf::from(path)
+        } else {
+            let id: String = db.connection.query_row(
+                "SELECT cache_key FROM attachments WHERE id=?1 AND state='ready'",
+                [&attachment_id],
+                |r| r.get(0),
+            )?;
+            let store = db.media_store.as_ref().ok_or(CoreError::Storage)?;
+            store.verify(&db, &id)?;
+            store.path(&id)?
+        }
+    };
+    #[cfg(windows)]
+    {
+        tokio::process::Command::new("explorer.exe")
+            .arg(format!("/select,{}", path.to_string_lossy()))
+            .creation_flags(0x08000000)
+            .spawn()
+            .map_err(CoreError::from)?;
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = path;
+        return Err(CoreError::Invalid.into());
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn g3_pick_media(
+    version: u8,
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<MediaFile>, AppError> {
+    check_version(version)?;
+    let paths = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Chọn tệp gửi · tối đa 20 MB mỗi tệp")
+            .blocking_pick_files()
+    })
+    .await
+    .map_err(|_| CoreError::Storage)?;
+    let Some(paths) = paths else {
+        return Ok(vec![]);
+    };
+    if paths.len() > 10 {
+        return Err(CoreError::Invalid.into());
+    }
+    let mut db = state.db.lock().map_err(|_| CoreError::Storage)?;
+    let store = db.media_store.clone().ok_or(CoreError::Storage)?;
+    let mut result = Vec::new();
+    for path in paths {
+        result.push(store.import(&mut db, &path.into_path().map_err(|_| CoreError::Invalid)?)?);
+    }
+    Ok(result)
+}
+#[tauri::command]
+pub fn g3_stage_blob(
+    version: u8,
+    data: String,
+    mime: String,
+    thumbnail: bool,
+    state: tauri::State<'_, AppState>,
+) -> Result<MediaFile, AppError> {
+    check_version(version)?;
+    if data.len() > 12 * 1024 * 1024
+        || ![
+            "audio/mp4",
+            "audio/webm",
+            "audio/ogg",
+            "image/jpeg",
+            "image/png",
+        ]
+        .contains(&mime.as_str())
+        || thumbnail != mime.starts_with("image/")
+    {
+        return Err(CoreError::Invalid.into());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data)
+        .map_err(|_| CoreError::Invalid)?;
+    if thumbnail && bytes.len() > 512 * 1024 {
+        return Err(CoreError::Invalid.into());
+    }
+    let name = match mime.as_str() {
+        "audio/mp4" => "Tin-thoai.m4a",
+        "audio/webm" => "Tin-thoai.webm",
+        "audio/ogg" => "Tin-thoai.ogg",
+        "image/jpeg" => "Thumbnail.jpg",
+        _ => "Thumbnail.png",
+    };
+    let mut db = state.db.lock().map_err(|_| CoreError::Storage)?;
+    let store = db.media_store.clone().ok_or(CoreError::Storage)?;
+    let mut file = store.stage(
+        &mut db,
+        name,
+        &bytes,
+        if thumbnail { "thumbnail" } else { "upload" },
+    )?;
+    if !thumbnail
+        && ["audio", "video"].contains(&file.kind.as_str())
+        && (file.mime.contains("mp4") || file.mime.contains("webm") || file.mime.contains("ogg"))
+    {
+        file.kind = "audio".into();
+        file.mime = mime;
+        db.connection.execute(
+            "UPDATE media_files SET kind=?2,mime=?3 WHERE id=?1",
+            rusqlite::params![file.id, file.kind, file.mime],
+        )?;
+    }
+    if thumbnail && file.kind != "image" || !thumbnail && file.kind != "audio" {
+        return Err(CoreError::Invalid.into());
+    }
+    Ok(file)
+}
+#[tauri::command]
+pub fn g3_capabilities(
+    version: u8,
+    conversation_id: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<Capabilities, AppError> {
+    check_version(version)?;
+    state
+        .db
+        .lock()
+        .map_err(|_| CoreError::Storage)?
+        .capabilities(&conversation_id)
+        .map_err(Into::into)
+}
+#[tauri::command]
+pub fn g3_queue(
+    input: OperationInput,
+    state: tauri::State<'_, AppState>,
+) -> Result<String, AppError> {
+    state
+        .db
+        .lock()
+        .map_err(|_| CoreError::Storage)?
+        .queue_operation(&input)
+        .map_err(Into::into)
+}
+#[tauri::command]
+pub fn g3_operations(
+    version: u8,
+    conversation_id: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<OperationView>, AppError> {
+    check_version(version)?;
+    state
+        .db
+        .lock()
+        .map_err(|_| CoreError::Storage)?
+        .operations(&conversation_id)
+        .map_err(Into::into)
+}
+#[tauri::command]
+pub async fn g3_cancel(
+    version: u8,
+    id: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), AppError> {
+    check_version(version)?;
+    let (sending, platform) = {
+        let db = state.db.lock().map_err(|_| CoreError::Storage)?;
+        let platform:String=db.connection.query_row("SELECT a.platform FROM operations o JOIN conversations c ON c.id=o.conversation_id JOIN accounts a ON a.id=c.account_id WHERE o.id=?1",[&id],|r|r.get(0))?;
+        (db.cancel_operation(&id)?, platform)
+    };
+    if sending {
+        let manager = if platform == "messenger" {
+            &state.messenger
+        } else {
+            &state.live
+        };
+        manager
+            .submit(json!({"version":2,"kind":"cancel_operation","operationId":id}))
+            .await?;
+    }
+    Ok(())
+}
+#[tauri::command]
+pub async fn g3_export(
+    version: u8,
+    attachment_id: String,
+    app: tauri::AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<bool, AppError> {
+    check_version(version)?;
+    let (store, file) = {
+        let db = state.db.lock().map_err(|_| CoreError::Storage)?;
+        let id: String = db.connection.query_row(
+            "SELECT cache_key FROM attachments WHERE id=?1 AND state='ready'",
+            [&attachment_id],
+            |r| r.get(0),
+        )?;
+        let store = db.media_store.clone().ok_or(CoreError::Storage)?;
+        let file = store.verify(&db, &id)?;
+        (store, file)
+    };
+    let name = file.name.clone();
+    let destination = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title("Lưu tệp · không tự mở sau khi lưu")
+            .set_file_name(name)
+            .blocking_save_file()
+    })
+    .await
+    .map_err(|_| CoreError::Storage)?;
+    let Some(destination) = destination else {
+        return Ok(false);
+    };
+    let destination = destination.into_path().map_err(|_| CoreError::Invalid)?;
+    std::fs::copy(store.path(&file.id)?, &destination).map_err(CoreError::from)?;
+    state.db.lock().map_err(|_|CoreError::Storage)?.connection.execute("INSERT INTO attachment_exports VALUES(?1,?2) ON CONFLICT(attachment_id) DO UPDATE SET path=excluded.path",rusqlite::params![attachment_id,destination.to_string_lossy()])?;
+    Ok(true)
+}
+#[tauri::command]
+pub fn g3_cache_status(
+    version: u8,
+    state: tauri::State<'_, AppState>,
+) -> Result<serde_json::Value, AppError> {
+    check_version(version)?;
+    let db = state.db.lock().map_err(|_| CoreError::Storage)?;
+    let (count, bytes): (i64, i64) = db.connection.query_row(
+        "SELECT count(*),coalesce(sum(size),0) FROM media_files",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    Ok(
+        json!({"fileCount":count,"bytes":bytes,"quota":null,"freeBytes":db.media_store.as_ref().and_then(|s|s.free_bytes()),"ttlSeconds":db.retention_days()?*86400}),
+    )
+}
+#[tauri::command]
+pub fn g3_clear_cache(version: u8, state: tauri::State<'_, AppState>) -> Result<u64, AppError> {
+    check_version(version)?;
+    let mut db = state.db.lock().map_err(|_| CoreError::Storage)?;
+    let store = db.media_store.clone().ok_or(CoreError::Storage)?;
+    store.cleanup(&mut db, true).map_err(Into::into)
+}
+#[tauri::command]
+pub fn g3_stage_fixture(
+    version: u8,
+    fixture: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<MediaFile, AppError> {
+    check_version(version)?;
+    if !cfg!(debug_assertions) {
+        return Err(CoreError::Invalid.into());
+    }
+    let filename = match fixture.as_str() {
+        "image" => "image.png",
+        "file" => "file.txt",
+        "document" => "document.pdf",
+        "video" => "video.mp4",
+        "audio" => "audio.m4a",
+        _ => return Err(CoreError::Invalid.into()),
+    };
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../.g0/media/fixtures")
+        .join(filename);
+    let mut db = state.db.lock().map_err(|_| CoreError::Storage)?;
+    let store = db.media_store.clone().ok_or(CoreError::Storage)?;
+    store.import(&mut db, &source).map_err(Into::into)
+}
+
+pub fn asset(
+    context: tauri::UriSchemeContext<'_, tauri::Wry>,
+    request: tauri::http::Request<Vec<u8>>,
+) -> tauri::http::Response<Vec<u8>> {
+    let id = request.uri().path().trim_start_matches('/');
+    if !crate::media_store::valid_id(id) || context.webview_label() != "main" {
+        return tauri::http::Response::builder()
+            .status(404)
+            .body(vec![])
+            .unwrap();
+    }
+    let state = context.app_handle().state::<AppState>();
+    let result = (|| {
+        let db = state.db.lock().map_err(|_| CoreError::Storage)?;
+        let store = db.media_store.as_ref().ok_or(CoreError::Storage)?;
+        store.response(
+            &db,
+            id,
+            request.headers().get("Range").and_then(|v| v.to_str().ok()),
+        )
+    })();
+    result.unwrap_or_else(|_| {
+        tauri::http::Response::builder()
+            .status(404)
+            .header("Cache-Control", "no-store")
+            .body(vec![])
+            .unwrap()
+    })
+}

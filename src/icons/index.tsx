@@ -35,6 +35,19 @@ import {
   star,
   options,
   remove,
+  chatbubbles,
+  happy,
+  checkmarkDone,
+  eye,
+  time,
+  alertCircle,
+  helpCircle,
+  cloudDownload,
+  folderOpen,
+  documentText,
+  archive,
+  document,
+  download,
 } from "ionicons/icons";
 
 type IconProps = Omit<
@@ -106,3 +119,16 @@ export const Square = icon(square, "square");
 export const Star = icon(star, "star");
 export const Options = icon(options, "options");
 export const Remove = icon(remove, "remove");
+export const ChatBubbles = icon(chatbubbles, "chatbubbles");
+export const Sticker = icon(happy, "happy");
+export const DoubleCheck = icon(checkmarkDone, "checkmark-done");
+export const Eye = icon(eye, "eye");
+export const Clock = icon(time, "time");
+export const AlertCircle = icon(alertCircle, "alert-circle");
+export const HelpCircle = icon(helpCircle, "help-circle");
+export const CloudDownload = icon(cloudDownload, "cloud-download");
+export const FolderOpen = icon(folderOpen, "folder-open");
+export const DocumentText = icon(documentText, "document-text");
+export const Archive = icon(archive, "archive");
+export const Document = icon(document, "document");
+export const Download = icon(download, "download");

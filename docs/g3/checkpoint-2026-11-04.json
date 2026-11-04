@@ -1,0 +1,53 @@
+{
+  "date": "2026-11-04",
+  "scope": "Current G2/G3 repository checkpoint and newly planned G3.5; sanitized results only",
+  "g3Status": "core_passed_with_documented_exclusions_followup_live_acceptance_partial",
+  "g35Status": "planned_not_implemented_or_live_verified",
+  "offlineChecks": {
+    "command": "pnpm g3:check",
+    "passed": true,
+    "format": true,
+    "eslint": true,
+    "frontendBuild": true,
+    "uiTests": 51,
+    "uiTestFiles": 15,
+    "rustTests": 28,
+    "nodeG0Tests": 12,
+    "nodeG2Tests": 13,
+    "nodeG3Tests": 13,
+    "clippyWarningsDenied": true,
+    "pinnedGoBuildAndTest": true
+  },
+  "implementedFollowups": [
+    "latest-message scroll and history position preservation",
+    "background transfer handling and truthful receipt status icons",
+    "foreground read watermark and Zalo own-UID classification",
+    "playable media prefetch and typed file cards",
+    "unlimited total media cache subject to disk space, retention disabled by default",
+    "message context menu and observed per-actor reaction counts",
+    "Zalo multiple reaction and selective clear/restore contract implementation",
+    "automatic local/Messenger older-page loading at timeline top",
+    "Zalo empty/partial history diagnosis without claiming full mobile synchronization",
+    "sender-based five-minute visual clusters preserving individual message operations"
+  ],
+  "syntheticBrowserChecks": {
+    "lightAndDarkGrouping": true,
+    "perMessageReactionAndReplyTargets": true,
+    "contextMenuViewportAndFocus": true,
+    "notEquivalentToLiveProviderAcceptance": true
+  },
+  "outstanding": [
+    "Zalo repeated reactions and selective clear/restore need live acceptance",
+    "new automatic history and grouping UX need user native-session confirmation",
+    "not all peer media combinations have been tested",
+    "full Zalo mobile history synchronization is assigned to G3.5 and is not implemented",
+    "encrypted Messenger albums and Zalo editing remain unsupported in current capabilities"
+  ],
+  "liveEvidence": [
+    "evidence.json",
+    "ACCEPTANCE.md",
+    "usability-2026-11-04.json",
+    "context-menu-2026-11-04.json"
+  ],
+  "newLiveMessageOrReactionMutationsDuringCheckpoint": 0
+}

@@ -9,6 +9,24 @@ Push-Location (Join-Path $projectRoot 'connectors/messenger-probe')
 try {
  & $goBinary test -mod=readonly ./...
  if ($LASTEXITCODE -ne 0) { throw 'Messenger tests failed' }
- & $goBinary build -mod=readonly -o bin/messenger-g2.exe .
- if ($LASTEXITCODE -ne 0) { throw 'Messenger G2 build failed' }
+ $buildTarget = Join-Path (Get-Location) 'bin/messenger-g2.exe'
+ $stagingTarget = Join-Path (Get-Location) ('bin/messenger-g2-check-' + [guid]::NewGuid().ToString('N') + '.exe')
+ try {
+  & $goBinary build -mod=readonly -o $stagingTarget .
+  if ($LASTEXITCODE -ne 0) { throw 'Messenger G2 build failed' }
+  function Get-BinaryHash([string]$BinaryPath) {
+   $stream = [IO.File]::OpenRead($BinaryPath)
+   $hasher = [Security.Cryptography.SHA256]::Create()
+   try { return [BitConverter]::ToString($hasher.ComputeHash($stream)) }
+   finally { $stream.Dispose(); $hasher.Dispose() }
+  }
+  $sameBuild = (Test-Path -LiteralPath $buildTarget) -and ((Get-BinaryHash $buildTarget) -eq (Get-BinaryHash $stagingTarget))
+  if ($sameBuild) { Write-Output 'Messenger build verified; running binary is already current.' }
+  else {
+   try { Move-Item -LiteralPath $stagingTarget -Destination $buildTarget -Force }
+   catch { throw 'Messenger binary is in use. Disconnect Messenger in the app, then run pnpm g2:messenger again.' }
+  }
+ } finally {
+  if (Test-Path -LiteralPath $stagingTarget) { Remove-Item -LiteralPath $stagingTarget }
+ }
 } finally { Pop-Location }

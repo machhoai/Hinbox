@@ -9,6 +9,7 @@ const lines = createInterface({ input: process.stdin });
 lines.on("line", (line) => {
   const frame = JSON.parse(line);
   if (frame.kind === "send_text") {
+    if (frame.body === "Synthetic disconnect during dispatch") process.exit(0);
     send({
       kind: "send_result",
       id: frame.id,

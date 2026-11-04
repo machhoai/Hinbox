@@ -1,0 +1,427 @@
+{
+  "observedAt": "2026-11-04T07:18:42.686803+00:00",
+  "gate": "passed_core_with_user_exclusions_and_capability_limits",
+  "scope": "Product G3 evidence; no account IDs, thread IDs, names, message bodies, paths, URLs or credentials",
+  "nativeLocal": {
+    "schemaVersion": 4,
+    "ownFixtureTypesPassed": ["image", "file", "document", "video", "audio"],
+    "rangePassed": true,
+    "invalidConversationRejected": true,
+    "lightDarkComposerPassed": true,
+    "syntheticVoiceMp4Passed": true,
+    "microphoneRealUserTest": "recorded_and_played_confirmed_by_user"
+  },
+  "live": [
+    {
+      "platform": "messenger",
+      "kind": "user",
+      "media": [
+        {
+          "fixture": "image",
+          "state": "accepted",
+          "echoed": true
+        },
+        {
+          "fixture": "file",
+          "state": "accepted",
+          "echoed": true
+        },
+        {
+          "fixture": "document",
+          "state": "accepted",
+          "echoed": true
+        },
+        {
+          "fixture": "video",
+          "state": "accepted",
+          "echoed": true
+        },
+        {
+          "fixture": "audio",
+          "state": "accepted",
+          "echoed": true
+        }
+      ],
+      "text": {
+        "state": "accepted",
+        "echoed": true
+      },
+      "interactions": {
+        "reaction1": {
+          "state": "accepted",
+          "echoed": false
+        },
+        "reaction2": {
+          "state": "accepted",
+          "echoed": false
+        },
+        "reaction3": {
+          "state": "accepted",
+          "echoed": false
+        },
+        "reply": {
+          "state": "accepted",
+          "echoed": true
+        },
+        "edit": {
+          "state": "accepted",
+          "echoed": false
+        },
+        "recall": {
+          "state": "accepted",
+          "echoed": false
+        }
+      },
+      "mediaOpeningConfirmedByUser": true
+    },
+    {
+      "platform": "messenger",
+      "kind": "group",
+      "media": [
+        {
+          "fixture": "image",
+          "state": "accepted",
+          "echoed": true
+        },
+        {
+          "fixture": "file",
+          "state": "accepted",
+          "echoed": true
+        },
+        {
+          "fixture": "document",
+          "state": "accepted",
+          "echoed": true
+        },
+        {
+          "fixture": "video",
+          "state": "accepted",
+          "echoed": true
+        },
+        {
+          "fixture": "audio",
+          "state": "accepted",
+          "echoed": true
+        }
+      ],
+      "text": {
+        "state": "accepted",
+        "echoed": true
+      },
+      "interactions": {
+        "reaction1": {
+          "state": "accepted",
+          "echoed": false
+        },
+        "reaction2": {
+          "state": "accepted",
+          "echoed": false
+        },
+        "reaction3": {
+          "state": "accepted",
+          "echoed": false
+        },
+        "reply": {
+          "state": "accepted",
+          "echoed": true
+        },
+        "edit": {
+          "state": "accepted",
+          "echoed": false
+        },
+        "recall": {
+          "state": "accepted",
+          "echoed": false
+        }
+      },
+      "mediaOpeningConfirmedByUser": true
+    },
+    {
+      "platform": "zalo",
+      "kind": "user",
+      "media": [
+        {
+          "fixture": "image",
+          "state": "accepted",
+          "echoed": true
+        },
+        {
+          "fixture": "file",
+          "state": "accepted",
+          "echoed": true
+        },
+        {
+          "fixture": "document",
+          "state": "accepted",
+          "echoed": true
+        },
+        {
+          "fixture": "video",
+          "state": "accepted",
+          "echoed": true
+        },
+        {
+          "fixture": "audio",
+          "state": "accepted",
+          "echoed": true
+        }
+      ],
+      "text": {
+        "state": "accepted",
+        "echoed": true
+      },
+      "interactions": {
+        "reaction1": {
+          "state": "accepted",
+          "echoed": false
+        },
+        "reaction2": {
+          "state": "accepted",
+          "echoed": false
+        },
+        "reaction3": {
+          "state": "accepted",
+          "echoed": false
+        },
+        "reply": {
+          "state": "accepted",
+          "echoed": true
+        },
+        "recall": {
+          "state": "accepted",
+          "echoed": false
+        }
+      },
+      "mediaOpeningConfirmedByUser": true
+    }
+  ],
+  "firstEncryptedMediaAttempt": {
+    "transportAccepted": true,
+    "absentConfirmedByUser": true,
+    "cause": "UUID used instead of Facebook numeric epoch message ID",
+    "numericIdFixAndExplicitlyAuthorizedRetry": true,
+    "retryAcceptedAndReconciled": true
+  },
+  "downloadLoopback": [
+    {
+      "platform": "messenger",
+      "kind": "image",
+      "operationState": "accepted",
+      "cacheState": "ready",
+      "bytes": 8622,
+      "shaMatchesOriginal": false
+    },
+    {
+      "platform": "messenger",
+      "kind": "file",
+      "operationState": "accepted",
+      "cacheState": "ready",
+      "bytes": 66,
+      "shaMatchesOriginal": true
+    },
+    {
+      "platform": "messenger",
+      "kind": "document",
+      "operationState": "accepted",
+      "cacheState": "ready",
+      "bytes": 595,
+      "shaMatchesOriginal": true
+    },
+    {
+      "platform": "messenger",
+      "kind": "video",
+      "operationState": "accepted",
+      "cacheState": "ready",
+      "bytes": 24100,
+      "shaMatchesOriginal": false
+    },
+    {
+      "platform": "messenger",
+      "kind": "audio",
+      "operationState": "accepted",
+      "cacheState": "ready",
+      "bytes": 18830,
+      "shaMatchesOriginal": true
+    },
+    {
+      "platform": "zalo",
+      "kind": "image",
+      "operationState": "accepted",
+      "cacheState": "ready",
+      "bytes": 10094,
+      "shaMatchesOriginal": false
+    },
+    {
+      "platform": "zalo",
+      "kind": "file",
+      "operationState": "accepted",
+      "cacheState": "ready",
+      "bytes": 66,
+      "shaMatchesOriginal": true
+    },
+    {
+      "platform": "zalo",
+      "kind": "document",
+      "operationState": "accepted",
+      "cacheState": "ready",
+      "bytes": 595,
+      "shaMatchesOriginal": true
+    },
+    {
+      "platform": "zalo",
+      "kind": "video",
+      "operationState": "accepted",
+      "cacheState": "ready",
+      "bytes": 25330,
+      "shaMatchesOriginal": true
+    },
+    {
+      "platform": "zalo",
+      "kind": "audio",
+      "operationState": "accepted",
+      "cacheState": "ready",
+      "bytes": 18830,
+      "shaMatchesOriginal": true
+    }
+  ],
+  "peerImageDownloadAndDecode": true,
+  "nativeInteractionState": [
+    {
+      "platform": "messenger",
+      "kind": "user",
+      "edited": false,
+      "recalled": true,
+      "repliesWithResolvedQuote": 1
+    },
+    {
+      "platform": "messenger",
+      "kind": "group",
+      "edited": true,
+      "recalled": true,
+      "repliesWithResolvedQuote": 1
+    },
+    {
+      "platform": "zalo",
+      "kind": "user",
+      "edited": false,
+      "recalled": true,
+      "repliesWithResolvedQuote": 1
+    }
+  ],
+  "limitations": [
+    "Encrypted Messenger album unsupported by current connector",
+    "Zalo edit unsupported",
+    "Sticker catalog/search and GIF not implemented; received-sticker picker only; shared G3/G4 catalog/GIF/forwarding/presence work remains in G4",
+    "Incoming peer audio and Zalo peer media coverage is incomplete; own round-trip is not peer reception",
+    "Full actor lists are unavailable from aggregate-only Messenger reaction records",
+    "Unmapped plain-Messenger edit events are omitted instead of guessed",
+    "No 8-hour stability/sleep-wake/installer acceptance; G6 remains pending"
+  ],
+  "excludedByUser": ["Zalo group sends", "Zalo personal sticker test"],
+  "albums": [
+    {
+      "platform": "messenger",
+      "kind": "group",
+      "state": "accepted",
+      "echoed": true,
+      "imageCount": 2,
+      "externalConfirmation": "confirmed_by_user"
+    },
+    {
+      "platform": "zalo",
+      "kind": "user",
+      "state": "accepted",
+      "echoed": true,
+      "imageCount": 2,
+      "externalConfirmation": "confirmed_by_user"
+    }
+  ],
+  "sticker": {
+    "platform": "messenger",
+    "kind": "user",
+    "state": "accepted",
+    "echoed": true,
+    "externalConfirmation": "confirmed_by_user"
+  },
+  "finalEncryptedInteraction": {
+    "text": {
+      "state": "accepted",
+      "echoed": true
+    },
+    "actions": {
+      "edit": {
+        "state": "accepted",
+        "echoed": false
+      },
+      "react": {
+        "state": "accepted",
+        "echoed": false
+      },
+      "remove": {
+        "state": "accepted",
+        "echoed": false
+      },
+      "recall": {
+        "state": "accepted",
+        "echoed": false
+      }
+    },
+    "native": {
+      "edited": true,
+      "recalled": true
+    },
+    "nativeReactionCount": 0,
+    "externalEditedTextConfirmedByUser": true,
+    "externalHeartConfirmedByUser": true
+  },
+  "peerDownloads": [
+    {
+      "platform": "messenger",
+      "kind": "image",
+      "peer": true,
+      "state": "accepted",
+      "cacheState": "ready",
+      "bytes": 200513,
+      "opened": true
+    },
+    {
+      "platform": "messenger",
+      "kind": "video",
+      "peer": true,
+      "state": "accepted",
+      "cacheState": "ready",
+      "bytes": 1177321,
+      "opened": true
+    },
+    {
+      "platform": "messenger",
+      "kind": "file",
+      "peer": true,
+      "state": "accepted",
+      "cacheState": "ready",
+      "bytes": 92455,
+      "opened": true
+    },
+    {
+      "platform": "messenger",
+      "kind": "sticker",
+      "peer": true,
+      "state": "accepted",
+      "cacheState": "ready",
+      "bytes": 5428,
+      "opened": true
+    }
+  ],
+  "offlineChecks": {
+    "command": "pnpm g3:check",
+    "passed": true,
+    "uiTests": 29,
+    "rustTests": 23,
+    "nodeG3Tests": 6,
+    "nodeG2Tests": 12,
+    "nodeG0Tests": 12,
+    "pinnedGoTopLevelTests": 18,
+    "formatLintBuild": true,
+    "rustClippyWarningsDenied": true
+  }
+}
