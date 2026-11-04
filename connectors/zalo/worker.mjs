@@ -225,6 +225,8 @@ input.on("line", (line) => {
       if (!frame.hold) outageTimer = setTimeout(resumeNetwork, 45000);
     } else if (frame.kind === "network_resume") {
       resumeNetwork();
+    } else if (frame.kind === "sync_history") {
+      api?.listener.emit("sync_history");
     } else if (frame.kind === "g3_operation") {
       if (operations.has(frame.id)) throw Error("DUPLICATE_OPERATION");
       const controller = new AbortController();

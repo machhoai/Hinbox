@@ -40,6 +40,25 @@ impl Vault {
     pub(crate) fn restore(&self, key: &str) -> Result<Option<(u64, serde_json::Value)>, CoreError> {
         Ok(self.load(key)?.map(|s| (s.revision, s.payload)))
     }
+    pub(crate) fn attachment(&self, reference: &str) -> Result<serde_json::Value, CoreError> {
+        if let Some((key, id)) = reference.split_once('@') {
+            if !key.starts_with("mobile-batch-") || uuid::Uuid::parse_str(id).is_err() {
+                return Err(CoreError::Invalid);
+            }
+            let stored = self.load(key)?.ok_or(CoreError::Vault)?;
+            if stored.payload["type"] != "mobile_attachment_batch" {
+                return Err(CoreError::Vault);
+            }
+            return stored.payload["descriptors"]
+                .get(id)
+                .filter(|v| v.is_object())
+                .cloned()
+                .ok_or(CoreError::Vault);
+        }
+        self.restore(reference)?
+            .map(|(_, value)| value)
+            .ok_or(CoreError::Vault)
+    }
     pub(crate) fn forget(&self, key: &str) -> Result<(), CoreError> {
         let path = self.path(key)?;
         match fs::remove_file(path) {
@@ -104,7 +123,7 @@ fn atomic_write(root: &Path, path: &Path, data: &[u8]) -> Result<(), CoreError> 
 }
 
 #[cfg(windows)]
-fn protect(input: &[u8], encrypt: bool) -> Result<Zeroizing<Vec<u8>>, CoreError> {
+pub(crate) fn protect(input: &[u8], encrypt: bool) -> Result<Zeroizing<Vec<u8>>, CoreError> {
     use std::ptr::{null, null_mut};
     use windows_sys::Win32::{
         Foundation::LocalFree,
@@ -162,7 +181,7 @@ fn protect(input: &[u8], encrypt: bool) -> Result<Zeroizing<Vec<u8>>, CoreError>
     Ok(result)
 }
 #[cfg(not(windows))]
-fn protect(_input: &[u8], _encrypt: bool) -> Result<Zeroizing<Vec<u8>>, CoreError> {
+pub(crate) fn protect(_input: &[u8], _encrypt: bool) -> Result<Zeroizing<Vec<u8>>, CoreError> {
     Err(CoreError::Vault)
 }
 

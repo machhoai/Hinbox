@@ -5,6 +5,12 @@
   "type": "module",
   "packageManager": "pnpm@11.13.0",
   "scripts": {
+    "g35:prepare": "node scripts/g35/prepare.mjs",
+    "g35:probe": "node scripts/g35/probe.mjs",
+    "g35:download": "node scripts/g35/resume-download.mjs",
+    "g35:inspect": ".g35\\venv\\Scripts\\python.exe scripts/g35/inspect_transfer.py",
+    "test:g35": "node --test tests/g35/*.test.mjs",
+    "g35:check": "pnpm exec eslint scripts/g35/*.mjs tests/g35/*.mjs && pnpm exec prettier --check scripts/g35/*.mjs tests/g35/*.mjs && pnpm test:g35 && .g35\\venv\\Scripts\\python.exe -m unittest discover -s tests/g35 -p test_*.py",
     "g0:media-verify": "node scripts/g0/media-verify.mjs",
     "g0:media-report": "node scripts/g0/media-report.mjs",
     "g0:media-fixtures": "node scripts/g0/media-fixtures.mjs",

@@ -153,6 +153,6 @@ Bổ sung G3 04/11: M04–M06 tự tải media hiển thị và thẻ tệp có 
 | Media tự tải, thẻ tệp/context menu, kho không quota tổng và mặc định giữ | Có code và kiểm thử; cấu hình native đã kiểm tra | Không cố tình làm đầy ổ đĩa người dùng; mở/lưu thư mục cần đối chiếu thêm |
 | Nhiều loại/nhiều lần reaction Zalo, gỡ một loại và tooltip | I2, có event dedup/count và clear/restore theo SDK | Cộng dồn/clear-selective live, độ đầy đủ lịch sử reaction |
 | Tự nạp trang khi cuộn lên, gom cụm 5 phút theo sender | I2, UI/logic và browser fixture; giữ thao tác từng ID | Đối chiếu trải nghiệm native/live của luồng mới |
-| Đồng bộ lịch sử Zalo từ điện thoại | C1 nghiên cứu upstream, I0 — giao **G3.5** | Probe xác nhận, đọc/ánh xạ, import/dedup, cá nhân/nhóm/media thật |
+| Đồng bộ lịch sử Zalo từ điện thoại | I2 theo phần khớp **G3.5**: 54 điểm đối soát/3 nhóm có sẵn, 35.096 tin mới, nhập lại +0, không tạo hội thoại/đổi unread | 88.913 dòng chưa khớp; chưa đủ cá nhân/sender remote/media bytes và UI khởi tạo mobile sync; xem [importer](g35/IMPORT.md) |
 
 M02 listener/local paging không đồng nghĩa mobile/cloud sync. G3.5 tách từ khoảng thiếu G5 để làm trước G4; phần chưa giải mới quay lại G5, không tính trùng thời lượng hoặc nâng trạng thái từ tài liệu upstream. Xem [G3.5](G3.5.md) và [STATUS](STATUS.md).

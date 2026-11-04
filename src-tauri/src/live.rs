@@ -209,7 +209,7 @@ impl LiveManager {
             let outcome:Result<(),CoreError>=async{
     loop{
      tokio::select!{
-      Some(command)=command_rx.recv()=>{if matches!(command.get("kind").and_then(|v|v.as_str()),Some("history"|"restore_history")){state.lock().map_err(|_|CoreError::Storage)?.history_state="loading".into();}write(&mut input,command).await?;}
+      Some(command)=command_rx.recv()=>{if matches!(command.get("kind").and_then(|v|v.as_str()),Some("history"|"restore_history"|"sync_history")){state.lock().map_err(|_|CoreError::Storage)?.history_state="loading".into();}write(&mut input,command).await?;}
       _=tick.tick()=>{
        if let Some(account_id)=account.as_deref() {
         if let Some((id,started,g3))=&inflight {

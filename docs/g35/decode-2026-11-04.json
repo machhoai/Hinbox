@@ -1,0 +1,20 @@
+{
+  "decoded": {
+    "text": 53471,
+    "image": 45195,
+    "unsupported": 9133,
+    "UNSTABLE_MESSAGE_ID": 10850,
+    "video": 1314,
+    "file": 3878,
+    "SPECIAL_MESSAGE_EXCLUDED": 205,
+    "audio": 46
+  },
+  "candidate_samples": {
+    "image": 3,
+    "video": 3,
+    "file": 3,
+    "audio": 3
+  },
+  "media_downloaded": false,
+  "imported": false
+}

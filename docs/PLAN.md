@@ -178,6 +178,8 @@ Các chức năng local như ghim, lưu trữ, mute phải phân biệt với th
 
 Tổng cơ sở G0–G6, gồm G3.5 mới bổ sung: **13–17 tuần**, với điều kiện qua cổng G0 và không cần nghiên cứu giao thức ngoài khả năng connector. Đây là thời gian dự kiến đến bản thử nghiệm tích hợp theo phạm vi đã xác minh, không phải cam kết đủ 100% tính năng chính chủ.
 
+G3.5 tại máy nhà 04/11: đã tải/checksum/giải mã, ánh xạ 3 nhóm từ 54 tin làm điểm đối soát và nhập 35.096 tin mới; nhập lại +0, giữ 56 hội thoại và trạng thái inbox. Yêu cầu bổ sung: chỉ gộp vào hội thoại đang có, không tạo mới/đối chiếu 90 mục thủ công. 88.913 dòng chưa khớp và media/UI còn thiếu; chưa nâng cổng toàn bộ. Không đổi ước lượng từ số dòng nguồn. Xem [báo cáo importer](g35/IMPORT.md).
+
 Cập nhật sau G0 ngày 02/11/2026: cổng cơ bản đã đạt trong đợt thử hiện tại; thời lượng 1–2 tuần của G0 phía trên là ước lượng ban đầu. G1 sau đó đã triển khai ngày 03/11/2026; G2 đang triển khai, G3–G6 chưa bắt đầu và chưa đo vận tốc tích hợp, vì vậy không tự rút ngắn lịch chỉ từ tốc độ spike. Media đầy đủ và gọi còn chưa được nghiệm thu, tiếp tục giữ trong ma trận khoảng thiếu.
 
 Cập nhật 04/11/2026 thay trạng thái tiến độ ở ghi chú trên: G2 đã qua cổng cơ bản có ngoại lệ gửi nhóm Zalo; G3 đã triển khai và qua cổng media/tương tác cơ bản theo capability. Media tại ba đích, album hai nền tảng, sticker Messenger, micro thật, sửa/❤️ mã hóa đã được đối chiếu; còn các giới hạn và tổ hợp chưa thử trong [biên bản G3](g3/ACCEPTANCE.md). Không coi đạt đầy đủ ma trận hoặc tự rút ngắn lịch G4–G6; xem [G3](G3.md) và [STATUS](STATUS.md).

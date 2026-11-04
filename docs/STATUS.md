@@ -8,7 +8,7 @@ G3 ngày 04/11 **đạt cổng media/tương tác cơ bản theo capability**, c
 
 G3 bổ sung theo góp ý 04/11: đã triển khai trải nghiệm cuộn/read receipt/media, mặc định không tự dọn và bỏ quota tổng. Đã qua bộ kiểm tra G3 và smoke native; đang chờ đối chiếu trải nghiệm mới từ người dùng. Đã bổ sung tiêu chí vào PLAN; nghiệm thu media trước đó không thay xác nhận các hành vi mới. Xem [G3](G3.md#bổ-sung-trải-nghiệm-hội-thoại-04112026).
 
-G3.5 được bổ sung ngày 04/11/2026 theo người dùng: **đã lập kế hoạch, chưa triển khai**. Kiểm chứng đồng bộ lịch sử Zalo từ điện thoại trước G4; không cam kết đầy đủ khi chưa đọc/ánh xạ/nhập và đối chiếu thật. Lịch cơ sở cập nhật 13–17 tuần, dự phòng tối đa 16–22 tuần; xem [G3.5](G3.5.md).
+G3.5 ngày 04/11/2026: **đã kiểm chứng importer trên phần ánh xạ được, chưa nghiệm thu toàn bộ**. Sau tải/checksum/giải mã 393 DB/124.092 dòng, dùng 54 tin nguồn để khớp 3 nhóm đang có, nhập **35.096 tin mới**, bỏ qua 54 tin đã có; nhập lại thêm 0 tin. Toàn kho 219 → 35.315 tin, 56 → 56 hội thoại, giữ nguyên preview/thứ tự/unread/tin cũ. 88.913 dòng chưa khớp và 29 dòng ID không bền vững chưa nhập. Theo yêu cầu mới: không tạo hội thoại mới, không đối chiếu 90 mục thủ công. Xem [importer/evidence](g35/IMPORT.md). Lịch giữ nguyên; UI mobile sync, cá nhân, sender remote và media bytes còn thiếu.
 
 ## Tổng quan
 
@@ -29,7 +29,7 @@ G3.5 được bổ sung ngày 04/11/2026 theo người dùng: **đã lập kế 
 | G1 | Đạt cổng kỹ thuật | App Windows Tauri/React; schema/migration/FTS5; IPC v1; DPAPI checkpoint ACK; supervisor; check script; kiểm tra native | Tích hợp provider/outbox/cursor thật chuyển G2 đúng kế hoạch; installer G6 |
 | G2 | Đạt cổng cơ bản có ngoại lệ theo người dùng | Hai adapter, 3 tin gửi được xác nhận + echo, history/paging, schema 3/tên người gửi, unknown/late echo, notification identity/preview, checkpoint/resume/backoff | Gửi nhóm Zalo chưa nghiệm thu theo yêu cầu; history sâu có giới hạn; installer/closed-app activation và ổn định dài để G6 |
 | G3 | Đạt cổng media cơ bản; bổ sung đã triển khai, một số ca chờ đối chiếu live | Bộ 5 media × 3 đích/album/sticker/micro/quote/sửa; schema 6; read receipt, prefetch, lưu media không quota tổng, context menu, Zalo nhiều cảm xúc, tự nạp trang và gom cụm; 51 UI/28 Rust ở lượt gần nhất | Zalo cộng dồn/gỡ từng loại chưa nghiệm thu live; chưa mọi peer/media; không album Messenger mã hóa/sửa Zalo; catalog/GIF/forward còn G4 |
-| G3.5 | Đã lập kế hoạch, chưa triển khai | Tách mốc mobile sync Zalo trước G4, nguồn nghiên cứu và tiêu chí trong G3.5.md | Xác nhận điện thoại, đọc/ánh xạ đúng, importer/dedup, media, lỗi/hủy và nghiệm thu thật; ước lượng 1–2 tuần có điều kiện |
+| G3.5 | Importer kiểm chứng trên phần khớp; cổng toàn bộ chưa đạt | 54 điểm đối soát/3 nhóm, 35.096 tin mới, nhập lặp +0; schema 7/checkpoint/rollback, namespace sender gốc, TLV/media descriptor; 5 Rust importer/5 Node/7 Python | 88.913 dòng chưa ánh xạ, cá nhân/sender remote/media bytes/reply/reaction; UI mobile sync và đóng gói reader; transfer_error và các ca từ chối/hủy/đầy đĩa live |
 | G4 | Chưa bắt đầu | Phạm vi chức năng riêng | Triển khai và nghiệm thu |
 | G5 | Chưa bắt đầu | Các điểm nghiên cứu khó | Kết quả gọi, mã hóa và khoảng thiếu |
 | G6 | Chưa bắt đầu | Tiêu chí chất lượng | Báo cáo chạy thực tế, installer, hướng dẫn |
@@ -97,6 +97,10 @@ G3 tự nạp lịch sử khi cuộn đầu: triển khai xong ưu tiên local �
 
 G3 gom cụm tin liên tiếp: triển khai theo mốc 5 phút/cùng người/cùng ngày, tên đầu cụm/avatar cuối, các thao tác giữ từng message ID. Đã qua 51 UI/logic, 28 Rust và Clippy; browser fixture sáng/tối xác minh reply/react không chuyển thành thao tác cả cụm. Thiếu sender identity trong nhóm thì không gom theo tên.
 
-Chốt trạng thái cho lần cập nhật/push 04/11: G3 giữ cổng media cơ bản đã nghiệm thu; các bổ sung UI/logic được kiểm thử riêng, không coi tất cả đã có xác nhận live. G3.5 chỉ là kế hoạch mới, chưa có số lượng tin đồng bộ hoặc tiến độ triển khai để báo phần trăm. G4–G6 chưa bắt đầu.
+Chốt trạng thái trước lượt G3.5 tại máy nhà 04/11: G3 giữ cổng media cơ bản đã nghiệm thu; các bổ sung UI/logic được kiểm thử riêng, không coi tất cả đã có xác nhận live. Khi đó G3.5 chỉ là kế hoạch; lượt nghiên cứu bên dưới cập nhật trạng thái mới. G4–G6 chưa bắt đầu.
 
 Kiểm tra chốt hiện tại: `pnpm g3:check` qua format/lint/build, 51 UI (15 files), 28 Rust, 13 Node G2, 12 Node G0, 13 Node G3, Clippy warnings denied và build/test Go ghim phiên bản. Xem [checkpoint](g3/checkpoint-2026-11-04.json); không phát tin/reaction live mới để chốt Git.
+
+G3.5 lượt đầu tại máy nhà 04/11 đọc cấu trúc, sau đó đã triển khai importer theo yêu cầu chỉ gộp vào hội thoại có sẵn. 307 tệp tên cá nhân/86 dạng nhóm của TOC không phải số hội thoại đã ánh xạ; kết quả nhập là 3 nhóm/35.096 tin mới như trên. SQLite WAL header đổi trên bản sao RAM, chưa chứng minh đủ WAL/history. Không gửi tin/reaction để thử. Các bước và giới hạn tại [IMPORT](g35/IMPORT.md).
+
+Sau lượt nhập đã kiểm chứng, kho thật từng được quan sát trở về schema 6 và rỗng, ngoài lượt import. Người dùng xác nhận không yêu cầu reset và yêu cầu phục hồi. Đã giữ snapshot trạng thái rỗng riêng, phục hồi bản thử đã kiểm chứng cùng DPAPI metadata, đối soát lại 35.315 tin/56 hội thoại, quick_check/FK/dedup đạt và nhập lại +0. Chưa xác định nguyên nhân thay đổi đó; không quy kết cho chat giao diện. [Kết quả phục hồi](g35/restore-2026-11-04.json).

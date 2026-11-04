@@ -1,0 +1,19 @@
+{
+  "format": "ZDB4.0",
+  "xz_valid": true,
+  "decompressed_bytes": 130355200,
+  "read": false,
+  "mapped": false,
+  "imported": false,
+  "sqlite_databases": 393,
+  "quick_check_passed": 393,
+  "chat_rows": 124092,
+  "user_databases": 307,
+  "group_databases": 86,
+  "wal_headers": 393,
+  "toc_verified": true,
+  "schema_read": true,
+  "content_decoded": false,
+  "oldest_source_time": 1549890703174,
+  "newest_source_time": 1793797893350
+}

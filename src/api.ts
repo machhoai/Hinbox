@@ -95,6 +95,10 @@ export const api = {
     requireDesktop();
     return ConnectionSchema.parse(await invoke("connect_zalo", { version: 1 }));
   },
+  async syncZalo() {
+    requireDesktop();
+    await invoke("sync_zalo", { version: 1 });
+  },
   async disconnectZalo(forget = false) {
     requireDesktop();
     return ConnectionSchema.parse(

@@ -827,7 +827,7 @@ impl Database {
                 if state == "recalled" {
                     return Err(CoreError::Invalid);
                 }
-                command["descriptor"] = vault.restore(&key)?.ok_or(CoreError::Vault)?.1;
+                command["descriptor"] = vault.attachment(&key)?;
                 let temporary = uuid::Uuid::new_v4().to_string();
                 let mut value = payload.clone();
                 value["temporaryId"] = json!(temporary);

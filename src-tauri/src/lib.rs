@@ -5,6 +5,7 @@ mod error;
 mod g3;
 mod live;
 mod media_store;
+mod mobile_import;
 mod notifications;
 mod outbox;
 mod reactions;
@@ -18,6 +19,26 @@ use error::{AppError, CoreError};
 use std::sync::{Arc, Mutex};
 use tauri::Manager;
 use vault::Vault;
+pub fn import_mobile_history(
+    data_dir: &std::path::Path,
+    plan_path: &std::path::Path,
+    apply: bool,
+) -> Result<serde_json::Value, String> {
+    (|| -> Result<serde_json::Value, CoreError> {
+        let (plan, hash) = mobile_import::load(plan_path)?;
+        if !apply {
+            let connection = rusqlite::Connection::open_with_flags(
+                data_dir.join("inbox.sqlite3"),
+                rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+            )?;
+            return plan.preview(&connection);
+        }
+        let mut database = Database::open(&data_dir.join("inbox.sqlite3"))?;
+        let mut vault = Vault::new(data_dir.join("sessions"))?;
+        mobile_import::apply(&mut database, &mut vault, &plan, &hash)
+    })()
+    .map_err(|error| error.to_string())
+}
 pub(crate) struct AppState {
     db: Arc<Mutex<Database>>,
     vault: Arc<Mutex<Vault>>,
@@ -266,6 +287,19 @@ async fn connect_zalo(
         .map_err(Into::into)
 }
 #[tauri::command]
+async fn sync_zalo(version: u8, state: tauri::State<'_, AppState>) -> Result<(), AppError> {
+    check_version(version)?;
+    let view = state.live.status(&state.vault)?;
+    if view.phase != "connected" || matches!(view.history_state.as_str(), "waiting" | "loading") {
+        return Err(CoreError::Invalid.into());
+    }
+    state
+        .live
+        .submit(serde_json::json!({"version":2,"kind":"sync_history"}))
+        .await
+        .map_err(Into::into)
+}
+#[tauri::command]
 async fn disconnect_zalo(
     version: u8,
     forget: bool,
@@ -467,6 +501,7 @@ pub fn run() {
             restore_messenger_history,
             fetch_messenger_history,
             connect_zalo,
+            sync_zalo,
             disconnect_zalo
         ])
         .run(tauri::generate_context!())

@@ -15,3 +15,4 @@ test-results/
 
 .g2/
 .g35/
+__pycache__/

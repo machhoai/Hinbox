@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "revision": "29d01c4732391cf1b68a6630cd715199ef46348a",
+  "events": [
+    {
+      "at": "2026-11-04T13:10:46.574Z",
+      "code": "qr_required"
+    },
+    {
+      "at": "2026-11-04T13:10:59.942Z",
+      "code": "authenticated"
+    },
+    {
+      "at": "2026-11-04T13:11:01.646Z",
+      "code": "request_accepted_waiting_phone"
+    },
+    {
+      "at": "2026-11-04T13:11:03.862Z",
+      "code": "phone_action",
+      "action": 1
+    },
+    {
+      "at": "2026-11-04T13:11:13.824Z",
+      "code": "transfer_announced"
+    },
+    {
+      "at": "2026-11-04T13:11:13.856Z",
+      "code": "transfer_validation_or_download_failed"
+    }
+  ],
+  "downloaded": false,
+  "read": false,
+  "mapped": false,
+  "imported": false
+}

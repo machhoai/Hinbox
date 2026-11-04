@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "revision": "29d01c4732391cf1b68a6630cd715199ef46348a",
+  "events": [
+    {
+      "at": "2026-11-04T13:11:39.946Z",
+      "code": "authenticated"
+    },
+    {
+      "at": "2026-11-04T13:11:41.329Z",
+      "code": "request_accepted_waiting_phone"
+    },
+    {
+      "at": "2026-11-04T13:11:47.454Z",
+      "code": "phone_action",
+      "action": 1
+    },
+    {
+      "at": "2026-11-04T13:11:57.930Z",
+      "code": "transfer_announced"
+    },
+    {
+      "at": "2026-11-04T13:11:58.000Z",
+      "code": "phone_transfer_error"
+    }
+  ],
+  "downloaded": false,
+  "read": false,
+  "mapped": false,
+  "imported": false
+}

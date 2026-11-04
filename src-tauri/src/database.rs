@@ -38,7 +38,7 @@ impl Database {
         c.pragma_update(None, "synchronous", "FULL")?;
         c.busy_timeout(std::time::Duration::from_secs(5))?;
         let version: i64 = c.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version > 6 {
+        if version > 7 {
             return Err(CoreError::Storage);
         }
         if version == 0 {
@@ -69,6 +69,11 @@ impl Database {
         if version < 6 {
             let tx = c.transaction()?;
             tx.execute_batch(include_str!("../migrations/006_reaction_events.sql"))?;
+            tx.commit()?;
+        }
+        if version < 7 {
+            let tx = c.transaction()?;
+            tx.execute_batch(include_str!("../migrations/007_mobile_import.sql"))?;
             tx.commit()?;
         }
         c.execute("UPDATE operations SET state=CASE WHEN operation='download' THEN 'failed' WHEN operation='read' THEN 'queued' ELSE 'unknown' END,error_code='interrupted' WHERE state='sending'",[])?;
@@ -656,7 +661,7 @@ mod live_tests {
         drop(db);
         let reopened = Database::open(&path).unwrap();
         let snapshot = reopened.snapshot().unwrap();
-        assert_eq!(snapshot.schema_version, 6);
+        assert_eq!(snapshot.schema_version, 7);
         assert_eq!(snapshot.conversations.len(), 3);
         let conversation = snapshot
             .conversations

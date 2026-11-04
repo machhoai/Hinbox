@@ -3,6 +3,7 @@ name = "unified-inbox"
 version = "0.1.0"
 description = "UnifiedInbox desktop foundation"
 edition = "2024"
+default-run = "unified-inbox"
 rust-version = "1.90"
 
 [lib]

@@ -1,0 +1,19 @@
+{
+  "anchors": 54,
+  "matched_existing_conversations": 3,
+  "prepared_messages": 35150,
+  "thread_conflicts": 0,
+  "excluded": {
+    "unmapped_conversation": 88913,
+    "UNSTABLE_MESSAGE_ID": 29,
+    "conflicting_source_id": 0
+  },
+  "media": {
+    "none": 8952,
+    "descriptor_unverified": 26115,
+    "reference_only": 83
+  },
+  "sender_policy": "original account-scoped mobile ID; labels only from exact message matches; no name-based identity merge",
+  "create_conversations": false,
+  "imported": false
+}

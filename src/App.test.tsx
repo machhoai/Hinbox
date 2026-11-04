@@ -93,7 +93,7 @@ it("loads explicit fixtures, renders messages as text and saves a draft to the s
   );
   expect(screen.getByRole("button", { name: "Gửi" })).toBeDisabled();
 });
-it("labels diagnostics as offline and renders the native result", async () => {
+it("shows platform cards and keeps diagnostics in a disclosure", async () => {
   calls.diagnostics.mockResolvedValue({
     version: 1,
     fixture: true,
@@ -105,6 +105,26 @@ it("labels diagnostics as offline and renders the native result", async () => {
   });
   render(<App />);
   fireEvent.click(screen.getByRole("button", { name: "Hệ thống" }));
+  for (const name of [
+    "Zalo",
+    "Messenger",
+    "Gmail",
+    "WeChat",
+    "Instagram",
+    "WhatsApp",
+    "Threads",
+  ]) {
+    const card = screen.getByRole("article", { name: `Tài khoản ${name}` });
+    expect(within(card).getByRole("heading", { name })).toBeInTheDocument();
+    if (!["Zalo", "Messenger"].includes(name)) {
+      expect(
+        within(card).getByRole("button", { name: "Đang phát triển" }),
+      ).toBeDisabled();
+    }
+  }
+  fireEvent.click(
+    screen.getByText("Kiểm tra hệ thống", { selector: "summary" }),
+  );
   fireEvent.click(
     screen.getByRole("button", { name: "Chạy kiểm tra hệ thống" }),
   );
@@ -112,8 +132,8 @@ it("labels diagnostics as offline and renders the native result", async () => {
     await screen.findByText(/Checkpoint đã lưu trước ACK/),
   ).toBeInTheDocument();
   expect(
-    screen.getByText(/chưa kết nối Messenger hoặc Zalo/),
-  ).toBeInTheDocument();
+    screen.queryByText(/Windows DPAPI|pnpm desktop|App chỉ lấy/),
+  ).not.toBeInTheDocument();
 });
 
 it("keeps the visual preview isolated from native drafts and toggles conversation details", async () => {

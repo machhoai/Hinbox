@@ -1,0 +1,65 @@
+{
+  "samples": [
+    {
+      "kind": "image",
+      "downloaded": false,
+      "kindVerified": false
+    },
+    {
+      "kind": "image",
+      "downloaded": false,
+      "kindVerified": false
+    },
+    {
+      "kind": "image",
+      "downloaded": false,
+      "kindVerified": false
+    },
+    {
+      "kind": "video",
+      "downloaded": false,
+      "kindVerified": false
+    },
+    {
+      "kind": "video",
+      "downloaded": false,
+      "kindVerified": false
+    },
+    {
+      "kind": "video",
+      "downloaded": false,
+      "kindVerified": false
+    },
+    {
+      "kind": "file",
+      "downloaded": false,
+      "kindVerified": false
+    },
+    {
+      "kind": "file",
+      "downloaded": false,
+      "kindVerified": false
+    },
+    {
+      "kind": "file",
+      "downloaded": false,
+      "kindVerified": false
+    },
+    {
+      "kind": "audio",
+      "downloaded": false,
+      "kindVerified": false
+    },
+    {
+      "kind": "audio",
+      "downloaded": false,
+      "kindVerified": false
+    },
+    {
+      "kind": "audio",
+      "downloaded": false,
+      "kindVerified": false
+    }
+  ],
+  "imported": false
+}

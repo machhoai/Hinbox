@@ -2,7 +2,13 @@
 export function bootstrapHistory(
   listener,
   onState,
-  { userType = 0, groupType = 1, timeoutMs = 20000, maxPages = 5 } = {},
+  {
+    userType = 0,
+    groupType = 1,
+    timeoutMs = 20000,
+    maxPages = 5,
+    keyReady = false,
+  } = {},
 ) {
   let stage = "key",
     timer;
@@ -77,6 +83,7 @@ export function bootstrapHistory(
   listener.on("cipher_key", key);
   listener.on("old_messages", old);
   onState("waiting");
+  if (keyReady) key();
   return () => {
     clearTimeout(timer);
     listener.off("cipher_key", key);

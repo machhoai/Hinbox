@@ -12,6 +12,7 @@ import { ConnectionPanel } from "./ConnectionPanel";
 const calls = vi.hoisted(() => ({
   connectZalo: vi.fn(),
   disconnectZalo: vi.fn(),
+  syncZalo: vi.fn(),
 }));
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true }));
 vi.mock("../api", () => ({
@@ -51,9 +52,7 @@ it("shows a local QR only after explicit connect and clears it on cancellation",
   }
   render(<Example />);
   expect(calls.connectZalo).not.toHaveBeenCalled();
-  fireEvent.click(
-    screen.getByRole("button", { name: "Đăng nhập Zalo bằng QR" }),
-  );
+  fireEvent.click(screen.getByRole("button", { name: "Kết nối" }));
   expect(
     await screen.findByRole("img", { name: "Mã QR đăng nhập Zalo" }),
   ).toHaveAttribute("src", qr.qr);
@@ -65,7 +64,9 @@ it("shows a local QR only after explicit connect and clears it on cancellation",
   );
   expect(calls.disconnectZalo).toHaveBeenCalledOnce();
 });
-it("distinguishes an open socket and cached conversations from new ingested messages", () => {
+it("shows account actions and sends an explicit sync request", async () => {
+  calls.syncZalo.mockResolvedValue(undefined);
+  const onChange = vi.fn();
   render(
     <ConnectionPanel
       connection={{
@@ -75,28 +76,47 @@ it("distinguishes an open socket and cached conversations from new ingested mess
         displayName: "Synthetic account",
         historyState: "partial",
       }}
-      cachedConversations={1}
-      onChange={vi.fn()}
+      onChange={onChange}
       onError={vi.fn()}
     />,
   );
+  expect(screen.getByText("Synthetic account")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Ngắt kết nối" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Đồng bộ tin nhắn" }));
+  await waitFor(() => expect(calls.syncZalo).toHaveBeenCalledOnce());
+  expect(onChange).not.toHaveBeenCalled();
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Đăng xuất" })).toBeEnabled(),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Đăng xuất" }));
+  await waitFor(() => expect(calls.disconnectZalo).toHaveBeenCalledWith(true));
   expect(
-    screen.getByText(/Hộp thư trên máy hiện có 1 hội thoại Zalo thật/),
-  ).toBeInTheDocument();
-  expect(screen.getByText(/Lượt lấy tin cũ bị giới hạn/)).toBeInTheDocument();
+    screen.queryByText(/DPAPI|pnpm desktop|Socket|App chỉ lấy/),
+  ).not.toBeInTheDocument();
 });
-it("explains an empty provider response without claiming the account has no history", () => {
-  render(
+it("prevents repeated sync while history is loading and reports failures", async () => {
+  const onError = vi.fn();
+  const view = render(
     <ConnectionPanel
-      connection={{ ...idle, phase: "connected", historyState: "empty" }}
+      connection={{ ...idle, phase: "connected", historyState: "loading" }}
       onChange={vi.fn()}
-      onError={vi.fn()}
+      onError={onError}
     />,
   );
+  expect(screen.getByRole("button", { name: "Đang đồng bộ…" })).toBeDisabled();
+  view.rerender(
+    <ConnectionPanel
+      connection={{ ...idle, phase: "connected", historyState: "ready" }}
+      onChange={vi.fn()}
+      onError={onError}
+    />,
+  );
+  calls.syncZalo.mockRejectedValue(new Error("fail"));
+  fireEvent.click(screen.getByRole("button", { name: "Đồng bộ tin nhắn" }));
+  await waitFor(() =>
+    expect(onError).toHaveBeenCalledWith("Lỗi kết nối đã được lọc"),
+  );
   expect(
-    screen.getByText(/Zalo đã trả lời yêu cầu nhưng không trả về tin cũ/),
-  ).toBeInTheDocument();
-  expect(
-    screen.getByText(/chưa có đồng bộ toàn bộ lịch sử/),
-  ).toBeInTheDocument();
+    screen.getByRole("button", { name: "Đồng bộ tin nhắn" }),
+  ).toBeEnabled();
 });

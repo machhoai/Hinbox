@@ -7,7 +7,7 @@ export const privateDir = resolve('.g0');
 // Secrets travel over stdin, never command arguments or a plaintext temp file.
 export function dpapi(mode, data) {
   if (process.platform !== 'win32') throw new Error('WINDOWS_DPAPI_REQUIRED');
-  const script = `Add-Type -AssemblyName System.Security; $inputValue = [Console]::In.ReadToEnd(); ` +
+  const script = `[Console]::InputEncoding = [Text.UTF8Encoding]::new($false); [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); Add-Type -AssemblyName System.Security; $inputValue = [Console]::In.ReadToEnd(); ` +
     (mode === 'protect'
       ? `$inputBytes = [Text.Encoding]::UTF8.GetBytes($inputValue); $outputBytes = [Security.Cryptography.ProtectedData]::Protect($inputBytes, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser); [Console]::Out.Write([Convert]::ToBase64String($outputBytes))`
       : `$inputBytes = [Convert]::FromBase64String($inputValue); $outputBytes = [Security.Cryptography.ProtectedData]::Unprotect($inputBytes, $null, [Security.Cryptography.DataProtectionScope]::CurrentUser); [Console]::Out.Write([Text.Encoding]::UTF8.GetString($outputBytes))`);
