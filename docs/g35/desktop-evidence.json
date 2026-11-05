@@ -1,0 +1,67 @@
+{
+  "date": "2026-11-05",
+  "scope": "current-machine-only",
+  "phoneConfirmedByUser": true,
+  "recoveryApprovedByUser": true,
+  "newConversationsAllowedOnlyWhenProvenDistinct": true,
+  "transfer": {
+    "bytes": 22451028,
+    "sourceRows": 124122,
+    "sourceThreads": 393,
+    "userThreads": 307,
+    "groupThreads": 86,
+    "anchors": 57,
+    "matchedGroups": 3
+  },
+  "import": {
+    "beforeMessages": 483,
+    "afterMessages": 4180,
+    "insertedMessages": 3697,
+    "existingMessagesSkipped": 57,
+    "recalledMessageSkipped": 1,
+    "archiveRows": 120367,
+    "archiveThreads": 393,
+    "beforeConversations": 62,
+    "afterConversations": 62,
+    "repeatMessageIncrease": 0,
+    "repeatArchiveIncrease": 0,
+    "inboxStateUnchanged": true,
+    "sqliteQuickCheck": "ok",
+    "foreignKeyErrors": 0
+  },
+  "restart": {
+    "messages": 4180,
+    "archiveRows": 120367,
+    "conversations": 62,
+    "sqliteQuickCheck": "ok",
+    "foreignKeyErrors": 0,
+    "inboxStateUnchanged": true,
+    "previewEligible": 0,
+    "previewDuplicates": 3754,
+    "previewExcluded": 1
+  },
+  "nativeReader": {
+    "threadPageSize": 50,
+    "messagePageSize": 100,
+    "pagination": true,
+    "escapeDismissesDialog": true,
+    "sendActions": false,
+    "privateTransportFieldsInApi": false
+  },
+  "checks": {
+    "pnpmCheck": "passed",
+    "rustLibraryTests": 37,
+    "uiTests": 57,
+    "g35NodeTests": 8,
+    "g35PythonTests": 8
+  },
+  "fullSyncGate": "not-passed",
+  "remaining": [
+    "mobile-to-web identity mapping for most threads and senders",
+    "new inbox conversations proven distinct and routable",
+    "historical media bytes and openability",
+    "reply and reaction coverage",
+    "user comparison of historical content",
+    "packaged reader and additional live failure acceptance"
+  ]
+}

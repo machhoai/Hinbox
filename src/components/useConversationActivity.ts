@@ -80,7 +80,8 @@ export function useConversationActivity({
     .filter((m) =>
       m.rich?.attachments.some(
         (a) =>
-          ["image", "video", "audio", "sticker"].includes(a.kind) &&
+          (["image", "video", "audio", "sticker"].includes(a.kind) ||
+            (a.kind === "file" && /\.bin$/i.test(a.name))) &&
           a.state === "pending",
       ),
     )

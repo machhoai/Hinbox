@@ -1,0 +1,126 @@
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  waitFor,
+} from "@testing-library/react";
+import { Avatar } from "./components/DesignSystem";
+const calls = vi.hoisted(() => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({
+  invoke: calls.invoke,
+  isTauri: () => true,
+}));
+vi.mock("./rich-api", () => ({
+  mediaURL: (id: string) => `https://uim.localhost/${id}`,
+}));
+const id = "f7a53580-0014-4b88-a207-551fe5887701";
+const photo = "f7a53580-0014-4b88-a207-551fe5887702";
+afterEach(() => {
+  cleanup();
+  calls.invoke.mockReset();
+  vi.unstubAllGlobals();
+});
+
+it("coalesces repeated sender images and uses only local image URLs with a platform badge", async () => {
+  calls.invoke.mockResolvedValue({ id, fileId: photo, state: "ready" });
+  const view = render(
+    <>
+      <Avatar
+        name="Same Name"
+        conversationId="coalesce"
+        messageId="one"
+        senderKey="sender"
+        platform="zalo"
+        size="bubble"
+      />
+      <Avatar
+        name="Same Name"
+        conversationId="coalesce"
+        messageId="two"
+        senderKey="sender"
+        platform="zalo"
+        size="bubble"
+      />
+    </>,
+  );
+  await waitFor(() =>
+    expect(
+      view.container.querySelectorAll(
+        `img[src="https://uim.localhost/${photo}"]`,
+      ),
+    ).toHaveLength(2),
+  );
+  expect(calls.invoke).toHaveBeenCalledTimes(1);
+  expect(calls.invoke).toHaveBeenCalledWith(
+    "get_avatar",
+    expect.objectContaining({ conversationId: "coalesce", messageId: "one" }),
+  );
+  expect(view.container.querySelectorAll("img")).toHaveLength(4);
+  expect(view.container.querySelector("img")?.className).toContain(
+    "object-cover",
+  );
+});
+
+it("never flashes the previous identity's photo and falls back after image failure", async () => {
+  calls.invoke.mockResolvedValueOnce({ id, fileId: photo, state: "ready" });
+  const view = render(<Avatar name="First Person" conversationId="switch-a" />);
+  await waitFor(() =>
+    expect(view.container.querySelector(`img[src*="${photo}"]`)).not.toBeNull(),
+  );
+  let resolve: (value: unknown) => void = () => {};
+  calls.invoke.mockImplementationOnce(
+    () =>
+      new Promise((r) => {
+        resolve = r;
+      }),
+  );
+  view.rerender(<Avatar name="Second Person" conversationId="switch-b" />);
+  expect(view.container.querySelector(`img[src*="${photo}"]`)).toBeNull();
+  expect(view.container.textContent).toContain("SP");
+  const next = "f7a53580-0014-4b88-a207-551fe5887703";
+  resolve({ id, fileId: next, state: "ready" });
+  await waitFor(() =>
+    expect(view.container.querySelector(`img[src*="${next}"]`)).not.toBeNull(),
+  );
+  calls.invoke.mockResolvedValue({ id, fileId: next, state: "ready" });
+  fireEvent.error(view.container.querySelector("img")!);
+  expect(view.container.textContent).toContain("SP");
+  expect(view.container.querySelector("img")).toBeNull();
+  await waitFor(() => expect(calls.invoke).toHaveBeenCalledTimes(3));
+});
+
+it("uses initials without requesting a photo when identity is unavailable", () => {
+  render(<Avatar name="Unknown Person" />);
+  expect(calls.invoke).not.toHaveBeenCalled();
+});
+
+it("waits for visibility before requesting a photo", async () => {
+  let visible: IntersectionObserverCallback = () => {};
+  vi.stubGlobal(
+    "IntersectionObserver",
+    class {
+      constructor(callback: IntersectionObserverCallback) {
+        visible = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  calls.invoke.mockResolvedValue({ id, fileId: photo, state: "ready" });
+  const view = render(
+    <Avatar name="Offscreen Person" conversationId="visibility" />,
+  );
+  expect(calls.invoke).not.toHaveBeenCalled();
+  act(() =>
+    visible(
+      [{ isIntersecting: true } as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    ),
+  );
+  await waitFor(() =>
+    expect(view.container.querySelector("img")).not.toBeNull(),
+  );
+  expect(calls.invoke).toHaveBeenCalledOnce();
+});

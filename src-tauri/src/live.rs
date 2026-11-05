@@ -33,6 +33,8 @@ pub struct ConnectionView {
     pub has_session: bool,
     pub error_code: Option<&'static str>,
     pub history_state: String,
+    #[serde(skip)]
+    pub history_background: bool,
 }
 impl Default for ConnectionView {
     fn default() -> Self {
@@ -49,6 +51,7 @@ impl Default for ConnectionView {
             has_session: false,
             error_code: None,
             history_state: "idle".into(),
+            history_background: false,
         }
     }
 }
@@ -105,12 +108,20 @@ impl LiveManager {
 }
 impl LiveManager {
     pub fn status(&self, vault: &Arc<Mutex<Vault>>) -> Result<ConnectionView, CoreError> {
-        let saved = vault
+        let revision = vault
             .lock()
             .map_err(|_| CoreError::Vault)?
-            .revision(self.key)?
-            .is_some();
+            .revision(self.key);
+        let unreadable = matches!(revision, Err(CoreError::Vault));
+        let saved = match revision {
+            Ok(revision) => revision.is_some(),
+            Err(CoreError::Vault) => false,
+            Err(error) => return Err(error),
+        };
         let mut state = self.view.lock().map_err(|_| CoreError::Storage)?;
+        if unreadable {
+            state.phase = "auth_required".into();
+        }
         state.has_session = saved;
         state.platform = self.platform;
         Ok(state.clone())
@@ -148,14 +159,31 @@ impl LiveManager {
             let _ = old.task.await;
         }
         let saved = {
-            vault
-                .lock()
-                .map_err(|_| CoreError::Vault)?
-                .restore(self.key)?
+            let vault = vault.lock().map_err(|_| CoreError::Vault)?;
+            match vault.restore(self.key) {
+                Ok(saved) => saved,
+                Err(CoreError::Vault) if !automatic => {
+                    vault.forget(self.key)?;
+                    None
+                }
+                Err(error) => return Err(error),
+            }
         };
+        if automatic && saved.is_none() {
+            let mut view = self.view.lock().map_err(|_| CoreError::Storage)?;
+            view.phase = "auth_required".into();
+            view.has_session = false;
+            return Ok(view.clone());
+        }
         let (revision, session) = saved.unwrap_or((0, Value::Null));
         let mut cmd = tokio::process::Command::new("node");
         cmd.arg(path)
+            .current_dir(
+                path.parent()
+                    .and_then(Path::parent)
+                    .and_then(Path::parent)
+                    .ok_or(CoreError::Connector)?,
+            )
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
@@ -221,7 +249,11 @@ impl LiveManager {
           return Err(CoreError::Timeout);
          }
         }
-        let ready={let view=state.lock().map_err(|_|CoreError::Storage)?;view.phase=="connected" && view.history_state!="loading"};
+        let ready={let view=state.lock().map_err(|_|CoreError::Storage)?;view.phase=="connected" && (view.history_state!="loading" || view.history_background)};
+        if state.lock().map_err(|_|CoreError::Storage)?.phase=="connected" {
+            let avatar=db.lock().map_err(|_|CoreError::Storage)?.claim_avatar(account_id)?;
+            if let Some(command)=avatar {write(&mut input,command).await?;}
+        }
         if inflight.is_none() && ready {
          let item=db.lock().map_err(|_|CoreError::Storage)?.claim_text(account_id)?;
          if let Some(item)=item {
@@ -275,10 +307,14 @@ impl LiveManager {
             if let Ok(mut view) = state.lock() {
                 view.qr = None;
                 if outcome.is_err() {
-                    if !["expired", "declined", "disconnected"].contains(&view.phase.as_str()) {
+                    if !["auth_required", "expired", "declined", "disconnected"]
+                        .contains(&view.phase.as_str())
+                    {
                         view.phase = "error".into();
                     }
-                    view.error_code = Some("connector_failed");
+                    if view.phase != "auth_required" && view.error_code.is_none() {
+                        view.error_code = Some("connector_failed");
+                    }
                 } else {
                     view.phase = "disconnected".into();
                 }
@@ -342,6 +378,15 @@ pub fn supervise(
     vault: Arc<Mutex<Vault>>,
 ) {
     tauri::async_runtime::spawn(async move {
+        // Restore saved accounts once per app launch. A deliberate disconnect stays
+        // disconnected until the user connects again (or relaunches the app).
+        if manager.status(&vault).is_ok_and(|view| view.has_session) {
+            manager
+                .desired
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        } else if let Ok(mut view) = manager.view.lock() {
+            view.phase = "auth_required".into();
+        }
         let mut stalled = None;
         let mut next = None;
         let mut attempts = 0u32;
@@ -364,6 +409,9 @@ pub fn supervise(
             let Ok(view) = manager.status(&vault) else {
                 continue;
             };
+            if !view.has_session {
+                continue;
+            }
             if view.phase == "connected" {
                 stalled = None;
                 next = None;
@@ -381,11 +429,8 @@ pub fn supervise(
             } else if !["error", "disconnected", "idle"].contains(&view.phase.as_str()) {
                 continue;
             }
-            if attempts >= 5 {
-                continue;
-            }
             let when = next.get_or_insert_with(|| {
-                tokio::time::Instant::now() + Duration::from_secs(2u64.pow(attempts.min(4)))
+                tokio::time::Instant::now() + Duration::from_secs(2u64.pow(attempts.min(6)))
             });
             if tokio::time::Instant::now() < *when {
                 continue;
@@ -408,7 +453,7 @@ pub fn supervise(
                     .start_inner(&path, db.clone(), vault.clone(), true)
                     .await;
             }
-            attempts += 1;
+            attempts = attempts.saturating_add(1);
             next = None;
             stalled = None;
         }
@@ -417,6 +462,21 @@ pub fn supervise(
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Frame {
+    AvatarResult {
+        version: u8,
+        id: String,
+        #[serde(rename = "requestId")]
+        request_id: String,
+        data: Option<String>,
+        #[serde(default)]
+        clear: bool,
+        #[serde(rename = "errorCode")]
+        error_code: Option<String>,
+    },
+    AvatarChanged {
+        version: u8,
+        identities: Vec<crate::avatars::Identity>,
+    },
     Receipts {
         version: u8,
         id: String,
@@ -497,7 +557,9 @@ enum Frame {
 impl Frame {
     fn version(&self) -> u8 {
         match self {
-            Self::Receipts { version, .. }
+            Self::AvatarResult { version, .. }
+            | Self::AvatarChanged { version, .. }
+            | Self::Receipts { version, .. }
             | Self::RichMessages { version, .. }
             | Self::Patches { version, .. }
             | Self::G3Result { version, .. }
@@ -578,6 +640,37 @@ async fn apply_frame(
         _ => {}
     }
     let ack = match frame {
+        Frame::AvatarResult {
+            id,
+            request_id,
+            data,
+            clear,
+            error_code,
+            ..
+        } => {
+            if uuid::Uuid::parse_str(&id).is_err() || uuid::Uuid::parse_str(&request_id).is_err() {
+                return Err(CoreError::Protocol);
+            }
+            let account = account.as_deref().ok_or(CoreError::Protocol)?;
+            let mut db = db.lock().map_err(|_| CoreError::Storage)?;
+            if clear && data.is_none() {
+                db.clear_avatar(account, &id, &request_id)?;
+            }
+            db.finish_avatar_result(
+                account,
+                &id,
+                &request_id,
+                data.as_deref(),
+                error_code.as_deref(),
+            )?;
+            None
+        }
+        Frame::AvatarChanged { identities, .. } => {
+            db.lock()
+                .map_err(|_| CoreError::Storage)?
+                .invalidate_avatars(account.as_deref().ok_or(CoreError::Protocol)?, &identities)?;
+            None
+        }
         Frame::Receipts { id, receipts, .. } => {
             db.lock()
                 .map_err(|_| CoreError::Storage)?
@@ -585,6 +678,19 @@ async fn apply_frame(
             Some(id)
         }
         Frame::RichMessages { id, messages, .. } => {
+            #[cfg(debug_assertions)]
+            let diagnostic = |stage: &str| {
+                let rows:Vec<_>=messages.iter().map(|r|json!({"threadBytes":r.message.thread_id.len(),"sourceBytes":r.message.source_id.len(),"titleBytes":r.message.title.len(),"senderBytes":r.message.sender_name.len(),"bodyBytes":r.message.body.len(),"type":r.message.content_type,"timestampValid":r.message.source_time>0 && r.message.source_time<=9_007_199_254_740_991,"contextBytes":r.context.to_string().len(),"replyBytes":r.reply_source.as_ref().map(|s|s.len()),"attachments":r.attachments.iter().map(|a|json!({"kind":a.kind,"keyBytes":a.source_key.len(),"nameBytes":a.name.len(),"mimeBytes":a.mime.as_ref().map(|m|m.len()),"negativeSize":a.size.is_some_and(|s|s<0),"descriptorBytes":a.descriptor.to_string().len()})).collect::<Vec<_>>()})).collect();
+                let _ = std::fs::write(
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../.g2/history-frame-rejected.json"),
+                    json!({"stage":stage,"rows":rows}).to_string(),
+                );
+            };
+            #[cfg(debug_assertions)]
+            if crate::rich::RichMessage::validate_batch(&messages).is_err() {
+                diagnostic("rich_validation");
+            }
             crate::rich::RichMessage::validate_batch(&messages)?;
             let account = account.as_deref().ok_or(CoreError::Protocol)?;
             let bases = messages
@@ -592,12 +698,19 @@ async fn apply_frame(
                 .map(|m| m.message.clone())
                 .collect::<Vec<_>>();
             let mut db = db.lock().map_err(|_| CoreError::Storage)?;
-            let added = db.ingest_live(account, &id, &bases)?;
+            let added = db.ingest_live(account, &id, &bases).inspect_err(|_| {
+                #[cfg(debug_assertions)]
+                diagnostic("base");
+            })?;
             db.ingest_rich_metadata(
                 account,
                 &messages,
                 &mut *vault.lock().map_err(|_| CoreError::Vault)?,
-            )?;
+            )
+            .inspect_err(|_| {
+                #[cfg(debug_assertions)]
+                diagnostic("metadata");
+            })?;
             state.lock().map_err(|_| CoreError::Storage)?.received += added;
             Some(id)
         }
@@ -615,10 +728,36 @@ async fn apply_frame(
             error_code,
             ..
         } => {
+            let account = account.as_deref().ok_or(CoreError::Protocol)?;
+            let path = if result == "accepted" {
+                db.lock()
+                    .map_err(|_| CoreError::Storage)?
+                    .download_image_path(account, &operation_id)?
+            } else {
+                None
+            };
+            let mut result = result;
+            let mut error_code = error_code;
+            if let Some(path) = path {
+                let converted =
+                    tokio::task::spawn_blocking(move || crate::image_decode::normalize_file(&path))
+                        .await;
+                if !matches!(converted, Ok(Ok(()))) {
+                    result = "failed".into();
+                    error_code = Some(
+                        if matches!(converted, Ok(Err(CoreError::DiskFull))) {
+                            "disk_full"
+                        } else {
+                            "invalid_media"
+                        }
+                        .into(),
+                    );
+                }
+            }
             db.lock()
                 .map_err(|_| CoreError::Storage)?
                 .settle_operation(
-                    account.as_deref().ok_or(CoreError::Protocol)?,
+                    account,
                     &operation_id,
                     &result,
                     provider_id.as_deref(),
@@ -676,22 +815,37 @@ async fn apply_frame(
                 "declined",
                 "disconnected",
                 "error",
+                "auth_required",
             ]
             .contains(&phase.as_str())
                 || phase == "connected" && account.is_none()
             {
                 return Err(CoreError::Protocol);
             }
+            // A rejected session must not be retried on every restart. Remove only
+            // credentials; the account, messages and pending sends stay in the DB.
+            if phase == "auth_required" {
+                vault.lock().map_err(|_| CoreError::Vault)?.forget(key)?;
+            }
             let mut view = state.lock().map_err(|_| CoreError::Storage)?;
             view.qr = None;
-            if let Some(code) = _code
+            if _code.as_deref() == Some("history_background_loading") {
+                view.history_state = "loading".into();
+                view.history_background = true;
+            }
+            if let Some(code) = &_code
                 && let Some(history) = code.strip_prefix("history_")
                 && ["waiting", "loading", "ready", "partial", "empty"].contains(&history)
             {
                 view.history_state = history.into();
+                view.history_background = false;
             }
             view.error_code = if ["error", "disconnected"].contains(&phase.as_str()) {
-                Some("connector_failed")
+                Some(if _code.as_deref() == Some("browser_unavailable") {
+                    "browser_unavailable"
+                } else {
+                    "connector_failed"
+                })
             } else {
                 None
             };
@@ -798,6 +952,87 @@ mod tests {
 #[cfg(all(test, windows))]
 mod actor_tests {
     use super::*;
+    #[tokio::test]
+    async fn startup_restores_both_accounts_but_respects_manual_disconnect() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(
+            Database::open(&temp.path().join("db.sqlite3")).unwrap(),
+        ));
+        let vault = Arc::new(Mutex::new(
+            Vault::new(temp.path().join("sessions")).unwrap(),
+        ));
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/g2/fixture-worker.mjs");
+        let managers = [LiveManager::new("messenger"), LiveManager::new("zalo")];
+        for manager in &managers {
+            vault
+                .lock()
+                .unwrap()
+                .checkpoint(manager.key, 1, json!({"fixture":true}))
+                .unwrap();
+            supervise(manager.clone(), script.clone(), db.clone(), vault.clone());
+        }
+        for manager in &managers {
+            connected(manager, &vault).await;
+        }
+        // Simulate an unexpected worker exit without the manual-stop flag.
+        let handle = managers[0].control.lock().await.take().unwrap();
+        let _ = handle.stop.send(());
+        handle.task.await.unwrap();
+        assert!(
+            managers[0]
+                .desired
+                .load(std::sync::atomic::Ordering::SeqCst)
+        );
+        connected(&managers[0], &vault).await;
+        assert_eq!(managers[1].status(&vault).unwrap().phase, "connected");
+        for manager in &managers {
+            manager.stop(false, &vault).await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        for manager in &managers {
+            assert_eq!(manager.status(&vault).unwrap().phase, "disconnected");
+            assert!(manager.status(&vault).unwrap().has_session);
+        }
+    }
+
+    #[tokio::test]
+    async fn startup_without_session_requests_login_and_rejected_session_is_not_retried() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(
+            Database::open(&temp.path().join("db.sqlite3")).unwrap(),
+        ));
+        let vault = Arc::new(Mutex::new(
+            Vault::new(temp.path().join("sessions")).unwrap(),
+        ));
+        let script =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/g2/rejected-session-worker.mjs");
+        let fresh = LiveManager::new("zalo");
+        supervise(fresh.clone(), script.clone(), db.clone(), vault.clone());
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(fresh.status(&vault).unwrap().phase, "auth_required");
+        assert!(!fresh.desired.load(std::sync::atomic::Ordering::SeqCst));
+        let rejected = LiveManager::new("messenger");
+        vault
+            .lock()
+            .unwrap()
+            .checkpoint(rejected.key, 1, json!({"fixture":true}))
+            .unwrap();
+        supervise(rejected.clone(), script, db, vault.clone());
+        timeout(Duration::from_secs(8), async {
+            loop {
+                if rejected.status(&vault).unwrap().phase == "auth_required" {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(30)).await;
+            }
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        assert_eq!(rejected.status(&vault).unwrap().phase, "auth_required");
+        assert!(!rejected.status(&vault).unwrap().has_session);
+        rejected.stop(false, &vault).await.unwrap();
+    }
     async fn connected(manager: &LiveManager, vault: &Arc<Mutex<Vault>>) {
         timeout(Duration::from_secs(8), async {
             loop {

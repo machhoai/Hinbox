@@ -2,7 +2,18 @@
 from collections import defaultdict
 
 
+def append_anchor(anchors, anchor, limit=64):
+    """A bounded proof remains reusable after thousands of historical imports."""
+    if len(anchors)<limit and all(a['sourceId']!=anchor['sourceId']for a in anchors):
+        anchors.append(anchor)
+
+
 def correlate(mobile_rows, references, own_id, minimum=2):
+    def remote_sender(ref):
+        value=str(ref.get('sender')or'')
+        # Previously imported mobile IDs are not independent web-ID evidence.
+        if value.startswith('mobile:'):return ''
+        return value.removeprefix('zalo:')
     index = defaultdict(list)
     for reference in references:
         index[(str(reference["sourceId"]), reference["sourceTime"], reference["kind"])].append(reference)
@@ -15,7 +26,7 @@ def correlate(mobile_rows, references, own_id, minimum=2):
             continue
         candidates = index.get((source, row["TimeStamp"], row["kind"]), [])
         # One global ID can occur in multiple conversations. Never pick the first.
-        identities = {(r["threadId"], str(r.get("sender", "")), bool(r["selfSent"])) for r in candidates}
+        identities = {(r["threadId"], remote_sender(r), bool(r["selfSent"])) for r in candidates}
         if len(identities) != 1:
             continue
         ref = candidates[0]
@@ -28,7 +39,7 @@ def correlate(mobile_rows, references, own_id, minimum=2):
                 continue
         short_thread = row["shortThread"]
         thread_votes[(row["kind"], short_thread)][ref["threadId"]].add(source)
-        sender = ref.get("sender") or (own_id if ref["selfSent"] else "")
+        sender = remote_sender(ref) or (own_id if ref["selfSent"] else "")
         if sender:
             sender_votes[str(row["SenderId"])][sender].add(source)
         anchors.append((row, ref))

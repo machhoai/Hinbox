@@ -1,24 +1,42 @@
-import { useEffect, useRef, useState } from "react";
-import { Paperclip, Mic, X } from "../icons";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  Paperclip,
+  Mic,
+  X,
+  Image as ImageIcon,
+  Document,
+  Music,
+  Video,
+  Square,
+} from "../icons";
 import { errorText } from "../api";
 import { richApi, inspectMedia, mediaURL, type StagedFile } from "../rich-api";
 
 export function MediaComposer({
   disabled,
-  onSend,
+  files,
+  onFilesChange,
+  onBusyChange,
   onError,
-  onAlbum,
+  children,
 }: {
   disabled: boolean;
-  onSend: (file: StagedFile) => Promise<void>;
+  files: StagedFile[];
+  onFilesChange: (update: (current: StagedFile[]) => StagedFile[]) => void;
+  onBusyChange: (busy: boolean) => void;
   onError: (error: string) => void;
-  onAlbum?: (files: StagedFile[], clientId: string) => Promise<void>;
+  children?: ReactNode;
 }) {
-  const [files, setFiles] = useState<StagedFile[]>([]),
-    [busy, setBusy] = useState(false),
+  const [busy, setBusy] = useState(false),
     [recording, setRecording] = useState(false);
+  const setFiles = onFilesChange;
+  const busyLock = useRef(false);
+  function processing(value: boolean) {
+    busyLock.current = value;
+    setBusy(value);
+    onBusyChange(value);
+  }
   const recorder = useRef<MediaRecorder | null>(null),
-    albumRequest = useRef<{ key: string; id: string } | null>(null),
     stream = useRef<MediaStream | null>(null),
     timer = useRef<ReturnType<typeof setTimeout> | null>(null),
     mounted = useRef(true),
@@ -33,30 +51,34 @@ export function MediaComposer({
       stream.current?.getTracks().forEach((t) => t.stop());
     };
   }, []);
-  async function pick() {
-    setBusy(true);
+  async function pick(imagesOnly = false) {
+    if (busyLock.current || disabled) return;
+    processing(true);
     try {
-      const picked = await richApi.pick();
+      const picked = await richApi.pick(imagesOnly);
       const result: StagedFile[] = [];
       for (const file of picked) {
         try {
           result.push(await inspectMedia(file));
         } catch {
-          onError(
-            `Không đọc được media “${file.name}”. Chọn tệp khác hoặc kiểm tra định dạng.`,
-          );
+          if (mounted.current)
+            onError(
+              `Không đọc được media “${file.name}”. Chọn tệp khác hoặc kiểm tra định dạng.`,
+            );
         }
       }
       if (mounted.current)
         setFiles((current) => [...current, ...result].slice(0, 10));
     } catch (e) {
-      onError(errorText(e));
+      if (mounted.current) onError(errorText(e));
     } finally {
-      if (mounted.current) setBusy(false);
+      if (mounted.current) processing(false);
     }
   }
   async function start() {
+    if (busyLock.current || disabled) return;
     try {
+      processing(true);
       const mime = [
         "audio/mp4",
         "audio/webm;codecs=opus",
@@ -87,16 +109,19 @@ export function MediaComposer({
         if (timer.current) clearTimeout(timer.current);
         if (!mounted.current || cancelled.current) return;
         setRecording(false);
-        setBusy(true);
+        processing(true);
         void richApi
           .stage(new Blob(chunks, { type: mime }))
           .then(inspectMedia)
           .then((file) => {
-            if (mounted.current) setFiles((current) => [...current, file]);
+            if (mounted.current)
+              setFiles((current) => [...current, file].slice(0, 10));
           })
-          .catch((e) => onError(errorText(e)))
+          .catch((e) => {
+            if (mounted.current) onError(errorText(e));
+          })
           .finally(() => {
-            if (mounted.current) setBusy(false);
+            if (mounted.current) processing(false);
           });
       };
       r.start(1000);
@@ -106,146 +131,156 @@ export function MediaComposer({
       }, 120000);
     } catch {
       stream.current?.getTracks().forEach((t) => t.stop());
-      onError("Không thể ghi âm. Kiểm tra quyền micro và thiết bị đầu vào.");
-    }
-  }
-  async function send() {
-    setBusy(true);
-    try {
-      for (const file of files) {
-        await onSend(file);
-        if (mounted.current)
-          setFiles((current) => current.filter((f) => f.id !== file.id));
+      if (mounted.current) {
+        processing(false);
+        onError("Không thể ghi âm. Kiểm tra quyền micro và thiết bị đầu vào.");
       }
-    } catch (e) {
-      onError(errorText(e));
-    } finally {
-      if (mounted.current) setBusy(false);
     }
   }
-  async function sendAlbum() {
-    if (!onAlbum || files.length < 2 || files.some((f) => f.kind !== "image"))
-      return;
-    const key = files.map((f) => f.id).join(",");
-    if (albumRequest.current?.key !== key)
-      albumRequest.current = { key, id: crypto.randomUUID() };
-    setBusy(true);
-    try {
-      await onAlbum(files, albumRequest.current.id);
-      if (mounted.current) setFiles([]);
-      albumRequest.current = null;
-    } catch (e) {
-      onError(errorText(e));
-    } finally {
-      if (mounted.current) setBusy(false);
-    }
-  }
+  const tool =
+    "grid size-9 shrink-0 place-items-center rounded-xl text-[var(--ink-muted)] hover:bg-[var(--selected)] disabled:opacity-40";
   return (
-    <div className="mb-2 rounded-xl bg-[var(--selected)] p-2 text-[var(--ink)]">
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          disabled={disabled || busy || recording}
-          onClick={() => void pick()}
-          className="inline-flex min-h-9 items-center gap-2 rounded-lg px-3 text-xs hover:bg-[var(--brand-soft)] disabled:opacity-40"
-        >
-          <Paperclip size={16} />
-          Thêm ảnh / tệp
-        </button>
-        <button
-          type="button"
-          disabled={disabled || busy}
-          onClick={() => (recording ? recorder.current?.stop() : void start())}
-          className="inline-flex min-h-9 items-center gap-2 rounded-lg px-3 text-xs hover:bg-[var(--brand-soft)] disabled:opacity-40"
-        >
-          <Mic size={16} />
-          {recording ? "Dừng ghi âm" : "Ghi âm"}
-        </button>
-        {recording ? (
-          <button
-            className="min-h-9 rounded-lg px-3 text-xs"
-            onClick={() => {
-              cancelled.current = true;
-              recorder.current?.stop();
-              setRecording(false);
-            }}
-          >
-            Hủy ghi âm
-          </button>
-        ) : null}
-        <span role="status" className="text-xs text-[var(--ink-muted)]">
-          {busy
-            ? "Đang xử lý…"
-            : recording
-              ? "Đang ghi · tối đa 2 phút"
-              : "Tối đa 20 MB/tệp · chọn tối đa 10 tệp"}
-        </span>
-      </div>
+    <>
       {files.length ? (
-        <>
-          <ul className="mt-2 flex max-h-40 flex-wrap gap-2 overflow-y-auto">
-            {files.map((file) => (
+        <ul
+          aria-label="Tệp chờ gửi"
+          className="flex max-h-48 flex-wrap gap-2 overflow-y-auto py-2"
+        >
+          {files.map((file) => {
+            const Icon =
+              file.kind === "audio"
+                ? Music
+                : file.kind === "video"
+                  ? Video
+                  : Document;
+            const kind =
+              file.kind === "image"
+                ? file.mime === "image/gif"
+                  ? "GIF"
+                  : "Ảnh"
+                : file.kind === "audio"
+                  ? "Âm thanh"
+                  : file.kind === "video"
+                    ? "Video"
+                    : file.name.split(".").at(-1)?.toUpperCase() || "Tệp";
+            const size =
+              file.size >= 1024 * 1024
+                ? `${(file.size / 1024 / 1024).toFixed(1)} MB`
+                : file.size >= 1024
+                  ? `${(file.size / 1024).toFixed(1)} KB`
+                  : `${file.size} B`;
+            return (
               <li
                 key={file.id}
-                className="flex max-w-full items-center gap-2 rounded-lg bg-[var(--surface)] p-2"
+                className="flex min-w-0 max-w-full items-start gap-2 rounded-xl bg-[var(--surface)] p-2"
               >
                 {file.kind === "image" ? (
                   <img
                     src={mediaURL(file.id)}
                     alt=""
-                    className="size-10 rounded object-cover"
+                    className="size-12 shrink-0 rounded-lg object-cover"
                   />
-                ) : null}
-                <span className="truncate text-xs">{file.name}</span>
-                {file.kind === "audio" ? (
-                  <audio
-                    src={mediaURL(file.id)}
-                    controls
-                    preload="metadata"
-                    aria-label={`Nghe trước ${file.name}`}
-                    className="h-10 w-48 max-w-full"
-                  />
-                ) : null}
+                ) : (
+                  <span className="grid size-12 shrink-0 place-items-center rounded-lg bg-[var(--selected)] text-[var(--brand)]">
+                    <Icon size={24} />
+                  </span>
+                )}
+                <div className="min-w-0 flex-1">
+                  <p
+                    className="max-w-56 truncate text-xs font-medium"
+                    title={file.name}
+                  >
+                    {file.name}
+                  </p>
+                  <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
+                    {kind} · {size}
+                  </p>
+                  {file.kind === "audio" ? (
+                    <audio
+                      src={mediaURL(file.id)}
+                      controls
+                      preload="metadata"
+                      aria-label={`Nghe trước ${file.name}`}
+                      className="mt-2 h-9 w-56 max-w-full"
+                    />
+                  ) : null}
+                </div>
                 <button
-                  disabled={busy}
+                  type="button"
+                  disabled={disabled || busy}
                   aria-label={`Bỏ ${file.name}`}
                   onClick={() =>
                     setFiles((current) =>
                       current.filter((f) => f.id !== file.id),
                     )
                   }
-                  className="p-2"
+                  className="grid size-7 shrink-0 place-items-center rounded-lg hover:bg-[var(--selected)]"
                 >
                   <X size={14} />
                 </button>
               </li>
-            ))}
-          </ul>
-          <p className="mt-2 text-xs text-[var(--ink-muted)]">
-            {onAlbum
-              ? "Có thể gộp 2–10 ảnh thành album hoặc gửi từng tệp riêng."
-              : "Các tệp được gửi thành từng tin riêng. Hội thoại này chưa hỗ trợ gửi album qua connector."}
-          </p>
-          <button
-            disabled={busy || disabled}
-            onClick={() => void send()}
-            className="mt-2 min-h-9 rounded-lg bg-[var(--brand)] px-4 text-sm text-[var(--on-brand)] disabled:opacity-40"
-          >
-            Gửi {files.length} tệp
-          </button>
-          {onAlbum &&
-          files.length >= 2 &&
-          files.every((f) => f.kind === "image") ? (
-            <button
-              disabled={busy || disabled}
-              onClick={() => void sendAlbum()}
-              className="ml-2 mt-2 min-h-9 rounded-lg bg-[var(--brand)] px-4 text-sm text-[var(--on-brand)] disabled:opacity-40"
-            >
-              Gửi album {files.length} ảnh
-            </button>
-          ) : null}
-        </>
+            );
+          })}
+        </ul>
       ) : null}
-    </div>
+      <div className="flex items-center gap-1 pb-1 text-[var(--ink)]">
+        {children}
+        <button
+          type="button"
+          aria-label="Thêm ảnh"
+          title="Thêm ảnh"
+          disabled={disabled || busy || recording || files.length >= 10}
+          onClick={() => void pick(true)}
+          className={tool}
+        >
+          <ImageIcon size={19} />
+        </button>
+        <button
+          type="button"
+          aria-label="Thêm tệp"
+          title="Thêm tệp"
+          disabled={disabled || busy || recording || files.length >= 10}
+          onClick={() => void pick()}
+          className={tool}
+        >
+          <Paperclip size={19} />
+        </button>
+        <button
+          type="button"
+          aria-label={recording ? "Dừng ghi âm" : "Ghi âm"}
+          title={recording ? "Dừng ghi âm" : "Ghi âm"}
+          disabled={
+            disabled ||
+            (busy && !recording) ||
+            (!recording && files.length >= 10)
+          }
+          onClick={() => (recording ? recorder.current?.stop() : void start())}
+          className={`${tool} ${recording ? "text-[var(--danger)]" : ""}`}
+        >
+          {recording ? <Square size={18} /> : <Mic size={19} />}
+        </button>
+        {recording ? (
+          <button
+            type="button"
+            aria-label="Hủy ghi âm"
+            title="Hủy ghi âm"
+            className={tool}
+            onClick={() => {
+              cancelled.current = true;
+              recorder.current?.stop();
+              setRecording(false);
+              processing(false);
+            }}
+          >
+            <X size={17} />
+          </button>
+        ) : null}
+        {busy || recording ? (
+          <span role="status" className="text-[11px] text-[var(--ink-muted)]">
+            {recording ? "Đang ghi âm…" : "Đang xử lý…"}
+          </span>
+        ) : null}
+      </div>
+    </>
   );
 }

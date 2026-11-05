@@ -131,15 +131,19 @@ pub async fn g3_reveal(
 #[tauri::command]
 pub async fn g3_pick_media(
     version: u8,
+    images_only: Option<bool>,
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<Vec<MediaFile>, AppError> {
     check_version(version)?;
     let paths = tauri::async_runtime::spawn_blocking(move || {
-        app.dialog()
-            .file()
-            .set_title("Chọn tệp gửi · tối đa 20 MB mỗi tệp")
-            .blocking_pick_files()
+        let dialog = app.dialog().file().set_title("Chọn tệp gửi");
+        let dialog = if images_only.unwrap_or(false) {
+            dialog.add_filter("Hình ảnh", &["jpg", "jpeg", "png", "webp", "gif"])
+        } else {
+            dialog
+        };
+        dialog.blocking_pick_files()
     })
     .await
     .map_err(|_| CoreError::Storage)?;
@@ -157,6 +161,44 @@ pub async fn g3_pick_media(
     }
     Ok(result)
 }
+fn blob_name(mime: &str, thumbnail: bool, encoded_len: usize) -> Result<&'static str, CoreError> {
+    let max_encoded = if mime == "image/gif" {
+        (crate::media_store::MAX_BYTES as usize).div_ceil(3) * 4
+    } else {
+        12 * 1024 * 1024
+    };
+    if encoded_len > max_encoded {
+        return Err(CoreError::Invalid);
+    }
+    match (mime, thumbnail) {
+        ("audio/mp4", false) => Ok("Tin-thoai.m4a"),
+        ("audio/webm", false) => Ok("Tin-thoai.webm"),
+        ("audio/ogg", false) => Ok("Tin-thoai.ogg"),
+        ("image/gif", false) => Ok("GIPHY.gif"),
+        ("image/jpeg", true) => Ok("Thumbnail.jpg"),
+        ("image/png", true) => Ok("Thumbnail.png"),
+        _ => Err(CoreError::Invalid),
+    }
+}
+
+#[cfg(test)]
+mod blob_tests {
+    use super::blob_name;
+
+    #[test]
+    fn accepts_gif_uploads_without_changing_audio_or_thumbnail_rules() {
+        let max = (crate::media_store::MAX_BYTES as usize).div_ceil(3) * 4;
+        assert_eq!(blob_name("image/gif", false, max).unwrap(), "GIPHY.gif");
+        assert!(blob_name("image/gif", false, max + 1).is_err());
+        assert!(blob_name("image/gif", true, 100).is_err());
+        assert!(blob_name("image/jpeg", false, 100).is_err());
+        assert!(blob_name("image/png", true, 100).is_ok());
+        assert!(blob_name("audio/webm", false, 100).is_ok());
+        assert!(blob_name("audio/webm", true, 100).is_err());
+        assert!(blob_name("text/html", false, 100).is_err());
+    }
+}
+
 #[tauri::command]
 pub fn g3_stage_blob(
     version: u8,
@@ -166,32 +208,13 @@ pub fn g3_stage_blob(
     state: tauri::State<'_, AppState>,
 ) -> Result<MediaFile, AppError> {
     check_version(version)?;
-    if data.len() > 12 * 1024 * 1024
-        || ![
-            "audio/mp4",
-            "audio/webm",
-            "audio/ogg",
-            "image/jpeg",
-            "image/png",
-        ]
-        .contains(&mime.as_str())
-        || thumbnail != mime.starts_with("image/")
-    {
-        return Err(CoreError::Invalid.into());
-    }
+    let name = blob_name(&mime, thumbnail, data.len())?;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(data)
         .map_err(|_| CoreError::Invalid)?;
     if thumbnail && bytes.len() > 512 * 1024 {
         return Err(CoreError::Invalid.into());
     }
-    let name = match mime.as_str() {
-        "audio/mp4" => "Tin-thoai.m4a",
-        "audio/webm" => "Tin-thoai.webm",
-        "audio/ogg" => "Tin-thoai.ogg",
-        "image/jpeg" => "Thumbnail.jpg",
-        _ => "Thumbnail.png",
-    };
     let mut db = state.db.lock().map_err(|_| CoreError::Storage)?;
     let store = db.media_store.clone().ok_or(CoreError::Storage)?;
     let mut file = store.stage(
@@ -205,13 +228,16 @@ pub fn g3_stage_blob(
         && (file.mime.contains("mp4") || file.mime.contains("webm") || file.mime.contains("ogg"))
     {
         file.kind = "audio".into();
-        file.mime = mime;
+        file.mime = mime.clone();
         db.connection.execute(
             "UPDATE media_files SET kind=?2,mime=?3 WHERE id=?1",
             rusqlite::params![file.id, file.kind, file.mime],
         )?;
     }
-    if thumbnail && file.kind != "image" || !thumbnail && file.kind != "audio" {
+    if (thumbnail && file.kind != "image")
+        || (!thumbnail && mime == "image/gif" && file.mime != "image/gif")
+        || (!thumbnail && mime != "image/gif" && file.kind != "audio")
+    {
         return Err(CoreError::Invalid.into());
     }
     Ok(file)

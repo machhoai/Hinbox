@@ -5,8 +5,10 @@ import json
 import sys
 from dataset import load_run,databases
 from inspect_transfer import unprotect,protect_json
-from correlate import correlate
+from correlate import correlate,append_anchor
 from decode import decode
+from archive_decode import archive_entry
+from mapped_plan import prepare_mapped
 
 root,key,entries,body=load_run(sys.argv[1])
 app=unprotect(root/'app-reference.dpapi')
@@ -23,6 +25,16 @@ announcement=unprotect(root/'announcement.dpapi')
 own_short=str(announcement['uid'])
 if announcement['public_key']!=key['publicKey'] or not own_short.isdigit():
     raise ValueError('TRANSFER_ACCOUNT_BINDING_FAILED')
+if '--mapped-all' in sys.argv[2:]:
+    identity=unprotect(root/'mobile-identity-map.dpapi')
+    messages,archive,excluded,media=prepare_mapped(rows,identity,key['ownId'],own_short,mapping)
+    dataset=hashlib.sha256((key['publicKey']+str(announcement['checksum_code'])+':mapped-v1').encode()).hexdigest()
+    plan={'version':3,'dataset':dataset,'accountSourceId':key['ownId'],'proofs':[],'messages':messages,'archiveMessages':archive}
+    (root/'import-plan.dpapi').write_text(protect_json(plan),encoding='utf8')
+    evidence={'source_rows':len(rows),'prepared_messages':len(messages),'mapped_threads':len({(m['kind'],m['threadId'])for m in messages}),
+              'mapped_users':len(identity['users']),'mapped_groups':len(identity['groups']),'archive_rows':len(archive),'excluded':excluded,'media':media,
+              'identity_method':identity['method'],'create_conversations':True,'imported':False}
+    (root/'mapping-evidence.json').write_text(json.dumps(evidence,indent=2),encoding='utf8');print(json.dumps(evidence));sys.exit(0)
 reference_index=defaultdict(list)
 for ref in app['messages']:
     reference_index[(ref['sourceId'],ref['sourceTime'],ref['kind'])].append(ref)
@@ -39,19 +51,23 @@ for row in rows:
     if row['MsgType']==0 and ref['body']!=row['MsgContent']:
         continue
     proof=proofs.setdefault((row['kind'],row['shortThread']),{'threadId':target,'kind':row['kind'],'anchors':[]})
-    if source not in [p['sourceId']for p in proof['anchors']]:
-        proof['anchors'].append({'sourceId':source,'sourceTime':row['TimeStamp'],'bodyHash':hashlib.sha256(ref['body'].encode('utf8')).hexdigest()})
+    append_anchor(proof['anchors'],{'sourceId':source,'sourceTime':row['TimeStamp'],'bodyHash':hashlib.sha256(ref['body'].encode('utf8')).hexdigest()})
     if ref.get('senderName') and ref['senderName']!='Bạn':
         labels[str(row['SenderId'])].add(ref['senderName'])
-messages=[];excluded=Counter();seen={};conflicts=set();media=Counter()
+messages=[];excluded=Counter();seen={};conflicts=set();media=Counter();archive=[]
+archive_all='--archive-unmatched' in sys.argv[2:]
 for row in rows:
     proof=proofs.get((row['kind'],row['shortThread']))
     if not proof or len(proof['anchors'])<2:
-        excluded['unmapped_conversation']+=1;continue
+        excluded['unmapped_conversation']+=1
+        if archive_all:archive.append(archive_entry(row,own_short))
+        continue
     try:
         content=decode(row)
     except ValueError as error:
-        excluded[str(error)]+=1;continue
+        excluded[str(error)]+=1
+        if archive_all:archive.append(archive_entry(row,own_short))
+        continue
     sender=str(row['SenderId'])
     if not sender.isdigit() or not 1<=len(sender)<=20:
         excluded['invalid_source_sender']+=1;continue
@@ -70,11 +86,14 @@ for row in rows:
 messages=[m for m in messages if (m['kind'],m['threadId'],m['sourceId'])not in conflicts]
 excluded['conflicting_source_id']+=len(conflicts)
 dataset=hashlib.sha256((key['publicKey']+str(announcement['checksum_code'])).encode()).hexdigest()
-plan={'version':1,'dataset':dataset,'accountSourceId':key['ownId'],'proofs':list(proofs.values()),'messages':messages}
+verified_proofs=[p for p in proofs.values()if len(p['anchors'])>=2]
+plan={'version':2 if archive_all else 1,'dataset':dataset,'accountSourceId':key['ownId'],'proofs':verified_proofs,'messages':messages}
+if archive_all:plan['archiveMessages']=archive
 (root/'import-plan.dpapi').write_text(protect_json(plan),encoding='utf8')
-evidence={'anchors':mapping['anchors'],'matched_existing_conversations':len(proofs),'prepared_messages':len(messages),
+evidence={'anchors':mapping['anchors'],'matched_existing_conversations':len(verified_proofs),'prepared_messages':len(messages),
  'thread_conflicts':mapping['thread_conflicts'],'excluded':dict(excluded),'media':dict(media),
  'sender_policy':'original account-scoped mobile ID; labels only from exact message matches; no name-based identity merge',
+ 'archive_rows':len(archive),'archive_threads':len({(a['message']['kind'],a['message']['threadId'])for a in archive}),
  'create_conversations':False,'imported':False}
 (root/'mapping-evidence.json').write_text(json.dumps(evidence,indent=2),encoding='utf8')
 print(json.dumps(evidence))

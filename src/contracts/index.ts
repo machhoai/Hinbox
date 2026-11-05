@@ -1,10 +1,34 @@
 import { z } from "zod";
+export const AvatarSchema = z
+  .object({
+    id: z.string().uuid().nullable(),
+    fileId: z.string().uuid().nullable(),
+    state: z.enum(["idle", "pending", "fetching", "ready", "unavailable"]),
+    reason: z
+      .enum([
+        "missing_metadata",
+        "no_photo",
+        "invalid_identity",
+        "invalid_url",
+        "metadata_failed",
+        "download_failed",
+        "rate_limited",
+        "invalid_image",
+        "disk_full",
+        "storage_failed",
+      ])
+      .nullable()
+      .optional(),
+  })
+  .strict();
 export const ConversationSchema = z
   .object({
     id: z.string(),
     platform: z.enum(["messenger", "zalo"]),
     title: z.string(),
     preview: z.string(),
+    previewSenderName: z.string().nullable().optional(),
+    previewSelfSent: z.boolean().nullable().optional(),
     updatedAt: z.number().int(),
     unread: z.number().int().nonnegative(),
     kind: z.enum(["user", "group"]),
@@ -127,6 +151,7 @@ export const ConnectionSchema = z
       "expired",
       "declined",
       "error",
+      "auth_required",
     ]),
     qr: z
       .string()
@@ -136,7 +161,7 @@ export const ConnectionSchema = z
     displayName: z.string().max(1024).nullable(),
     received: z.number().int().nonnegative(),
     hasSession: z.boolean(),
-    errorCode: z.enum(["connector_failed"]).nullable(),
+    errorCode: z.enum(["connector_failed", "browser_unavailable"]).nullable(),
     historyState: z
       .enum(["idle", "waiting", "loading", "ready", "partial", "empty"])
       .default("idle"),

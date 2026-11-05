@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { MobileHistorySync } from "./MobileHistorySync";
 import { isTauri } from "@tauri-apps/api/core";
 import { api, errorText } from "../api";
 import type { Connection } from "../contracts";
@@ -11,6 +12,7 @@ import {
 
 const labels = {
   idle: "Chưa kết nối",
+  auth_required: "Vui lòng đăng nhập Zalo để kết nối",
   connecting: "Đang kết nối…",
   qr: "Quét mã QR bằng Zalo trên điện thoại",
   scanned: "Xác nhận đăng nhập trên điện thoại",
@@ -30,13 +32,9 @@ export function ConnectionPanel({
   onError: (error: string) => void;
 }) {
   const [busy, setBusy] = useState(false);
-  const [syncRequested, setSyncRequested] = useState(false);
   const phase = connection?.phase ?? "idle";
   const connected = phase === "connected";
   const active = ["connecting", "qr", "scanned", "connected"].includes(phase);
-  const syncing =
-    connected &&
-    ["waiting", "loading"].includes(connection?.historyState ?? "idle");
   async function run(action: () => Promise<Connection | void>) {
     setBusy(true);
     try {
@@ -67,38 +65,7 @@ export function ConnectionPanel({
           />
         </div>
       ) : null}
-      {connected ? (
-        <div className="mb-3">
-          <button
-            disabled={busy || syncing}
-            onClick={() =>
-              void run(async () => {
-                await api.syncZalo();
-                setSyncRequested(true);
-              })
-            }
-            className={`${secondaryButton} w-full`}
-          >
-            {syncing ? "Đang đồng bộ…" : "Đồng bộ tin nhắn"}
-          </button>
-          {syncRequested ? (
-            <p
-              role="status"
-              className="mt-2 text-xs leading-5 text-[var(--ink-muted)]"
-            >
-              {syncing
-                ? "Đang đồng bộ tin nhắn…"
-                : connection?.historyState === "ready"
-                  ? "Đã hoàn tất lượt đồng bộ."
-                  : connection?.historyState === "empty"
-                    ? "Chưa nhận thêm tin nhắn."
-                    : connection?.historyState === "partial"
-                      ? "Đã đồng bộ một phần tin nhắn. Bạn có thể thử lại."
-                      : "Đã gửi yêu cầu đồng bộ."}
-            </p>
-          ) : null}
-        </div>
-      ) : null}
+      <MobileHistorySync enabled={!!connection?.hasSession} />
       <div className="flex flex-wrap gap-2">
         <button
           disabled={busy || !isTauri()}
@@ -113,7 +80,9 @@ export function ConnectionPanel({
               ? connected
                 ? "Ngắt kết nối"
                 : "Hủy đăng nhập"
-              : "Kết nối"}
+              : !connection?.hasSession || phase === "auth_required"
+                ? "Đăng nhập"
+                : "Kết nối lại"}
         </button>
         {connection?.hasSession ? (
           <button

@@ -18,7 +18,7 @@ export function PlatformFilters({
         <div
             role="group"
             aria-label="Lọc theo nền tảng"
-            className="mb-2 flex shrink-0 items-center gap-1.5 overflow-x-auto px-0.5 py-1.5"
+            className="mb-1 flex shrink-0 items-center gap-1.5 overflow-x-auto px-0.5 py-1.5"
         >
             {platforms.map((platform) => (
                 <button

@@ -4,7 +4,11 @@ import { createHash } from "node:crypto";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { validateInfo, stageTransfer } from "../../scripts/g35/staging.mjs";
+import {
+  validateInfo,
+  stageTransfer,
+  stageTransferWithRetry,
+} from "../../scripts/g35/staging.mjs";
 import { authenticatedTransferFetch } from "../../scripts/g35/download.mjs";
 const bytes = Buffer.from("synthetic encrypted transfer");
 const info = {
@@ -15,6 +19,59 @@ const info = {
   checksum_code: createHash("md5").update(bytes).digest("hex"),
   file_name: "../../escape",
 };
+test("a newly announced but temporarily unavailable download is retried without another phone request", async () => {
+  const root = await mkdtemp(join(tmpdir(), "g35-retry-"));
+  let calls = 0;
+  const waits = [];
+  try {
+    const result = await stageTransferWithRetry(
+      info,
+      "test",
+      async () => "sealed",
+      new AbortController().signal,
+      async () =>
+        ++calls === 1
+          ? new Response(null, { status: 404 })
+          : new Response(bytes),
+      root,
+      { wait: async (ms) => waits.push(ms) },
+    );
+    assert.equal(result.bytes, bytes.length);
+    assert.equal(calls, 2);
+    assert.deepEqual(waits, [1000]);
+    assert.equal((await readdir(root)).length, 1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+test("unsafe, corrupt and unauthorized transfers are never retried", async () => {
+  for (const [response, expected] of [
+    [new Response(null, { status: 403 }), "TRANSFER_DOWNLOAD_FAILED"],
+    [new Response(Buffer.alloc(bytes.length)), "TRANSFER_CHECKSUM_MISMATCH"],
+  ]) {
+    let calls = 0;
+    await assert.rejects(
+      stageTransferWithRetry(
+        info,
+        "test",
+        async () => "sealed",
+        new AbortController().signal,
+        async () => {
+          calls++;
+          return response;
+        },
+        undefined,
+        {
+          wait: async () => {
+            throw Error("Unexpected retry");
+          },
+        },
+      ),
+      new RegExp(expected),
+    );
+    assert.equal(calls, 1);
+  }
+});
 test("authenticated download confines the Web cookie to the exact transfer URL", async () => {
   const data = { ...info, url: "https://trans-bin.zaloapp.com/opaque" };
   let calls = 0;

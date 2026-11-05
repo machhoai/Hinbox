@@ -104,6 +104,7 @@ impl Vault {
         let encrypted = protect(&plain, true)?;
         atomic_write(&self.root, &path, &encrypted)
     }
+    #[cfg(test)]
     pub fn healthcheck(&self) -> Result<(), CoreError> {
         let plain = Zeroizing::new(vec![42_u8; 1024 * 1024]);
         let sealed = protect(&plain, true)?;

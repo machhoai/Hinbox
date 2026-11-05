@@ -48,6 +48,14 @@ import {
   archive,
   document,
   download,
+  ticket,
+  paw,
+  cafe,
+  car,
+  football,
+  bulb,
+  grid,
+  flag,
 } from "ionicons/icons";
 
 type IconProps = Omit<
@@ -132,3 +140,11 @@ export const DocumentText = icon(documentText, "document-text");
 export const Archive = icon(archive, "archive");
 export const Document = icon(document, "document");
 export const Download = icon(download, "download");
+export const Ticket = icon(ticket, "ticket");
+export const Paw = icon(paw, "paw");
+export const Cafe = icon(cafe, "cafe");
+export const Car = icon(car, "car");
+export const Football = icon(football, "football");
+export const Bulb = icon(bulb, "bulb");
+export const Grid = icon(grid, "grid");
+export const Flag = icon(flag, "flag");

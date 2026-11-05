@@ -1,0 +1,69 @@
+{
+  "date": "2026-11-05",
+  "device": "iPhone",
+  "identity": {
+    "method": "znoise-reverse-verified",
+    "mappedUsers": 788,
+    "mappedGroups": 86,
+    "missingIds": 0,
+    "namedProfiles": 781,
+    "namedGroups": 81,
+    "nameMatchingUsed": false,
+    "accountSelfVerified": true,
+    "responseOrderReversedAndChecked": true
+  },
+  "source": {
+    "rows": 124131,
+    "userThreads": 307,
+    "groupThreads": 86,
+    "threads": 393,
+    "descriptorIsFullTransfer": 0
+  },
+  "inbox": {
+    "matchedSourceRows": 124130,
+    "recalledNotReinserted": 1,
+    "newlyInserted": 120368,
+    "wrongSender": 0,
+    "wrongDirection": 0,
+    "wrongTime": 0,
+    "differentUneditedBody": 0,
+    "duplicateConversationKeys": 0,
+    "priorUnreadChanged": 0,
+    "allMessagesAtAudit": 124569,
+    "allConversationsAtAudit": 449,
+    "sqliteQuickCheck": "ok",
+    "foreignKeyErrors": 0,
+    "archiveRequiredForViewing": false
+  },
+  "freshAutomaticSync": {
+    "userConfirmedPhone": true,
+    "downloadBytes": 22453220,
+    "manualImportIntervention": false,
+    "completed": true,
+    "zaloRemainedConnected": true,
+    "newlyInsertedOnRepeat": 0,
+    "duplicates": 124130,
+    "recalledExcluded": 1
+  },
+  "ui": {
+    "mainInboxDirectAndGroup": true,
+    "latestPageSize": 100,
+    "olderPageSize": 100,
+    "namedSenderRowsInEachSample": 100,
+    "syncActions": 1,
+    "technicalCountersVisible": false,
+    "manualImportActions": 0,
+    "userConfirmedOldMessagesCorrectPersonAndGroup": true
+  },
+  "scope": "all records in the received export, with existing recall respected; not a claim that the provider exported every historical phone record or all media bytes",
+  "historyIdentityGate": "passed-for-received-export",
+  "fullPlatformParity": "not-passed",
+  "checks": {
+    "pnpmCheck": "passed",
+    "pnpmG35Check": "passed",
+    "rustLibraryTests": 43,
+    "uiTests": 63,
+    "g35NodeTests": 17,
+    "g35PythonTests": 13
+  }
+}

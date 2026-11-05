@@ -124,7 +124,7 @@ impl Database {
         tx.execute("INSERT INTO conversation_reads VALUES(?1,?2,?3) ON CONFLICT(conversation_id) DO UPDATE SET source_time=excluded.source_time,message_id=excluded.message_id WHERE (excluded.source_time,excluded.message_id)>(source_time,message_id)",params![cid,stamp,mid])?;
         tx.execute("UPDATE messages SET local_read=1 WHERE conversation_id=?1 AND (source_time,id)<=(?2,?3)",params![cid,stamp,mid])?;
         tx.execute("UPDATE conversations SET unread=(SELECT count(*) FROM messages WHERE conversation_id=?1 AND self_sent=0 AND local_read=0) WHERE id=?1",[cid])?;
-        let target:Option<String>=tx.query_row("SELECT id FROM messages WHERE conversation_id=?1 AND self_sent=0 AND fixture=0 AND recalled=0 AND (source_time,id)<=(?2,?3) ORDER BY source_time DESC,id DESC LIMIT 1",params![cid,stamp,mid],|r|r.get(0)).optional()?;
+        let target:Option<String>=tx.query_row("SELECT id FROM messages WHERE conversation_id=?1 AND self_sent=0 AND fixture=0 AND recalled=0 AND (source_time,id)<=(?2,?3) AND EXISTS(SELECT 1 FROM message_contexts x WHERE x.message_id=messages.id) ORDER BY source_time DESC,id DESC LIMIT 1",params![cid,stamp,mid],|r|r.get(0)).optional()?;
         tx.commit()?;
         let Some(target) = target else {
             return Ok(None);
@@ -163,7 +163,7 @@ impl Database {
         if self.operation_scope(cid).is_err() {
             return Ok(0);
         }
-        let mut query=self.connection.prepare("SELECT a.id FROM attachments a JOIN messages m ON m.id=a.message_id WHERE m.conversation_id=?1 AND m.id IN (SELECT value FROM json_each(?2)) AND a.kind IN ('image','video','audio','sticker') AND a.state='pending' AND m.recalled=0 ORDER BY m.source_time DESC,m.id DESC LIMIT 1000")?;
+        let mut query=self.connection.prepare("SELECT a.id FROM attachments a JOIN messages m ON m.id=a.message_id WHERE m.conversation_id=?1 AND m.id IN (SELECT value FROM json_each(?2)) AND (a.kind IN ('image','video','audio','sticker') OR (a.kind='file' AND lower(a.filename) LIKE '%.bin')) AND a.state='pending' AND m.recalled=0 ORDER BY m.source_time DESC,m.id DESC LIMIT 1000")?;
         let ids = query
             .query_map(
                 params![

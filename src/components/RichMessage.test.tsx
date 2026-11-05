@@ -41,6 +41,33 @@ const capabilities = {
 };
 afterEach(cleanup);
 describe("rich message interactions", () => {
+  it("renders a text heart as a color emoji while preserving its reaction identity", async () => {
+    const action = vi.fn().mockResolvedValue(undefined);
+    render(
+      <RichMessage
+        message={{
+          ...message,
+          rich: {
+            ...message.rich!,
+            reactions: [
+              { emoji: "❤", count: 1, mine: true, people: ["Heart sender"] },
+            ],
+          },
+        }}
+        capabilities={capabilities}
+        onAction={action}
+        onError={vi.fn()}
+        onQuote={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("img", { name: "❤" })).toHaveStyle({
+      backgroundSize: "63.9375em 63.9375em",
+    });
+    fireEvent.click(screen.getByTitle("Heart sender"));
+    await waitFor(() =>
+      expect(action).toHaveBeenCalledWith("reaction", "m", ""),
+    );
+  });
   it("shows media actions in the context menu and keeps the attachment card compact", () => {
     const file = {
       id: crypto.randomUUID(),
@@ -184,8 +211,11 @@ describe("rich message interactions", () => {
     fireEvent.click(
       screen.getByRole("menuitem", { name: "Chọn cảm xúc khác" }),
     );
+    fireEvent.change(screen.getByRole("textbox", { name: "Tìm emoji" }), {
+      target: { value: "👏" },
+    });
     expect(
-      screen.getByRole("menuitemcheckbox", { name: "Thả 👏" }),
+      screen.getByRole("menuitem", { name: "Thả 👏" }),
     ).toBeInTheDocument();
   });
   it("requires confirmation before recall and hides unavailable edit", async () => {

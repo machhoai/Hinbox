@@ -1,0 +1,84 @@
+{
+  "date": "2026-11-05",
+  "schemaVersion": 9,
+  "backupSchema": 8,
+  "quickCheck": "ok",
+  "foreignKeyErrors": 0,
+  "beforeMessages": 124684,
+  "beforeConversations": 449,
+  "missingPriorMessages": 0,
+  "missingPriorConversations": 0,
+  "imageCache": [
+    {
+      "platform": "messenger",
+      "kind": "group",
+      "state": "idle",
+      "count": 2
+    },
+    {
+      "platform": "messenger",
+      "kind": "user",
+      "state": "idle",
+      "count": 10
+    },
+    {
+      "platform": "zalo",
+      "kind": "group",
+      "state": "ready",
+      "count": 4
+    },
+    {
+      "platform": "zalo",
+      "kind": "group",
+      "state": "unavailable",
+      "count": 10
+    },
+    {
+      "platform": "zalo",
+      "kind": "user",
+      "state": "ready",
+      "count": 20
+    }
+  ],
+  "nativeRoundtrip": {
+    "cases": 8,
+    "decoded": 8,
+    "platforms": [
+      "zalo",
+      "messenger"
+    ],
+    "conversationKinds": [
+      "user",
+      "group"
+    ],
+    "roles": [
+      "conversation",
+      "sender"
+    ]
+  },
+  "restart": {
+    "cachedBefore": 29,
+    "sameFilesAtStartup": 29
+  },
+  "visualReview": {
+    "light": true,
+    "dark": true,
+    "screenshotsCommitted": false
+  },
+  "tests": {
+    "ui": 72,
+    "g0": 12,
+    "g2": 16,
+    "g3": 15,
+    "g35Node": 17,
+    "g35Python": 13,
+    "rust": 50,
+    "messengerGo": "passed",
+    "clippy": "passed"
+  },
+  "limitations": [
+    "No live profile changes were made for testing.",
+    "Historical groups or profiles without available picture metadata use initials.",
+    "Zalo user picture refresh relies on periodic reads; group and Messenger metadata events also invalidate cache."
+  ]
+}

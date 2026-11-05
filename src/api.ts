@@ -4,7 +4,6 @@ import {
   SnapshotSchema,
   ConversationPageSchema,
   MessageSchema,
-  DiagnosticsSchema,
   ConnectionSchema,
   OutboxSchema,
 } from "./contracts";
@@ -126,14 +125,24 @@ export const api = {
       conversationNext: next,
     };
   },
-  async fixture() {
-    requireDesktop();
-    return SnapshotSchema.parse(await invoke("load_fixture", { version: 1 }));
-  },
   async messages(conversationId: string) {
     return z
       .array(MessageSchema)
       .parse(await invoke("get_messages", { version: 1, conversationId }));
+  },
+  async sharedMediaPage(
+    conversationId: string,
+    kind: string,
+    before: string | null = null,
+  ) {
+    return z.array(MessageSchema).parse(
+      await invoke("get_shared_media_page", {
+        version: 1,
+        conversationId,
+        kind,
+        before,
+      }),
+    );
   },
   async draft(conversationId: string) {
     await draftWrites.get(conversationId)?.catch(() => {});
@@ -169,12 +178,6 @@ export const api = {
       if (draftWrites.get(conversationId) === pending)
         draftWrites.delete(conversationId);
     }
-  },
-  async diagnostics() {
-    requireDesktop();
-    return DiagnosticsSchema.parse(
-      await invoke("run_diagnostics", { version: 1 }),
-    );
   },
 };
 export function errorText(error: unknown) {

@@ -10,6 +10,7 @@ import {
   CloudDownload,
 } from "../icons";
 import { errorText } from "../api";
+import { EmojiText } from "./Emoji";
 type Attachment = NonNullable<Message["rich"]>["attachments"][number];
 const button =
   "inline-flex min-h-9 items-center gap-2 rounded-lg bg-[var(--selected)] px-3 text-xs text-[var(--ink)] hover:bg-[var(--brand-soft)] disabled:opacity-50";
@@ -17,10 +18,12 @@ export function AttachmentCard({
   file,
   download,
   compact = false,
+  inheritBubbleRadius = false,
 }: {
   file: Attachment;
   download: () => Promise<void>;
   compact?: boolean;
+  inheritBubbleRadius?: boolean;
 }) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
@@ -62,7 +65,7 @@ export function AttachmentCard({
   return (
     <div
       data-attachment-id={file.id}
-      className="overflow-hidden rounded-xl bg-[var(--surface)] p-2 text-[var(--ink)]"
+      className={`max-w-full overflow-hidden ${inheritBubbleRadius ? "rounded-[inherit]" : "rounded-xl"} text-[var(--ink)] ${compact && !isFile ? "" : "bg-[var(--surface)] p-2"}`}
     >
       {isFile ? (
         <div className="flex items-center gap-3">
@@ -73,7 +76,9 @@ export function AttachmentCard({
             </span>
           </span>
           <div className="min-w-40">
-            <p className="break-all text-xs font-medium">{file.name}</p>
+            <p className="break-all text-xs font-medium">
+              <EmojiText text={file.name} />
+            </p>
             <p className="mt-1 text-[11px] text-[var(--ink-muted)]">
               {file.size !== null
                 ? `${(file.size / 1024).toFixed(0)} KB`
@@ -94,10 +99,10 @@ export function AttachmentCard({
                     ) as HTMLDialogElement
                   )?.showModal();
                 }}
-                className="block w-full"
+                className="block w-full rounded-[inherit]"
               >
                 <img
-                  className="max-h-80 w-full rounded-lg object-contain"
+                  className={`max-h-80 w-full object-contain ${inheritBubbleRadius ? "rounded-[inherit]" : "rounded-lg"}`}
                   src={mediaURL(file.fileId)}
                   alt={file.name}
                   loading="eager"
@@ -123,7 +128,7 @@ export function AttachmentCard({
           ) : null}
           {file.kind === "video" ? (
             <video
-              className="max-h-80 w-full rounded-lg"
+              className={`max-h-80 w-full ${inheritBubbleRadius ? "rounded-[inherit]" : "rounded-lg"}`}
               src={mediaURL(file.fileId)}
               controls
               preload="auto"
@@ -145,7 +150,7 @@ export function AttachmentCard({
       ) : (
         <div
           role="status"
-          className="grid min-h-20 min-w-40 place-items-center gap-2 rounded-lg bg-[var(--brand-soft)] p-4 text-xs text-[var(--ink-muted)]"
+          className={`grid min-h-20 min-w-40 place-items-center gap-2 ${inheritBubbleRadius ? "rounded-[inherit]" : "rounded-lg"} bg-[var(--brand-soft)] p-4 text-xs text-[var(--ink-muted)]`}
         >
           <CloudDownload size={22} />
           {file.state === "failed"

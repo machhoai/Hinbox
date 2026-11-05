@@ -13,8 +13,12 @@ const calls = vi.hoisted(() => ({
   connectZalo: vi.fn(),
   disconnectZalo: vi.fn(),
   syncZalo: vi.fn(),
+  status: vi.fn(),
+  start: vi.fn(),
+  cancel: vi.fn(),
 }));
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true }));
+vi.mock("../mobile-sync-api", () => ({ mobileSyncApi: calls }));
 vi.mock("../api", () => ({
   api: calls,
   errorText: () => "Lỗi kết nối đã được lọc",
@@ -30,7 +34,15 @@ const idle: Connection = {
   errorCode: null,
   historyState: "idle",
 };
-beforeEach(() => vi.resetAllMocks());
+beforeEach(() => {
+  vi.resetAllMocks();
+  calls.status.mockResolvedValue({
+    phase: "idle",
+    bytes: 0,
+    processed: 0,
+    preview: null,
+  });
+});
 afterEach(cleanup);
 it("shows a local QR only after explicit connect and clears it on cancellation", async () => {
   const qr = {
@@ -52,7 +64,7 @@ it("shows a local QR only after explicit connect and clears it on cancellation",
   }
   render(<Example />);
   expect(calls.connectZalo).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole("button", { name: "Kết nối" }));
+  fireEvent.click(screen.getByRole("button", { name: "Đăng nhập" }));
   expect(
     await screen.findByRole("img", { name: "Mã QR đăng nhập Zalo" }),
   ).toHaveAttribute("src", qr.qr);
@@ -65,7 +77,12 @@ it("shows a local QR only after explicit connect and clears it on cancellation",
   expect(calls.disconnectZalo).toHaveBeenCalledOnce();
 });
 it("shows account actions and sends an explicit sync request", async () => {
-  calls.syncZalo.mockResolvedValue(undefined);
+  calls.start.mockResolvedValue({
+    phase: "waiting_phone",
+    bytes: 0,
+    processed: 0,
+    preview: null,
+  });
   const onChange = vi.fn();
   render(
     <ConnectionPanel
@@ -83,7 +100,7 @@ it("shows account actions and sends an explicit sync request", async () => {
   expect(screen.getByText("Synthetic account")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Ngắt kết nối" })).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: "Đồng bộ tin nhắn" }));
-  await waitFor(() => expect(calls.syncZalo).toHaveBeenCalledOnce());
+  await waitFor(() => expect(calls.start).toHaveBeenCalledOnce());
   expect(onChange).not.toHaveBeenCalled();
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "Đăng xuất" })).toBeEnabled(),
@@ -94,29 +111,24 @@ it("shows account actions and sends an explicit sync request", async () => {
     screen.queryByText(/DPAPI|pnpm desktop|Socket|App chỉ lấy/),
   ).not.toBeInTheDocument();
 });
-it("prevents repeated sync while history is loading and reports failures", async () => {
-  const onError = vi.fn();
-  const view = render(
+it("keeps only the phone sync flow instead of the listener catch-up action", async () => {
+  render(
     <ConnectionPanel
-      connection={{ ...idle, phase: "connected", historyState: "loading" }}
+      connection={{
+        ...idle,
+        phase: "connected",
+        hasSession: true,
+        historyState: "loading",
+      }}
       onChange={vi.fn()}
-      onError={onError}
+      onError={vi.fn()}
     />,
-  );
-  expect(screen.getByRole("button", { name: "Đang đồng bộ…" })).toBeDisabled();
-  view.rerender(
-    <ConnectionPanel
-      connection={{ ...idle, phase: "connected", historyState: "ready" }}
-      onChange={vi.fn()}
-      onError={onError}
-    />,
-  );
-  calls.syncZalo.mockRejectedValue(new Error("fail"));
-  fireEvent.click(screen.getByRole("button", { name: "Đồng bộ tin nhắn" }));
-  await waitFor(() =>
-    expect(onError).toHaveBeenCalledWith("Lỗi kết nối đã được lọc"),
   );
   expect(
-    screen.getByRole("button", { name: "Đồng bộ tin nhắn" }),
-  ).toBeEnabled();
+    screen.getAllByRole("button", { name: "Đồng bộ tin nhắn" }),
+  ).toHaveLength(1);
+  expect(calls.syncZalo).not.toHaveBeenCalled();
+  expect(
+    screen.queryByRole("button", { name: "Đồng bộ từ điện thoại" }),
+  ).not.toBeInTheDocument();
 });

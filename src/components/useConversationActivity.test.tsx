@@ -119,10 +119,18 @@ it("only marks read while foreground and prepares playable media without downloa
     id: "file",
     rich: { ...image.rich!, attachments: [attachment("file")] },
   } as Message;
+  const binary = {
+    ...file,
+    id: "binary",
+    rich: {
+      ...file.rich!,
+      attachments: [{ ...attachment("file"), name: "[Hình ảnh].BIN" }],
+    },
+  } as Message;
   renderHook(() =>
     useConversationActivity({
       conversationId: "chat",
-      messages: [image, file],
+      messages: [image, file, binary],
       ready: true,
       enabled: true,
       query: "",
@@ -130,10 +138,12 @@ it("only marks read while foreground and prepares playable media without downloa
     }),
   );
   await waitFor(() =>
-    expect(calls.prepare).toHaveBeenCalledWith("chat", ["image"]),
+    expect(calls.prepare).toHaveBeenCalledWith("chat", ["image", "binary"]),
   );
   expect(calls.read).not.toHaveBeenCalled();
   vi.mocked(document.hasFocus).mockReturnValue(true);
   act(() => window.dispatchEvent(new Event("focus")));
-  await waitFor(() => expect(calls.read).toHaveBeenCalledWith("chat", "file"));
+  await waitFor(() =>
+    expect(calls.read).toHaveBeenCalledWith("chat", "binary"),
+  );
 });

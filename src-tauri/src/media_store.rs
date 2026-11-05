@@ -77,6 +77,41 @@ pub fn detect(bytes: &[u8], name: &str) -> (String, String) {
     };
     (mime, kind.into())
 }
+pub fn detected_name(name: &str, mime: &str) -> String {
+    let extension = match mime {
+        "image/png" => "png",
+        "image/jpeg" => "jpg",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        "video/mp4" => "mp4",
+        "audio/mp4" => "m4a",
+        "video/webm" | "audio/webm" => "webm",
+        "audio/ogg" => "ogg",
+        "audio/mpeg" => "mp3",
+        "application/pdf" => "pdf",
+        _ => "bin",
+    };
+    let safe = safe_name(name);
+    let path = Path::new(&safe);
+    let current = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let known_image = ["image/png", "image/jpeg", "image/webp", "image/gif"].contains(&mime);
+    if current.is_empty() {
+        return format!("{safe}.{extension}");
+    }
+    if (current == "bin" && extension != "bin")
+        || (known_image && current != extension && !(current == "jpeg" && extension == "jpg"))
+    {
+        return path
+            .with_extension(extension)
+            .to_string_lossy()
+            .into_owned();
+    }
+    safe
+}
 impl MediaStore {
     pub fn free_bytes(&self) -> Option<u64> {
         #[cfg(windows)]
@@ -203,6 +238,7 @@ impl MediaStore {
         }
         let mut bytes = Vec::new();
         opened.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
+        let bytes = crate::image_decode::browser_image(&bytes)?;
         let hash: String =
             db.connection
                 .query_row("SELECT sha256 FROM media_files WHERE id=?1", [id], |r| {
@@ -251,22 +287,7 @@ impl MediaStore {
                 _ => {}
             }
         }
-        if std::path::Path::new(&name).extension().is_none() {
-            let extension = match mime.as_str() {
-                "image/png" => "png",
-                "image/jpeg" => "jpg",
-                "image/webp" => "webp",
-                "image/gif" => "gif",
-                "video/mp4" => "mp4",
-                "audio/mp4" => "m4a",
-                "video/webm" | "audio/webm" => "webm",
-                "audio/ogg" => "ogg",
-                "audio/mpeg" => "mp3",
-                "application/pdf" => "pdf",
-                _ => "bin",
-            };
-            name = format!("{name}.{extension}");
-        }
+        name = detected_name(&name, &mime);
         let mut file = self.stage(db, &name, &bytes, "cache")?;
         file.mime = mime;
         file.kind = kind;
@@ -341,7 +362,7 @@ impl MediaStore {
         id: &str,
         range: Option<&str>,
     ) -> Result<tauri::http::Response<Vec<u8>>, CoreError> {
-        let allowed:bool=db.connection.query_row("SELECT EXISTS(SELECT 1 FROM media_files f WHERE f.id=?1 AND (f.purpose IN ('upload','thumbnail') OR EXISTS(SELECT 1 FROM attachments a WHERE a.cache_key=f.id AND a.state='ready')))",[id],|r|r.get(0))?;
+        let allowed:bool=db.connection.query_row("SELECT EXISTS(SELECT 1 FROM media_files f WHERE f.id=?1 AND (f.purpose IN ('upload','thumbnail') OR EXISTS(SELECT 1 FROM attachments a WHERE a.cache_key=f.id AND a.state='ready') OR EXISTS(SELECT 1 FROM avatar_cache a WHERE a.file_id=f.id)))",[id],|r|r.get(0))?;
         if !allowed {
             return Err(CoreError::Invalid);
         }
@@ -385,6 +406,43 @@ pub fn unix_seconds() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64
+}
+#[cfg(debug_assertions)]
+pub fn binary_diagnostics(db: &Database) {
+    let result = (|| -> Result<Vec<serde_json::Value>, CoreError> {
+        let Some(store) = &db.media_store else {
+            return Ok(vec![]);
+        };
+        let mut query=db.connection.prepare("SELECT a.kind,a.mime,a.state,a.cache_key,m.content_type FROM attachments a JOIN messages m ON m.id=a.message_id JOIN conversations c ON c.id=m.conversation_id JOIN accounts p ON p.id=c.account_id WHERE p.platform='zalo' AND lower(a.filename) LIKE '%.bin' LIMIT 30")?;
+        let rows = query
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get::<_, String>(4)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows.into_iter().map(|(kind,mime,state,id,content)|{
+            let mut header=[0u8;4096];
+            let n=id.and_then(|id|store.path(&id).ok()).and_then(|p|fs::File::open(p).ok()).and_then(|mut f|f.read(&mut header).ok()).unwrap_or(0);
+            let detected=if n>0 {Some(detect(&header[..n],"data.bin").0)}else{None};
+            let format=if n>=12 && &header[4..8]==b"ftyp" {match &header[8..12]{b"avif"|b"avis"=>"avif",b"heic"|b"heix"|b"mif1"=>"heif",_=>"iso_media"}}else if n>0&&header[0]==b'<'{"markup"}else{"other"};
+            serde_json::json!({"kind":kind,"mime":mime,"state":state,"messageKind":content,"detectedMime":detected,"format":format,"cached":n>0})
+        }).collect())
+    })();
+    let value = match result {
+        Ok(rows) => {
+            serde_json::json!({"pid":std::process::id(),"storageError":false,"samples":rows})
+        }
+        Err(_) => serde_json::json!({"pid":std::process::id(),"storageError":true}),
+    };
+    let _ = fs::write(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../.g2/binary-media-runtime.json"),
+        value.to_string(),
+    );
 }
 fn parse_range(range: Option<&str>, size: u64) -> Result<(u64, u64, bool), CoreError> {
     if size == 0 {

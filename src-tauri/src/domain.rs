@@ -22,6 +22,10 @@ pub struct Conversation {
     pub platform: Platform,
     pub title: String,
     pub preview: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview_sender_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview_self_sent: Option<bool>,
     pub updated_at: i64,
     pub unread: i64,
     pub kind: String,

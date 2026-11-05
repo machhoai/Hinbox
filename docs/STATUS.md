@@ -1,5 +1,52 @@
 # Tiến độ UnifiedInbox
 
+## Chốt thay đổi ngày 05/11/2026
+
+Bản chốt này tổng hợp toàn bộ thay đổi ứng dụng, connector, importer, migration, tài nguyên và kiểm thử đang có sau commit `da919cb`. Các kết quả cũ bên dưới là snapshot theo ngày, không thay thế trạng thái nghiệm thu mới nhất.
+
+| Phần việc | Đã thực hiện | Còn chờ xác minh / giới hạn |
+|---|---|---|
+| Đồng bộ lịch sử Zalo iPhone | Giải định danh user/group qua API, nhập vào inbox chính, tạo hội thoại mới khi không trùng, dedup, giữ hướng tin/người gửi; luồng một nút gửi yêu cầu → xác nhận điện thoại → tải/nhập; sửa đường dẫn khi chạy `pnpm desktop`, timeout và lỗi giao diện | Người dùng đã xác nhận thấy tin cũ đúng người/nhóm. Chưa chứng minh bản export chứa mọi tin từng có; media bytes và nội dung riêng vẫn có giới hạn. Xem [G3.5](G3.5.md), [IDENTITY](g35/IDENTITY.md), [SYNC-CWD](g35/SYNC-CWD.md) |
+| Phiên tài khoản | Tự nối lại Messenger/Zalo lúc mở app và sau lỗi tạm thời; yêu cầu đăng nhập khi mất/hỏng phiên; Messenger dùng browser mặc định, giữ cookie trong hồ sơ riêng | Chrome đã kiểm tra; đăng nhập thật trên các browser khác và ổn định dài hạn chưa phủ hết. Xem [ACCOUNT-LIFECYCLE](g2/ACCOUNT-LIFECYCLE.md) |
+| Avatar và dữ liệu thật | Avatar hội thoại/người gửi hai nền tảng, cache theo namespace, fallback/retry có giới hạn; migration 9–11; bỏ giao diện/dữ liệu mẫu, RPC nạp mẫu và fixture khỏi bundle | Một số hồ sơ/nhóm không trả ảnh; đổi/gỡ avatar và URL hết hạn còn ca live. Fixture chỉ còn trong kiểm thử. Xem [AVATARS](g35/AVATARS.md) |
+| Ảnh `.bin` Zalo | Nhận diện JPEG XL bằng nội dung, giải mã PNG cục bộ, tải tự động khi xem chat; sửa cache giữ bản gốc; cache mất tệp được đưa về chờ tải | Đã kiểm tra native, còn xác nhận trực quan từ người dùng. Có giới hạn kích thước giải mã/tệp, JPEG XL động lấy khung đầu. Xem [BIN-IMAGES](g35/BIN-IMAGES.md) |
+| Lịch sử Messenger | Tự tải nền về mốc một tháng sau PIN hoặc khôi phục phiên lịch sử; phân trang web/mã hóa, chống cursor đứng yên; tách thumbnail nhúng quá lớn khỏi descriptor tải để tránh ngắt connector | Bản mới đã nạp, lượt tải nền đã bắt đầu; chưa nghiệm thu đủ một tháng trên tài khoản thật. Chỉ lấy được phần Meta cung cấp và các hội thoại đã khám phá. Xem [MONTH-HISTORY](g2/MONTH-HISTORY.md) |
+| Thư viện media | Ảnh/video/âm thanh/sticker dạng grid, tệp dạng list; bỏ tên/trạng thái ở ô grid và bỏ tổng số lượng; phân trang riêng theo loại, cuộn lấy thêm, dedup, loading/retry, làm mới thumbnail, mở xem media trực tiếp | Cuộn lấy thêm từ kho local đã đồng bộ; không tự vượt giới hạn lịch sử máy chủ. Không còn giới hạn tìm media trong 100 tin gần nhất |
+| Emoji/GIF | Bộ chọn emoji có tìm kiếm, nhóm, gần đây và chọn màu da; render emoji trong chat; bộ chọn GIPHY có preview, hủy, tải GIF gốc và staging; nhận GIF Zalo; nhận diện reaction keycap/chuỗi Unicode Messenger | GIPHY cần API key người dùng; gửi/nhận GIF thật chưa phủ hết. Artwork Apple có điều kiện giấy phép riêng, chưa chốt quyền phân phối thương mại. Xem [EMOJI](EMOJI.md), [GIF](GIF.md) |
+| Composer và trình bày chat | Nháp tự lưu; Enter gửi, Ctrl+Enter xuống dòng, không gửi khi IME composition; input tự tăng chiều cao; media/ghi âm/GIF/sticker có khay xem trước, nút gửi chung; giữ phần còn lại khi queue lỗi và nháp gõ trong lúc gửi; nhãn ngày, preview nhóm có tên người gửi/“Bạn” | Các hành vi mới đã có kiểm thử; không thay nghiệm thu live media trước đó bằng mock. Xem [COMPOSER](COMPOSER.md) |
+
+Kiểm tra trước khi chốt Git được chạy lại cho trạng thái hiện tại; kết quả ghi trong mục bên dưới. Không đưa cookie, PIN, database/cache người dùng, bản export iPhone hoặc log riêng trong `.g0/.g2/.g35` lên remote. Không gửi thêm tin/reaction để thực hiện lượt chốt này.
+
+### Kiểm tra bản chốt 05/11
+
+- `pnpm check`: lint, TypeScript/build, 98 UI tests (26 files), 12 G0, 16 G2 và 18 G3 đều đạt. Build còn cảnh báo kích thước chunk do tài nguyên emoji/UI; chưa có installer.
+- Rust: 59 tests đạt, `cargo clippy --all-targets -- -D warnings` đạt.
+- Connector Go: `go test ./...` đạt; binary Messenger đã được build và nạp ở lượt triển khai, artifact build không đưa lên Git.
+- G3.5: 18 Node tests và 13 Python tests đạt, gồm đường dẫn cwd, listener dùng chung, mapping/Unicode và vòng đời transfer.
+- `git diff --check` đạt; rà soát 152 tệp thay đổi hiện hữu trước khi bổ sung bản tổng hợp không phát hiện mẫu credential hoặc tệp dữ liệu riêng; các thư mục runtime/cache/build vẫn bị ignore.
+
+### Trạng thái nghiệm thu
+
+G0–G2 giữ cổng cơ bản đã đạt, G3 giữ cổng media cơ bản. G3.5 đã đạt lịch sử/định danh trong phạm vi bản iPhone nhận được, vẫn giữ các ngoại lệ còn thiếu; không nâng thành tương đương toàn bộ Zalo chính chủ. Một số hạng mục emoji/GIF/composer của G4 đã triển khai sớm, chưa coi toàn bộ G4 hoàn thành. Lịch sử Messenger một tháng và các bổ sung giao diện mới chưa có xác nhận live đầy đủ từ người dùng.
+
+**05/11 — lịch sử Messenger/thư viện media:** đã triển khai tải nền về mốc một tháng sau khôi phục PIN/phiên lịch sử; phân trang web/mã hóa, không giới hạn 20 tin/50 hội thoại trong lượt này. Thông tin chat bỏ số lượng, có truy vấn media riêng, cuộn tải tiếp và xem media trực tiếp. Đã sửa lỗi native từ chối descriptor ảnh lịch sử có thumbnail nhúng quá lớn; connector mới đã nạp và bắt đầu tải nền. `pnpm check` đạt (98 UI), 59 Rust tests/Clippy và Go tests/build đạt; các phần bổ sung được build/test lại riêng. Chờ đối chiếu lịch sử một tháng trên tài khoản thật. Xem [chi tiết](g2/MONTH-HISTORY.md).
+
+**05/11 — ảnh Zalo `.bin`:** xác định ảnh thực tế là JPEG XL; đã bổ sung giải mã PNG cục bộ, tự tải `.bin` khi xem hội thoại và sửa ảnh đã cache. Một lượt native chuyển được 32 tệp; lượt sau không còn ảnh JPEG XL trong mẫu `.bin` Zalo, chỉ còn âm thanh. Cache mất tệp được đưa về chờ tải; lượt native cuối hoàn tất không lỗi. Chưa có xác nhận trực quan của người dùng. `pnpm check`, Rust tests và Clippy đạt. Xem [chi tiết](g35/BIN-IMAGES.md).
+
+**05/11 — sửa đồng bộ bản pnpm desktop:** đã cố định đường dẫn job theo module/gốc dự án, tách bước gửi yêu cầu/chờ iPhone và giới hạn chờ chuẩn bị. Người dùng đã nhận và xác nhận trên iPhone; lượt thật tải 22.455.076 byte, xử lý 124.143 bản ghi và native báo complete, không lỗi. Avatar bổ sung URL dự phòng/metadata không đổi, retry có giới hạn và tooltip lý do; nhóm không trả ảnh hoặc ảnh không đọc được vẫn fallback. Schema 11; xem [báo cáo và evidence](g35/SYNC-CWD.md).
+
+**05/11 — bỏ dữ liệu mẫu khỏi sản phẩm:** đã gỡ chế độ xem mẫu/nút nạp mẫu, tin/media/thành viên/avatar minh họa và kiểm tra connector giả khỏi giao diện; bỏ RPC nạp mẫu và tài nguyên fixture khỏi bundle. Schema 10 chỉ xóa bản ghi có cờ fixture, giữ dữ liệu thật kể cả tên/nội dung có chữ “mẫu” hoặc “test”. Trên máy hiện tại đã sao lưu trước khi dọn 2 tài khoản/3 hội thoại/3 tin mẫu; đối chiếu sau nâng cấp xem [evidence](g35/no-demo-evidence.json). Fixture tự động chỉ giữ trong bộ kiểm thử. `pnpm check` đạt (81 UI cùng G0/G2/G3), 52 Rust tests/Clippy đạt; kiểm thử App 10 ca được chạy lại sau dọn ghim mẫu.
+
+**05/11 — avatar G3.5:** đã hiển thị ảnh thật hội thoại/người gửi Zalo/Messenger, cache có namespace, chỉ tải khi xem và fallback. Native tám mẫu cá nhân/nhóm × conversation/sender × hai nền tảng mở được; 29/29 ảnh cache giữ qua restart. Schema 9 không mất message/hội thoại cũ, SQLite/khóa ngoại đạt. Kiểm thử: 72 UI, 50 Rust/Clippy, Go tests/build, G0/G2/G3 và G3.5 đạt. Còn nghiệm thu live đổi/gỡ ảnh và URL hết hạn; xem [báo cáo](g35/AVATARS.md). Không đánh dấu tổng G3.5 hoàn tất.
+
+**05/11 — tự kết nối tài khoản:** đã sửa startup tự khôi phục phiên Messenger/Zalo, bỏ ngưỡng dừng sau 5 lỗi tạm thời, yêu cầu đăng nhập khi thiếu/hỏng/bị từ chối phiên. Messenger dùng trình duyệt HTTPS mặc định Windows thay Edge cố định. Native đã tự connected cả hai sau khởi động lại và sau mô phỏng worker dừng bất thường ở từng nền tảng. `pnpm check` đạt (64 UI/12 G0/16 G2/13 G3), Rust 45 tests, Go tests/build đạt. Chrome mặc định đã kiểm tra launch; Firefox/Chromium khác chưa đối chiếu đăng nhập thật. Xem [báo cáo](g2/ACCOUNT-LIFECYCLE.md).
+
+**Kết quả mới nhất 05/11 — G3.5:** đã giải ID qua API Zalo và đưa toàn bộ bản export iPhone vào inbox chính: 124.130 bản ghi/393 hội thoại, một tin thu hồi giữ nguyên. Luồng một nút đã qua live tự động, vẫn kết nối, lặp +0; người dùng xác nhận tin cũ đúng người/nhóm. Cổng lịch sử/định danh đạt trong phạm vi bản export nhận được. Chưa tuyên bố mọi byte media/định dạng/tin từng tồn tại trên điện thoại được phục hồi; xem [báo cáo hiện tại](g35/IDENTITY.md).
+
+G3.5 — góp ý tiếp theo 05/11: đã rút gọn còn một thao tác đồng bộ, tự nhập sau tải, nhận dữ liệu trên socket Zalo hiện tại và tách SQLite importer khỏi actor live. Lượt iPhone xác nhận đã tải được dữ liệu trong khi Zalo vẫn connected; lỗi giới hạn proof sau import lớn được sửa và nhập lại từ tệp vừa tải. **Hiển thị đầy đủ mọi hội thoại/tin trong inbox chính chưa đạt, vẫn là mục tiêu bắt buộc**, không nghiệm thu kho nghiên cứu thay mục tiêu này. [Chi tiết](g35/DESKTOP.md).
+
+Cập nhật mới nhất **05/11/2026 — G3.5 chưa đạt mục tiêu toàn bộ**: đã phục hồi kho có bản sao gốc theo chấp thuận, tải bộ điện thoại mới, thêm luồng desktop và kho chỉ đọc schema 8. Nhập mới 3.697 tin, lưu riêng 120.367 bản ghi; nhập lại +0, giữ 62 hội thoại và preview/thứ tự/unread. ID phần lớn hội thoại/cá nhân chưa giải, media chưa có byte đầy đủ; chưa tạo hội thoại gửi/nhận mới. Cho phép tạo mới khi chứng minh không trùng thay giới hạn cũ. [Báo cáo hiện tại](g35/DESKTOP.md).
+
 Cập nhật: 04/11/2026. G0 đạt cổng cơ bản có giới hạn; G1 đạt cổng kỹ thuật. G2 đã hoàn thiện các phần kỹ thuật bổ sung, gửi thật Messenger cá nhân/nhóm và Zalo cá nhân được xác nhận, có history, resume hai phiên và kiểm tra native. **G2 đã đạt cổng cơ bản có giới hạn**: nhận bù mã hóa sau 317 giây và thông báo/click đã xác nhận. Gửi nhóm Zalo được bỏ qua theo yêu cầu người dùng; không ghi ca đó đã đạt. Xem [G2](G2.md), [nghiệm thu](g2/ACCEPTANCE.md) và [audit ban đầu](g2/audit-2026-11-04.json).
 
 Đợt media 03/11: API chấp nhận bộ PNG/TXT/PDF/video/audio tại Messenger cá nhân/nhóm và Zalo cá nhân; đã tải/giải mã nhiều mẫu. Chiều nhận còn thiếu và ảnh Zalo chưa xác nhận riêng; chưa nghiệm thu media đầy đủ. Xem [G0-MEDIA](G0-MEDIA.md). Không gửi media vào nhóm Zalo. Hai probe đã dừng.
@@ -29,8 +76,8 @@ G3.5 ngày 04/11/2026: **đã kiểm chứng importer trên phần ánh xạ đ�
 | G1 | Đạt cổng kỹ thuật | App Windows Tauri/React; schema/migration/FTS5; IPC v1; DPAPI checkpoint ACK; supervisor; check script; kiểm tra native | Tích hợp provider/outbox/cursor thật chuyển G2 đúng kế hoạch; installer G6 |
 | G2 | Đạt cổng cơ bản có ngoại lệ theo người dùng | Hai adapter, 3 tin gửi được xác nhận + echo, history/paging, schema 3/tên người gửi, unknown/late echo, notification identity/preview, checkpoint/resume/backoff | Gửi nhóm Zalo chưa nghiệm thu theo yêu cầu; history sâu có giới hạn; installer/closed-app activation và ổn định dài để G6 |
 | G3 | Đạt cổng media cơ bản; bổ sung đã triển khai, một số ca chờ đối chiếu live | Bộ 5 media × 3 đích/album/sticker/micro/quote/sửa; schema 6; read receipt, prefetch, lưu media không quota tổng, context menu, Zalo nhiều cảm xúc, tự nạp trang và gom cụm; 51 UI/28 Rust ở lượt gần nhất | Zalo cộng dồn/gỡ từng loại chưa nghiệm thu live; chưa mọi peer/media; không album Messenger mã hóa/sửa Zalo; catalog/GIF/forward còn G4 |
-| G3.5 | Importer kiểm chứng trên phần khớp; cổng toàn bộ chưa đạt | 54 điểm đối soát/3 nhóm, 35.096 tin mới, nhập lặp +0; schema 7/checkpoint/rollback, namespace sender gốc, TLV/media descriptor; 5 Rust importer/5 Node/7 Python | 88.913 dòng chưa ánh xạ, cá nhân/sender remote/media bytes/reply/reaction; UI mobile sync và đóng gói reader; transfer_error và các ca từ chối/hủy/đầy đĩa live |
-| G4 | Chưa bắt đầu | Phạm vi chức năng riêng | Triển khai và nghiệm thu |
+| G3.5 | Đạt lịch sử/định danh trong phạm vi bản iPhone nhận được; còn giới hạn nghiệm thu tổng | 124.130 bản ghi/393 hội thoại trong inbox chính, một tin thu hồi giữ nguyên; 788 user/86 group IDs xác minh; một nút tự động qua live, vẫn kết nối, lặp +0; người dùng xác nhận tin cũ đúng người/nhóm | Chưa chứng minh provider xuất mọi tin từng có trên iPhone; media bytes/định dạng riêng/reply/reaction; một số hồ sơ không trả tên; đóng gói reader và ca lỗi live đầy đủ |
+| G4 | Một số hạng mục UI triển khai sớm; chưa qua cổng | Emoji/GIF picker, khay media và composer hợp nhất, nhãn ngày/preview người gửi nhóm | Các tính năng hội thoại/nhóm, nhiều tài khoản, phân loại hộp thư và nghiệm thu tổng G4 theo PLAN; GIF thật còn cần API key/kiểm chứng |
 | G5 | Chưa bắt đầu | Các điểm nghiên cứu khó | Kết quả gọi, mã hóa và khoảng thiếu |
 | G6 | Chưa bắt đầu | Tiêu chí chất lượng | Báo cáo chạy thực tế, installer, hướng dẫn |
 

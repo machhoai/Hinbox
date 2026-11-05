@@ -1,15 +1,20 @@
 mod activity;
+mod avatars;
 mod database;
 mod domain;
 mod error;
 mod g3;
+mod image_decode;
 mod live;
 mod media_store;
+mod mobile_archive;
 mod mobile_import;
+mod mobile_sync;
 mod notifications;
 mod outbox;
 mod reactions;
 mod rich;
+#[cfg(test)]
 mod supervisor;
 mod vault;
 
@@ -45,6 +50,7 @@ pub(crate) struct AppState {
     live: live::LiveManager,
     messenger: live::LiveManager,
     notifications: notifications::Notifications,
+    mobile_sync: mobile_sync::MobileSync,
 }
 
 #[tauri::command]
@@ -153,12 +159,17 @@ fn get_outbox(
         .map_err(Into::into)
 }
 #[tauri::command]
-fn get_messenger_connection(
+async fn get_messenger_connection(
     version: u8,
     state: tauri::State<'_, AppState>,
 ) -> Result<live::ConnectionView, AppError> {
     check_version(version)?;
-    state.messenger.status(&state.vault).map_err(Into::into)
+    let live = state.messenger.clone();
+    let vault = state.vault.clone();
+    tauri::async_runtime::spawn_blocking(move || live.status(&vault))
+        .await
+        .map_err(|_| CoreError::Storage)?
+        .map_err(Into::into)
 }
 #[tauri::command]
 async fn connect_messenger(
@@ -258,12 +269,17 @@ async fn test_connection_recovery(
     result.map_err(Into::into)
 }
 #[tauri::command]
-fn get_connection(
+async fn get_connection(
     version: u8,
     state: tauri::State<'_, AppState>,
 ) -> Result<live::ConnectionView, AppError> {
     check_version(version)?;
-    state.live.status(&state.vault).map_err(Into::into)
+    let live = state.live.clone();
+    let vault = state.vault.clone();
+    tauri::async_runtime::spawn_blocking(move || live.status(&vault))
+        .await
+        .map_err(|_| CoreError::Storage)?
+        .map_err(Into::into)
 }
 #[tauri::command]
 async fn connect_zalo(
@@ -328,21 +344,18 @@ fn get_conversation_page(
         .map_err(Into::into)
 }
 #[tauri::command]
-fn get_snapshot(version: u8, state: tauri::State<'_, AppState>) -> Result<Snapshot, AppError> {
+async fn get_snapshot(
+    version: u8,
+    state: tauri::State<'_, AppState>,
+) -> Result<Snapshot, AppError> {
     check_version(version)?;
-    state
-        .db
-        .lock()
-        .map_err(|_| CoreError::Storage)?
-        .snapshot()
-        .map_err(Into::into)
-}
-#[tauri::command]
-fn load_fixture(version: u8, state: tauri::State<'_, AppState>) -> Result<Snapshot, AppError> {
-    check_version(version)?;
-    let mut db = state.db.lock().map_err(|_| CoreError::Storage)?;
-    db.seed_fixture()?;
-    db.snapshot().map_err(Into::into)
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        db.lock().map_err(|_| CoreError::Storage)?.snapshot()
+    })
+    .await
+    .map_err(|_| CoreError::Storage)?
+    .map_err(Into::into)
 }
 #[tauri::command]
 fn get_messages(
@@ -371,6 +384,22 @@ fn get_message_page(
         .lock()
         .map_err(|_| CoreError::Storage)?
         .message_page(&conversation_id, before.as_deref())
+        .map_err(Into::into)
+}
+#[tauri::command]
+fn get_shared_media_page(
+    version: u8,
+    conversation_id: String,
+    before: Option<String>,
+    kind: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<Message>, AppError> {
+    check_version(version)?;
+    state
+        .db
+        .lock()
+        .map_err(|_| CoreError::Storage)?
+        .shared_media_page(&conversation_id, before.as_deref(), &kind)
         .map_err(Into::into)
 }
 #[tauri::command]
@@ -410,25 +439,6 @@ fn save_draft(input: DraftInput, state: tauri::State<'_, AppState>) -> Result<()
         .save_draft(input)
         .map_err(Into::into)
 }
-#[tauri::command]
-async fn run_diagnostics(
-    version: u8,
-    app: tauri::AppHandle,
-    state: tauri::State<'_, AppState>,
-) -> Result<supervisor::Diagnostics, AppError> {
-    check_version(version)?;
-    let path = if cfg!(debug_assertions) {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../connectors/fixture/worker.mjs")
-    } else {
-        app.path()
-            .resource_dir()
-            .map_err(|_| CoreError::Connector)?
-            .join("_up_/connectors/fixture/worker.mjs")
-    };
-    supervisor::exercise_fixture(&path, state.vault.clone())
-        .await
-        .map_err(Into::into)
-}
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
@@ -445,10 +455,10 @@ pub fn run() {
             let root = app.path().app_local_data_dir()?;
             std::fs::create_dir_all(&root)?;
             let (notify_tx,notify_rx)=tokio::sync::mpsc::channel(128);
-            let mut database=Database::open(&root.join("inbox.sqlite3"))?;
+            let mut database=Database::open(&root.join("inbox.sqlite3")).map_err(|e|std::io::Error::other(format!("database_open: {e}")))?;
             let vault=Vault::new(root.join("sessions"))?;
-            database.repair_zalo_own_messages(&vault)?;
-            database.repair_message_senders(&vault)?;
+            database.repair_zalo_own_messages(&vault).map_err(|e|std::io::Error::other(format!("repair_zalo: {e}")))?;
+            database.repair_message_senders(&vault).map_err(|e|std::io::Error::other(format!("repair_senders: {e}")))?;
             database.notification_sink=Some(notify_tx);
             let db=Arc::new(Mutex::new(database));
             let cache_db=db.clone();
@@ -463,17 +473,23 @@ pub fn run() {
                 live: live::LiveManager::default(),
                 messenger: live::LiveManager::new("messenger"),
                 notifications: notifications::start(app.handle().clone(),root.join("notifications.enabled"),notify_rx,db.clone()),
+                mobile_sync: mobile_sync::MobileSync::default(),
             };
             #[cfg(debug_assertions)]
             {let diagnostic_root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.g2");
              if std::fs::create_dir_all(&diagnostic_root).is_ok(){let _=std::fs::write(diagnostic_root.join("runtime.json"),serde_json::to_vec(&serde_json::json!({"pid":std::process::id(),"dataDir":root,"schemaVersion":state.db.lock().ok().and_then(|db|db.stored_version().ok()),"databaseFile":std::fs::canonicalize(root.join("inbox.sqlite3")).ok()})).unwrap_or_default());}}
             let connectors=if cfg!(debug_assertions){std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../connectors")}else{app.path().resource_dir()?.join("_up_/connectors")};
+            #[cfg(debug_assertions)]
+            if let Ok(db)=state.db.lock(){avatars::diagnostics(&db);media_store::binary_diagnostics(&db);}
+            image_decode::repair_cache(state.db.clone());
             live::supervise(state.live.clone(),connectors.join("zalo/worker.mjs"),state.db.clone(),state.vault.clone());
             live::supervise(state.messenger.clone(),connectors.join("messenger/worker.mjs"),state.db.clone(),state.vault.clone());
             app.manage(state);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            avatars::get_avatar,
+            mobile_sync::get_mobile_sync,mobile_sync::start_mobile_sync,mobile_sync::cancel_mobile_sync,mobile_sync::apply_mobile_sync,mobile_sync::resume_mobile_sync,mobile_archive::get_mobile_archive,
             g3::read_conversation,g3::g3_prepare_media,g3::g3_attachment,g3::g3_set_retention,g3::g3_reveal,
             g3::g3_pick_media,g3::g3_stage_blob,g3::g3_capabilities,g3::g3_queue,g3::g3_operations,g3::g3_cancel,g3::g3_export,g3::g3_cache_status,g3::g3_clear_cache,g3::g3_stage_fixture,
             get_snapshot,
@@ -487,13 +503,12 @@ pub fn run() {
             get_notification_diagnostics,
             set_notification_preview,
             get_outbox,
-            load_fixture,
             get_messages,
             get_message_page,
+            get_shared_media_page,
             mark_read_local,
             get_draft,
             save_draft,
-            run_diagnostics,
             get_connection,
             get_messenger_connection,
             connect_messenger,

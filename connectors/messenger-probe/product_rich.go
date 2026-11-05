@@ -6,12 +6,28 @@ import (
 	"fmt"
 	"go.mau.fi/mautrix-meta/pkg/messagix/table"
 	"go.mau.fi/whatsmeow/proto/waConsumerApplication"
+	"go.mau.fi/whatsmeow/proto/waMediaTransport"
 	waTypes "go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
+	"google.golang.org/protobuf/proto"
 	"strconv"
 	"strings"
 	"time"
 )
+
+// Inline thumbnails can be larger than the entire IPC descriptor budget.
+// DownloadFB only needs the integral transport plus bounded file metadata.
+func downloadTransport(source *waMediaTransport.WAMediaTransport) *waMediaTransport.WAMediaTransport {
+	ancillary := source.GetAncillary()
+	var integral *waMediaTransport.WAMediaTransport_Integral
+	if source.GetIntegral() != nil {
+		integral = proto.Clone(source.GetIntegral()).(*waMediaTransport.WAMediaTransport_Integral)
+	}
+	return &waMediaTransport.WAMediaTransport{
+		Integral:  integral,
+		Ancillary: &waMediaTransport.WAMediaTransport_Ancillary{FileLength: proto.Uint64(ancillary.GetFileLength()), Mimetype: proto.String(ancillary.GetMimetype()), ObjectID: proto.String(ancillary.GetObjectID())},
+	}
+}
 
 type productAttachment struct {
 	SourceKey  string  `json:"sourceKey"`
@@ -169,7 +185,7 @@ func (h *productHost) encryptedContent(target waTypes.JID, id, title string, ts 
 		if doc := content.GetDocumentMessage(); doc != nil && doc.GetFileName() != "" {
 			name = doc.GetFileName()
 		}
-		attachments = append(attachments, productAttachment{"0", name, mediaKind, &mime, &size, map[string]any{"type": "encrypted", "transport": transport, "mediaType": string(mediaType)}})
+		attachments = append(attachments, productAttachment{"0", name, mediaKind, &mime, &size, map[string]any{"type": "encrypted", "transport": downloadTransport(transport), "mediaType": string(mediaType)}})
 		contentType = mediaKind
 		body = mediaLabel(mediaKind)
 	}

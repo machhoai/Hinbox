@@ -8,6 +8,24 @@ pub struct Database {
     pub notification_sink: Option<tokio::sync::mpsc::Sender<String>>,
 }
 impl Database {
+    // A mobile import gets its own WAL connection. It must not hold the live
+    // actor's mutex or run startup repair against in-flight sends.
+    pub(crate) fn open_mobile_import(path: &Path) -> Result<Self, CoreError> {
+        let c = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        c.busy_timeout(std::time::Duration::from_secs(5))?;
+        c.pragma_update(None, "foreign_keys", true)?;
+        c.pragma_update(None, "synchronous", "FULL")?;
+        let version: i64 = c.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        let journal: String = c.pragma_query_value(None, "journal_mode", |r| r.get(0))?;
+        if version != 11 || journal != "wal" {
+            return Err(CoreError::Storage);
+        }
+        Ok(Self {
+            connection: c,
+            media_store: None,
+            notification_sink: None,
+        })
+    }
     pub fn notification_preview(&self, id: &str) -> Result<(String, String), CoreError> {
         self.connection.query_row("SELECT a.platform,c.title,m.sender_name,m.body FROM conversations c JOIN accounts a ON a.id=c.account_id JOIN messages m ON m.conversation_id=c.id WHERE c.id=?1 AND m.self_sent=0 ORDER BY m.source_time DESC,m.id DESC LIMIT 1",[id],|r| {
             let platform:String=r.get(0)?;let title:String=r.get(1)?;let sender:String=r.get(2)?;let body:String=r.get(3)?;
@@ -38,7 +56,7 @@ impl Database {
         c.pragma_update(None, "synchronous", "FULL")?;
         c.busy_timeout(std::time::Duration::from_secs(5))?;
         let version: i64 = c.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version > 7 {
+        if version > 11 {
             return Err(CoreError::Storage);
         }
         if version == 0 {
@@ -76,6 +94,30 @@ impl Database {
             tx.execute_batch(include_str!("../migrations/007_mobile_import.sql"))?;
             tx.commit()?;
         }
+        if version < 8 {
+            let tx = c.transaction()?;
+            tx.execute_batch(include_str!("../migrations/008_mobile_archive.sql"))?;
+            tx.commit()?;
+        }
+        if version < 9 {
+            let tx = c.transaction()?;
+            tx.execute_batch(include_str!("../migrations/009_avatars.sql"))?;
+            tx.commit()?;
+        }
+        if version < 10 {
+            let tx = c.transaction()?;
+            tx.execute_batch(include_str!("../migrations/010_remove_demo.sql"))?;
+            tx.commit()?;
+        }
+        if version < 11 {
+            let tx = c.transaction()?;
+            tx.execute_batch(include_str!("../migrations/011_avatar_failures.sql"))?;
+            tx.commit()?;
+        }
+        c.execute(
+            "INSERT OR IGNORE INTO app_settings(key,value) VALUES('media_retention_days','0')",
+            [],
+        )?;
         c.execute("UPDATE operations SET state=CASE WHEN operation='download' THEN 'failed' WHEN operation='read' THEN 'queued' ELSE 'unknown' END,error_code='interrupted' WHERE state='sending'",[])?;
         c.execute(
             "UPDATE attachments SET state='failed' WHERE state='downloading'",
@@ -83,6 +125,10 @@ impl Database {
         )?;
         c.execute(
             "UPDATE outbox SET state='unknown' WHERE state='sending'",
+            [],
+        )?;
+        c.execute(
+            "UPDATE avatar_cache SET state='pending',request_id=NULL WHERE state='fetching'",
             [],
         )?;
         Ok(Self {
@@ -103,7 +149,7 @@ impl Database {
         if before.is_some_and(|c| c.id.is_empty() || c.id.len() > 128 || c.updated_at < 0) {
             return Err(CoreError::Invalid);
         }
-        let mut query=self.connection.prepare("SELECT c.id,a.platform,c.title,c.preview,c.updated_at,c.unread,c.kind,c.fixture FROM conversations c JOIN accounts a ON c.account_id=a.id WHERE (?1 IS NULL OR c.updated_at < ?1 OR (c.updated_at=?1 AND c.id>?2)) ORDER BY c.updated_at DESC,c.id LIMIT 201")?;
+        let mut query=self.connection.prepare("SELECT c.id,a.platform,c.title,c.preview,c.updated_at,c.unread,c.kind,c.fixture,latest.sender_name,latest.self_sent FROM conversations c JOIN accounts a ON c.account_id=a.id LEFT JOIN messages latest ON latest.id=(SELECT m.id FROM messages m WHERE m.conversation_id=c.id AND m.source_time=c.updated_at AND m.body=c.preview ORDER BY m.id DESC LIMIT 1) WHERE (?1 IS NULL OR c.updated_at < ?1 OR (c.updated_at=?1 AND c.id>?2)) ORDER BY c.updated_at DESC,c.id LIMIT 201")?;
         let mut conversations = query
             .query_map(
                 params![before.map(|c| c.updated_at), before.map(|c| c.id.as_str())],
@@ -117,6 +163,8 @@ impl Database {
                         },
                         title: r.get(2)?,
                         preview: r.get(3)?,
+                        preview_sender_name: r.get(8)?,
+                        preview_self_sent: r.get(9)?,
                         updated_at: r.get(4)?,
                         unread: r.get(5)?,
                         kind: r.get(6)?,
@@ -170,15 +218,34 @@ impl Database {
         Ok(())
     }
     pub fn message_page(&self, id: &str, before: Option<&str>) -> Result<Vec<Message>, CoreError> {
+        self.filtered_message_page(id, before, None)
+    }
+    pub fn shared_media_page(
+        &self,
+        id: &str,
+        before: Option<&str>,
+        kind: &str,
+    ) -> Result<Vec<Message>, CoreError> {
+        if !["image", "video", "audio", "sticker", "file"].contains(&kind) {
+            return Err(CoreError::Invalid);
+        }
+        self.filtered_message_page(id, before, Some(kind))
+    }
+    fn filtered_message_page(
+        &self,
+        id: &str,
+        before: Option<&str>,
+        kind: Option<&str>,
+    ) -> Result<Vec<Message>, CoreError> {
         if id.len() > 128 {
             return Err(CoreError::Invalid);
         }
         if before.is_some_and(|cursor| cursor.len() > 128) {
             return Err(CoreError::Invalid);
         }
-        let mut query=self.connection.prepare("SELECT id,body,source_time,self_sent,content_type,fixture,sender_name,sender_source FROM (SELECT * FROM messages WHERE conversation_id=?1 AND (?2 IS NULL OR (source_time,id)<(SELECT source_time,id FROM messages WHERE conversation_id=?1 AND id=?2)) ORDER BY source_time DESC,id DESC LIMIT 100) ORDER BY source_time,id")?;
+        let mut query=self.connection.prepare("SELECT id,body,source_time,self_sent,content_type,fixture,sender_name,sender_source FROM (SELECT * FROM messages m WHERE conversation_id=?1 AND (?2 IS NULL OR (source_time,id)<(SELECT source_time,id FROM messages WHERE conversation_id=?1 AND id=?2)) AND (?3 IS NULL OR EXISTS(SELECT 1 FROM attachments a WHERE a.message_id=m.id AND a.kind=?3 AND a.state!='recalled')) ORDER BY source_time DESC,id DESC LIMIT 100) ORDER BY source_time,id")?;
         let mut rows = query
-            .query_map(params![id, before], |r| {
+            .query_map(params![id, before, kind], |r| {
                 Ok(Message {
                     id: r.get(0)?,
                     body: r.get(1)?,
@@ -227,6 +294,7 @@ impl Database {
             .optional()?
             .unwrap_or_default())
     }
+    #[cfg(test)]
     pub fn seed_fixture(&mut self) -> Result<(), CoreError> {
         let tx = self.connection.transaction()?;
         for (account, platform) in [("fixture-messenger", "messenger"), ("fixture-zalo", "zalo")] {
@@ -272,6 +340,127 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn migration_removes_only_flagged_demo_and_keeps_real_chats_with_similar_text() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("inbox.sqlite3");
+        let mut db = Database::open(&path).unwrap();
+        db.seed_fixture().unwrap();
+        db.save_draft(DraftInput {
+            version: 1,
+            conversation_id: "fixture-m-user".into(),
+            body: "Demo draft".into(),
+        })
+        .unwrap();
+        let account = db
+            .provider_account("zalo", "actual-owner", "Tài khoản thật")
+            .unwrap();
+        db.ingest_live(
+            &account,
+            &uuid::Uuid::new_v4().to_string(),
+            &[LiveMessage {
+                thread_id: "real-source".into(),
+                source_id: "fixture".into(),
+                kind: "user".into(),
+                title: "An · mẫu".into(),
+                body: "Tin nhắn test".into(),
+                content_type: "text".into(),
+                sender_name: "An".into(),
+                source_time: 100,
+                self_sent: false,
+                historical: false,
+            }],
+        )
+        .unwrap();
+        let real: String = db
+            .connection
+            .query_row(
+                "SELECT id FROM conversations WHERE account_id=?1",
+                [&account],
+                |r| r.get(0),
+            )
+            .unwrap();
+        db.save_draft(DraftInput {
+            version: 1,
+            conversation_id: real.clone(),
+            body: "Real draft".into(),
+        })
+        .unwrap();
+        db.connection
+            .execute_batch("ALTER TABLE avatar_cache DROP COLUMN error_code; PRAGMA user_version=9")
+            .unwrap();
+        drop(db);
+        let db = Database::open(&path).unwrap();
+        assert_eq!(db.stored_version().unwrap(), 11);
+        for table in ["accounts", "conversations", "messages"] {
+            assert_eq!(
+                db.connection
+                    .query_row(
+                        &format!("SELECT count(*) FROM {table} WHERE fixture=1"),
+                        [],
+                        |r| r.get::<_, i64>(0)
+                    )
+                    .unwrap(),
+                0
+            );
+        }
+        let snapshot = db.snapshot().unwrap();
+        assert_eq!(snapshot.conversations.len(), 1);
+        assert_eq!(snapshot.conversations[0].id, real);
+        assert_eq!(snapshot.conversations[0].unread, 1);
+        assert_eq!(db.messages(&real).unwrap()[0].body, "Tin nhắn test");
+        assert_eq!(db.draft(&real).unwrap(), "Real draft");
+        assert_eq!(
+            db.connection
+                .query_row(
+                    "SELECT count(*) FROM drafts WHERE conversation_id='fixture-m-user'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            db.connection
+                .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
+                    .get::<_, i64>(
+                    0
+                ))
+                .unwrap(),
+            0
+        );
+    }
+    #[test]
+    fn missing_retention_setting_is_repaired_without_removing_existing_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("repair.db");
+        let mut db = Database::open(&path).unwrap();
+        db.seed_fixture().unwrap();
+        db.connection
+            .execute(
+                "DELETE FROM app_settings WHERE key='media_retention_days'",
+                [],
+            )
+            .unwrap();
+        drop(db);
+        let db = Database::open(&path).unwrap();
+        assert_eq!(
+            db.connection
+                .query_row(
+                    "SELECT value FROM app_settings WHERE key='media_retention_days'",
+                    [],
+                    |r| r.get::<_, String>(0)
+                )
+                .unwrap(),
+            "0"
+        );
+        assert_eq!(
+            db.connection
+                .query_row("SELECT COUNT(*) FROM messages", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            3
+        );
+    }
     #[test]
     fn migration_reopen_and_draft_durability() {
         let dir = tempfile::tempdir().unwrap();
@@ -578,6 +767,42 @@ mod live_tests {
         }
     }
     #[test]
+    fn preview_sender_follows_the_matching_latest_message_not_import_order() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&temp.path().join("preview-sender.db")).unwrap();
+        let account = db.live_account("42", "A").unwrap();
+        let mut newest = message("new", 300, false, "group");
+        newest.self_sent = true;
+        db.ingest_live(
+            &account,
+            &uuid::Uuid::new_v4().to_string(),
+            &[newest, message("old", 200, true, "group")],
+        )
+        .unwrap();
+        let page = db.conversation_page(None).unwrap();
+        let conversation = &page.conversations[0];
+        assert_eq!(conversation.preview, "Tin new");
+        assert_eq!(conversation.preview_self_sent, Some(true));
+        assert_eq!(conversation.preview_sender_name.as_deref(), Some("Bạn"));
+        db.ingest_live(
+            &account,
+            &uuid::Uuid::new_v4().to_string(),
+            &[message("peer", 400, false, "group")],
+        )
+        .unwrap();
+        let page = db.conversation_page(None).unwrap();
+        assert_eq!(page.conversations[0].preview_self_sent, Some(false));
+        assert_eq!(
+            page.conversations[0].preview_sender_name.as_deref(),
+            Some("Synthetic peer")
+        );
+        let cid = page.conversations[0].id.clone();
+        db.connection.execute("UPDATE conversations SET preview='Newer unloaded preview',updated_at=500 WHERE id=?1", [&cid]).unwrap();
+        let page = db.conversation_page(None).unwrap();
+        assert_eq!(page.conversations[0].preview_self_sent, None);
+        assert_eq!(page.conversations[0].preview_sender_name, None);
+    }
+    #[test]
     fn paging_ties_and_local_read_survive_replay_and_restart() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("paging.db");
@@ -661,7 +886,7 @@ mod live_tests {
         drop(db);
         let reopened = Database::open(&path).unwrap();
         let snapshot = reopened.snapshot().unwrap();
-        assert_eq!(snapshot.schema_version, 7);
+        assert_eq!(snapshot.schema_version, 11);
         assert_eq!(snapshot.conversations.len(), 3);
         let conversation = snapshot
             .conversations

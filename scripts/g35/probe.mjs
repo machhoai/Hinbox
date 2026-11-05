@@ -6,6 +6,7 @@ import { FaultAgent } from "../g0/network.mjs";
 import { createQRViewer, openBrowser } from "../g0/qr.mjs";
 import { stageTransfer } from "./staging.mjs";
 import { authenticatedTransferFetch } from "./download.mjs";
+import { transferLifecycle } from "./transfer-lifecycle.mjs";
 
 // Provider errors can include credentials. Only fixed diagnostic codes reach stdout.
 for (const name of ["log", "warn", "error", "info", "debug"])
@@ -31,9 +32,14 @@ let api,
   cancelLogin,
   finishing = false,
   transferring = false;
+const lifecycle = transferLifecycle(
+  () => void finish("phone_transfer_error"),
+  (code) => event("phone_error_code", { code }),
+);
 async function finish(code) {
   if (finishing) return;
   finishing = true;
+  lifecycle.close();
   clearTimeout(timer);
   abort.abort();
   cancelLogin?.();
@@ -132,11 +138,11 @@ try {
           : -1,
       });
     } else if (e.type === "transfer_error") {
-      event("phone_error_code", {
-        code: Number.isSafeInteger(e.data.error_code) ? e.data.error_code : -1,
-      });
-      void finish("phone_transfer_error");
+      lifecycle.phoneError(
+        Number.isSafeInteger(e.data.error_code) ? e.data.error_code : -1,
+      );
     } else if (e.type === "syncmsg_info" && !transferring) {
+      if (!lifecycle.announce()) return;
       transferring = true;
       event("transfer_announced");
       void dpapi("protect", JSON.stringify(e.data))

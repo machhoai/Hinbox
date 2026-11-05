@@ -23,6 +23,7 @@ import (
 )
 
 type conversation struct {
+	Avatar   string
 	Activity int64
 	Snippet  string
 	ID       int64
@@ -31,6 +32,7 @@ type conversation struct {
 	JID      int64
 }
 type threadCatalog struct {
+	avatars      map[int64]string
 	mutex        sync.Mutex
 	threads      map[int64]conversation
 	contacts     map[int64]string
@@ -43,6 +45,7 @@ type threadCatalog struct {
 func newCatalog() *threadCatalog {
 	c := &threadCatalog{threads: map[int64]conversation{}, contacts: map[int64]string{}, participants: map[int64]map[int64]bool{}, selected: map[string]conversation{}}
 	_, _ = rand.Read(c.key[:])
+	c.avatars = map[int64]string{}
 	return c
 }
 
@@ -54,17 +57,25 @@ func (c *threadCatalog) observe(data *table.LSTable) {
 	defer c.mutex.Unlock()
 	for _, contact := range data.LSDeleteThenInsertContact {
 		c.contacts[contact.Id] = contact.Name
+		image := contact.ProfilePictureUrl
+		if image == "" {
+			image = contact.GetAvatarURL()
+		}
+		c.avatars[contact.Id] = image
 	}
 	for _, contact := range data.LSVerifyContactRowExists {
 		c.contacts[contact.ContactId] = contact.Name
+		if image := contact.GetAvatarURL(); image != "" {
+			c.avatars[contact.ContactId] = image
+		}
 	}
 	for _, thread := range data.LSDeleteThenInsertThread {
 		previous := c.threads[thread.ThreadKey]
-		c.threads[thread.ThreadKey] = conversation{ID: thread.ThreadKey, Name: thread.ThreadName, Type: thread.ThreadType, JID: previous.JID, Activity: thread.LastActivityTimestampMs, Snippet: thread.Snippet}
+		c.threads[thread.ThreadKey] = conversation{ID: thread.ThreadKey, Name: thread.ThreadName, Type: thread.ThreadType, JID: previous.JID, Activity: thread.LastActivityTimestampMs, Snippet: thread.Snippet, Avatar: thread.ThreadPictureUrl}
 	}
 	for _, thread := range data.LSUpdateOrInsertThread {
 		previous := c.threads[thread.ThreadKey]
-		c.threads[thread.ThreadKey] = conversation{ID: thread.ThreadKey, Name: thread.ThreadName, Type: thread.ThreadType, JID: previous.JID, Activity: thread.LastActivityTimestampMs, Snippet: thread.Snippet}
+		c.threads[thread.ThreadKey] = conversation{ID: thread.ThreadKey, Name: thread.ThreadName, Type: thread.ThreadType, JID: previous.JID, Activity: thread.LastActivityTimestampMs, Snippet: thread.Snippet, Avatar: thread.ThreadPictureUrl}
 	}
 	for _, thread := range data.LSVerifyThreadExists {
 		previous := c.threads[thread.ThreadKey]

@@ -1,0 +1,26 @@
+{
+  "date": "2026-11-05",
+  "launch": "pnpm desktop",
+  "regression": "worker job paths previously depended on process cwd",
+  "phoneRequestReceivedByUser": true,
+  "phoneConfirmedByUser": true,
+  "nativeCompletion": {
+    "phase": "complete",
+    "errorCode": null,
+    "bytes": 22455076,
+    "processed": 124143,
+    "processedIsNewMessageCount": false
+  },
+  "cwdRegressionTest": "passed with child cwd src-tauri",
+  "avatarNativeObservations": {
+    "storageError": false,
+    "zalo": "some group metadata has no picture URL",
+    "messenger": "some downloaded responses fail image validation"
+  },
+  "avatarFallbackTests": [
+    "trusted HTTP links upgraded to HTTPS",
+    "backup group URL after primary failure",
+    "unchanged user profile metadata",
+    "bounded negative cache and safe failure reasons"
+  ]
+}

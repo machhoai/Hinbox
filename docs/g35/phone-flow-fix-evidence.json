@@ -1,0 +1,37 @@
+{
+  "date": "2026-11-05",
+  "sourceDevice": "iPhone",
+  "userConfirmedTransfer": true,
+  "singleConnection": {
+    "secondLoginWorker": false,
+    "sharedExistingSocket": true,
+    "connectedWhileWaitingForPhone": true,
+    "connectedAfterDownload": true,
+    "connectedAfterImportRetry": true
+  },
+  "transfer": {
+    "bytes": 22451284,
+    "sourceRows": 124124,
+    "manualRecoveryNeeded": true,
+    "recovery": "bounded proof anchors and reprocessed the downloaded dataset without another phone request",
+    "freshContinuousRunAfterProofFix": "not-yet-verified"
+  },
+  "ui": {
+    "syncActions": 1,
+    "manualPreviewOrImportActions": 0,
+    "technicalCountersVisible": false,
+    "incompleteFeedbackVisible": true
+  },
+  "checks": {
+    "pnpmCheck": "passed",
+    "pnpmG35Check": "passed",
+    "rustLibraryTests": 38,
+    "g35NodeTests": 11,
+    "g35PythonTests": 9,
+    "independentWalImportWithInterleavedLiveWrite": "passed",
+    "importDoesNotResetSendingOutbox": "passed"
+  },
+  "fullPhoneHistoryInMainInbox": false,
+  "fullSyncGate": "not-passed",
+  "remainingBlocker": "No verified mobile-to-web identity map for most source conversations and senders. Read-only research storage does not satisfy the inbox requirement."
+}

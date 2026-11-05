@@ -1,18 +1,30 @@
-import { useEffect, useRef, useState } from "react";
-import { Search, Phone, MoreVertical, Send, Save, X } from "../icons";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { messageDay } from "../message-dates";
+import { MessageDateSeparator } from "./MessageDateSeparator";
+import {
+  Search,
+  Phone,
+  MoreVertical,
+  Send,
+  Sticker,
+  Ticket,
+  X,
+} from "../icons";
 import { MessageBubble, Avatar } from "./DesignSystem";
-import { MediaPreview, AudioPreview } from "./SharedMedia";
+import { EmojiText } from "./Emoji";
+import { ExpressionPicker } from "./ExpressionPicker";
 import { api, errorText } from "../api";
 import type { Conversation, Message, OutboxItem } from "../contracts";
-import { previewMessages } from "../demo";
 import { RichMessage } from "./RichMessage";
 import { MediaComposer } from "./MediaComposer";
+import { ComposerInput } from "./ComposerInput";
 import { useConversationActivity } from "./useConversationActivity";
 import { olderHistoryPage } from "../older-history";
 import { joinsMessages, bubblePosition } from "../message-grouping";
 import {
   richApi,
   mediaURL,
+  type StagedFile,
   type Action,
   type Capabilities,
   type RichOperation,
@@ -20,23 +32,26 @@ import {
 export function ConversationPane({
   conversation,
   onError,
-  preview = false,
   infoOpen = false,
   onToggleInfo,
   canSend = false,
 }: {
   conversation: Conversation;
   onError: (message: string) => void;
-  preview?: boolean;
   infoOpen?: boolean;
   onToggleInfo?: () => void;
   canSend?: boolean;
 }) {
-  const revision = useRef(0);
   const sendingLock = useRef(false);
-  const stickerLock = useRef(false);
-  const [sendingSticker, setSendingSticker] = useState(false);
-  const requestId = useRef<{ id: string; body: string } | null>(null);
+  const draftValue = useRef("");
+  const [files, setFiles] = useState<StagedFile[]>([]);
+  const [mediaBusy, setMediaBusy] = useState(false);
+  const [selectedSticker, setSelectedSticker] = useState<Message | null>(null);
+  const albumRequest = useRef<{ key: string; id: string } | null>(null);
+  const requestId = useRef<{
+    id: string;
+    body: string;
+  } | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [outbox, setOutbox] = useState<OutboxItem[]>([]);
   const [capabilities, setCapabilities] = useState<Capabilities | null>(null);
@@ -46,7 +61,7 @@ export function ConversationPane({
     edit: boolean;
   } | null>(null);
   useEffect(() => {
-    if (preview || conversation.fixture) return;
+    if (conversation.fixture) return;
     let active = true;
     void richApi
       .capabilities(conversation.id)
@@ -57,35 +72,106 @@ export function ConversationPane({
     return () => {
       active = false;
     };
-  }, [conversation.id, conversation.fixture, preview]);
+  }, [conversation.id, conversation.fixture]);
   async function action(operation: Action, targetId: string, body = "") {
     await richApi.queue(conversation.id, operation, targetId, body);
     setOperations(await richApi.operations(conversation.id));
   }
   async function send() {
-    if (!canSend || !ready || !draft.trim() || sendingLock.current) return;
+    if (
+      !canSend ||
+      !ready ||
+      mediaBusy ||
+      sendingLock.current ||
+      (!draft.trim() && !files.length && !selectedSticker)
+    )
+      return;
+    if ((files.length || selectedSticker) && quote?.edit) {
+      onError("Hoàn tất chỉnh sửa tin nhắn trước khi gửi tệp hoặc nhãn dán.");
+      return;
+    }
     follow();
     sendingLock.current = true;
     setSubmitting(true);
     const body = draft;
-    if (!requestId.current || requestId.current.body !== body)
+    if (body.trim() && (!requestId.current || requestId.current.body !== body))
       requestId.current = { id: crypto.randomUUID(), body };
+    const textRequestId = requestId.current?.id;
     try {
-      if (quote) {
+      if (files.length) {
+        if (!capabilities?.media) throw Error("Hội thoại chưa hỗ trợ gửi tệp.");
+        const pending = [...files];
+        if (
+          capabilities.album &&
+          pending.length >= 2 &&
+          pending.every(
+            (file) => file.kind === "image" && file.mime !== "image/gif",
+          )
+        ) {
+          const key = pending.map((file) => file.id).join(",");
+          if (albumRequest.current?.key !== key)
+            albumRequest.current = { key, id: crypto.randomUUID() };
+          await richApi.album(
+            conversation.id,
+            pending,
+            albumRequest.current.id,
+          );
+          setFiles((current) =>
+            current.filter(
+              (file) => !pending.some((sent) => sent.id === file.id),
+            ),
+          );
+          albumRequest.current = null;
+        } else
+          for (const file of pending) {
+            await richApi.queue(
+              conversation.id,
+              "media",
+              null,
+              "",
+              file,
+              file.id,
+            );
+            setFiles((current) =>
+              current.filter((item) => item.id !== file.id),
+            );
+          }
+      }
+      if (selectedSticker) {
         await richApi.queue(
           conversation.id,
-          quote.edit ? "edit" : "reply",
-          quote.message.id,
-          body,
+          "sticker",
+          selectedSticker.id,
+          "",
           undefined,
-          requestId.current.id,
+          selectedStickerRequest.current!,
         );
-        setQuote(null);
-      } else await api.queueText(conversation.id, body, requestId.current.id);
-      requestId.current = null;
-      setDraft((current) => (current === body ? "" : current));
-      setSaved(false);
-      setOutbox(await api.outbox(conversation.id));
+        setSelectedSticker(null);
+        selectedStickerRequest.current = null;
+      }
+      if (body.trim()) {
+        if (quote) {
+          await richApi.queue(
+            conversation.id,
+            quote.edit ? "edit" : "reply",
+            quote.message.id,
+            body,
+            undefined,
+            textRequestId!,
+          );
+          setQuote(null);
+        } else await api.queueText(conversation.id, body, textRequestId!);
+        if (requestId.current?.id === textRequestId) requestId.current = null;
+        if (draftValue.current === body) {
+          setDraft("");
+          draftValue.current = "";
+        }
+        await save(draftValue.current);
+      }
+      await Promise.all([
+        api.outbox(conversation.id).then(setOutbox),
+        richApi.operations(conversation.id).then(setOperations),
+      ]);
     } catch (e) {
       onError(errorText(e));
     } finally {
@@ -111,7 +197,6 @@ export function ConversationPane({
   async function loadOlder() {
     if (
       !ready ||
-      preview ||
       conversation.fixture ||
       query ||
       olderRequest.current ||
@@ -162,8 +247,6 @@ export function ConversationPane({
   const [messages, setMessages] = useState<Message[]>([]),
     [draft, setDraft] = useState(""),
     [ready, setReady] = useState(false),
-    [saving, setSaving] = useState(false),
-    [saved, setSaved] = useState(false),
     [searching, setSearching] = useState(false),
     [query, setQuery] = useState("");
   const {
@@ -178,23 +261,22 @@ export function ConversationPane({
     conversationId: conversation.id,
     messages,
     ready,
-    enabled: !preview && !conversation.fixture,
+    enabled: !conversation.fixture,
     query,
     onError,
   });
   useEffect(() => {
     let active = true;
-    const request = preview
-      ? Promise.resolve([previewMessages, ""] as const)
-      : Promise.all([
-          api.messages(conversation.id),
-          api.draft(conversation.id),
-        ]);
+    const request = Promise.all([
+      api.messages(conversation.id),
+      api.draft(conversation.id),
+    ]);
     request
       .then(([rows, text]) => {
         if (active) {
           setMessages([...rows]);
           setDraft(text);
+          draftValue.current = text;
           setReady(true);
         }
       })
@@ -204,9 +286,9 @@ export function ConversationPane({
     return () => {
       active = false;
     };
-  }, [conversation.id, onError, preview]);
+  }, [conversation.id, onError]);
   useEffect(() => {
-    if (preview || conversation.fixture) return;
+    if (conversation.fixture) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
@@ -239,29 +321,15 @@ export function ConversationPane({
       active = false;
       clearTimeout(timer);
     };
-  }, [conversation.id, conversation.fixture, preview]);
-  async function save(body = draft) {
-    const currentRevision = ++revision.current;
-    setSaving(true);
-    setSaved(false);
+  }, [conversation.id, conversation.fixture]);
+  async function save(body: string) {
     try {
-      if (!preview) await api.saveDraft(conversation.id, body);
-      if (revision.current === currentRevision) setSaved(true);
+      await api.saveDraft(conversation.id, body);
     } catch (e) {
       onError(errorText(e));
-    } finally {
-      if (revision.current === currentRevision) setSaving(false);
     }
   }
-  function previewSender(message: Message) {
-    return message.selfSent
-      ? "Bạn"
-      : conversation.kind === "user"
-        ? conversation.title
-        : message.id === "preview-m1"
-          ? "Thảo Linh"
-          : "Hoàng An";
-  }
+  const selectedStickerRequest = useRef<string | null>(null);
   const visible = messages.filter((message) =>
     message.body
       .toLocaleLowerCase("vi")
@@ -273,14 +341,18 @@ export function ConversationPane({
       className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--surface)]"
     >
       <header className="flex min-h-[50px] shrink-0 items-start justify-between gap-3 p-4 max-[1100px]:px-4">
-        <div className="min-w-0">
+        <Avatar
+          name={conversation.title}
+          platform={conversation.platform}
+          size="small"
+          conversationId={conversation.fixture ? undefined : conversation.id}
+        />
+        <div className="min-w-0 flex-1">
           <h1 className="truncate text-[29px] font-semibold tracking-[-1px] max-[1100px]:text-xl">
-            {conversation.title}
+            <EmojiText text={conversation.title} />
           </h1>
           <p className="text-[13px] text-[var(--ink-muted)]">
-            {preview
-              ? `${conversation.kind === "group" ? "6 thành viên mẫu" : "Hội thoại cá nhân mẫu"} · Chưa kết nối`
-              : `${conversation.platform === "zalo" ? "Zalo" : "Messenger"} · ${conversation.kind === "group" ? "Nhóm" : "Cá nhân"}${conversation.fixture ? " · Dữ liệu mẫu" : ""}`}
+            {`${conversation.platform === "zalo" ? "Zalo" : "Messenger"} · ${conversation.kind === "group" ? "Nhóm" : "Cá nhân"}`}
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1 text-[var(--ink-muted)]">
@@ -313,7 +385,7 @@ export function ConversationPane({
           </button>
         </div>
       </header>
-      {!preview && (loadingOlder || historyNotice) ? (
+      {loadingOlder || historyNotice ? (
         <p
           role="status"
           className="mx-6 mb-2 text-center text-xs text-[var(--ink-muted)]"
@@ -359,114 +431,123 @@ export function ConversationPane({
         }}
         data-testid="message-timeline"
         aria-live="polite"
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-5 max-[1100px]:px-4"
+        className="isolate min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-5 max-[1100px]:px-4"
       >
-        <div className={preview ? "sr-only" : "mb-4 flex justify-center"}>
+        <div className={"mb-4 flex justify-center"}>
           <span className="rounded-full bg-[var(--selected)] px-3 py-1 text-[9px] font-medium tracking-wide text-[var(--ink-subtle)]">
-            {preview
-              ? "BẢN XEM MẪU · NỘI DUNG MINH HỌA"
-              : "PHẦN LỊCH SỬ ĐÃ TẢI"}
+            {"PHẦN LỊCH SỬ ĐÃ TẢI"}
           </span>
         </div>
         <div ref={setContent} className="mx-auto flex w-full flex-col">
           {visible.map((message, index) => {
             const previous =
               !query &&
-              joinsMessages(
-                visible[index - 1],
-                message,
-                conversation.kind,
-                previewSender,
-              );
+              joinsMessages(visible[index - 1], message, conversation.kind);
             const next =
               !query &&
-              joinsMessages(
-                message,
-                visible[index + 1],
-                conversation.kind,
-                previewSender,
-              );
+              joinsMessages(message, visible[index + 1], conversation.kind);
             const position = bubblePosition(previous, next);
-            const sender = preview
-              ? previewSender(message)
-              : message.senderName ||
-                (conversation.kind === "user"
-                  ? conversation.title
-                  : "Người gửi chưa rõ");
+            const sender =
+              message.senderName ||
+              (conversation.kind === "user"
+                ? conversation.title
+                : "Người gửi chưa rõ");
             return (
-              <div
-                key={message.id}
-                id={`message-${message.id}`}
-                data-message-group-position={position}
-                className={`flex items-end gap-2.5 ${index === 0 ? "" : previous ? "mt-[3px]" : "mt-3"} ${message.selfSent ? "flex-row-reverse" : ""}`}
-              >
-                {!message.selfSent ? (
-                  next ? (
-                    <div
-                      className={preview ? "w-14 shrink-0" : "w-8 shrink-0"}
-                    />
-                  ) : (
-                    <Avatar
-                      name={sender}
-                      size={preview ? "chat" : "bubble"}
-                      illustrated={preview}
-                    />
-                  )
+              <Fragment key={message.id}>
+                {index === 0 ||
+                messageDay(visible[index - 1].sourceTime) !==
+                  messageDay(message.sourceTime) ? (
+                  <MessageDateSeparator time={message.sourceTime} />
                 ) : null}
                 <div
-                  className={`flex min-w-0 flex-1 flex-col ${message.selfSent ? "items-end" : "items-start"}`}
+                  id={`message-${message.id}`}
+                  data-message-group-position={position}
+                  className={`flex items-end gap-2.5 ${index === 0 ? "" : previous ? "mt-[3px]" : "mt-3"} ${message.selfSent ? "flex-row-reverse" : ""}`}
                 >
-                  {!previous && !message.selfSent ? (
-                    <p
-                      data-sender-label
-                      className="mb-1 ml-3 max-w-full truncate text-xs font-medium text-[var(--ink-muted)]"
-                    >
-                      {sender}
-                    </p>
-                  ) : null}
-                  <MessageBubble
-                    message={message}
-                    group={conversation.kind === "group"}
-                    showReaction={!preview || message.id !== "preview-m2"}
-                    position={position}
-                  >
-                    {!preview && !conversation.fixture ? (
-                      <RichMessage
+                  {!message.selfSent ? (
+                    next ? (
+                      <div className={"w-8 shrink-0"} />
+                    ) : (
+                      <Avatar
+                        name={sender}
                         platform={conversation.platform}
-                        message={message}
-                        capabilities={canSend ? capabilities : null}
-                        onAction={action}
-                        onError={onError}
-                        onQuote={(row, edit = false) => {
-                          setQuote({ message: row, edit });
-                          requestId.current = null;
-                          if (edit) setDraft(row.body);
-                          document.getElementById("draft")?.focus();
-                        }}
+                        conversationId={
+                          conversation.fixture ? undefined : conversation.id
+                        }
+                        messageId={message.id}
+                        senderKey={message.senderKey ?? undefined}
+                        size={"bubble"}
                       />
+                    )
+                  ) : null}
+                  <div
+                    className={`flex min-w-0 flex-1 flex-col ${message.selfSent ? "items-end" : "items-start"}`}
+                  >
+                    {!previous && !message.selfSent ? (
+                      <p
+                        data-sender-label
+                        className="mb-1 ml-3 max-w-full truncate text-xs font-medium text-[var(--ink-muted)]"
+                      >
+                        <EmojiText text={sender} />
+                      </p>
                     ) : null}
-                  </MessageBubble>
+                    <MessageBubble
+                      message={message}
+                      group={conversation.kind === "group"}
+                      position={position}
+                    >
+                      {!conversation.fixture ? (
+                        <RichMessage
+                          platform={conversation.platform}
+                          message={message}
+                          capabilities={canSend ? capabilities : null}
+                          onAction={action}
+                          onError={onError}
+                          onQuote={(row, edit = false) => {
+                            setQuote({ message: row, edit });
+                            requestId.current = null;
+                            if (edit) {
+                              setDraft(row.body);
+                              draftValue.current = row.body;
+                            }
+                            document.getElementById("draft")?.focus();
+                          }}
+                        />
+                      ) : null}
+                    </MessageBubble>
+                  </div>
                 </div>
-              </div>
+              </Fragment>
             );
           })}
           {outbox
             .filter((item) => !item.echoed)
-            .map((item) => (
-              <div key={item.id} className="mt-3 flex justify-end">
-                <MessageBubble
-                  group={conversation.kind === "group"}
-                  status={item.state}
-                  message={{
-                    id: item.id,
-                    body: item.body,
-                    sourceTime: item.createdAt ?? 0,
-                    selfSent: true,
-                    fixture: false,
-                    contentType: "text",
-                  }}
-                />
-              </div>
+            .map((item, index, pending) => (
+              <Fragment key={item.id}>
+                {messageDay(item.createdAt ?? 0) !==
+                  messageDay(
+                    index > 0
+                      ? (pending[index - 1].createdAt ?? 0)
+                      : (visible.at(-1)?.sourceTime ?? -1),
+                  ) ||
+                (index === 0 && !visible.length) ? (
+                  <MessageDateSeparator time={item.createdAt ?? 0} />
+                ) : null}
+                <div className="mt-3 flex justify-end">
+                  <MessageBubble
+                    group={conversation.kind === "group"}
+                    status={item.state}
+                    message={{
+                      id: item.id,
+                      body: item.body,
+                      sourceTime: item.createdAt ?? 0,
+                      selfSent: true,
+                      fixture: false,
+                      contentType: "text",
+                    }}
+                  />
+                </div>
+              </Fragment>
             ))}
           {!visible.length && ready ? (
             <p className="py-10 text-center text-xs text-[var(--ink-muted)]">
@@ -475,22 +556,7 @@ export function ConversationPane({
                 : "Chưa có tin nhắn trong phần lịch sử này."}
             </p>
           ) : null}
-          {preview && !query ? (
-            <>
-              <div className="ml-[66px] pt-1">
-                <MediaPreview />
-              </div>
-              <div className="flex items-end gap-2.5">
-                <Avatar name="Minh Anh" size="chat" illustrated />
-                <div className="rounded-[18px] bg-[var(--brand-soft)] px-4 py-2.5">
-                  <p className="mb-2 text-[11px] font-bold text-[var(--ink-muted)]">
-                    Minh Anh
-                  </p>
-                  <AudioPreview />
-                </div>
-              </div>
-            </>
-          ) : null}
+          {null}
         </div>
       </div>
       <div className="shrink-0 px-6 pb-2 pt-3 max-[1100px]:px-3">
@@ -513,135 +579,11 @@ export function ConversationPane({
                   : "Không thể hoàn tất thao tác. Kiểm tra kết nối và thử lại."}
               </p>
             ))}
-          <label className="sr-only" htmlFor="draft">
-            Bản nháp riêng cho hội thoại
-          </label>
-          {!preview && !conversation.fixture ? (
-            <div className="mb-2 flex flex-wrap gap-2 text-xs text-[var(--ink)]">
-              <details className="rounded-lg bg-[var(--selected)] px-3 py-2">
-                <summary className="cursor-pointer">Emoji</summary>
-                <div
-                  aria-label="Chọn emoji cho bản nháp"
-                  className="mt-2 flex max-w-64 flex-wrap gap-1"
-                >
-                  {[
-                    "😀",
-                    "😊",
-                    "😂",
-                    "❤️",
-                    "👍",
-                    "🎉",
-                    "🙏",
-                    "😮",
-                    "😢",
-                    "😡",
-                    "✅",
-                    "🔥",
-                  ].map((emoji) => (
-                    <button
-                      key={emoji}
-                      disabled={!ready || submitting}
-                      aria-label={`Chèn ${emoji}`}
-                      className="min-h-9 min-w-9 rounded-lg text-lg hover:bg-[var(--brand-soft)]"
-                      onClick={() => {
-                        const text = (draft + emoji).slice(0, 8000);
-                        setDraft(text);
-                        requestId.current = null;
-                        setSaved(false);
-                        void save(text);
-                      }}
-                    >
-                      {emoji}
-                    </button>
-                  ))}
-                </div>
-              </details>
-              {capabilities?.sticker ? (
-                <details className="rounded-lg bg-[var(--selected)] px-3 py-2">
-                  <summary className="cursor-pointer">Nhãn dán đã nhận</summary>
-                  <div className="mt-2 flex max-h-36 max-w-72 flex-wrap gap-2 overflow-y-auto">
-                    {messages
-                      .filter(
-                        (m) =>
-                          m.contentType === "sticker" &&
-                          m.rich?.contextAvailable &&
-                          !m.rich.recalled,
-                      )
-                      .slice(-20)
-                      .map((m) => (
-                        <button
-                          key={m.id}
-                          disabled={!canSend || sendingSticker}
-                          aria-label="Gửi nhãn dán đã nhận"
-                          className="grid min-h-12 min-w-12 place-items-center rounded-lg bg-[var(--surface)] p-2 disabled:opacity-40"
-                          onClick={() => {
-                            if (stickerLock.current) return;
-                            stickerLock.current = true;
-                            setSendingSticker(true);
-                            void action("sticker", m.id)
-                              .catch((e) => onError(errorText(e)))
-                              .finally(() => {
-                                stickerLock.current = false;
-                                setSendingSticker(false);
-                              });
-                          }}
-                        >
-                          {m.rich?.attachments[0]?.fileId ? (
-                            <img
-                              className="size-12 object-contain"
-                              src={mediaURL(m.rich.attachments[0].fileId)}
-                              alt="Nhãn dán"
-                            />
-                          ) : (
-                            "Gửi nhãn dán"
-                          )}
-                        </button>
-                      ))}
-                    {!messages.some(
-                      (m) =>
-                        m.contentType === "sticker" &&
-                        m.rich?.contextAvailable &&
-                        !m.rich.recalled,
-                    ) ? (
-                      <p className="max-w-60 text-[var(--ink-muted)]">
-                        Chưa có nhãn dán trong phần lịch sử đã tải. Nhận hoặc
-                        tải lại lịch sử để chọn.
-                      </p>
-                    ) : null}
-                  </div>
-                </details>
-              ) : null}
-            </div>
-          ) : null}
-          {!preview && !conversation.fixture ? (
-            <MediaComposer
-              onAlbum={
-                capabilities?.album
-                  ? async (files, clientId) => {
-                      await richApi.album(conversation.id, files, clientId);
-                      setOperations(await richApi.operations(conversation.id));
-                    }
-                  : undefined
-              }
-              disabled={!canSend || !capabilities?.media}
-              onError={onError}
-              onSend={async (file) => {
-                await richApi.queue(
-                  conversation.id,
-                  "media",
-                  null,
-                  "",
-                  file,
-                  file.id,
-                );
-                setOperations(await richApi.operations(conversation.id));
-              }}
-            />
-          ) : null}
           {quote ? (
             <div className="mb-2 flex items-center gap-2 rounded-xl bg-[var(--selected)] p-3 text-sm">
               <span className="min-w-0 flex-1 truncate">
-                {quote.edit ? "Sửa tin" : "Trả lời"}: {quote.message.body}
+                {quote.edit ? "Sửa tin" : "Trả lời"}:{" "}
+                <EmojiText text={quote.message.body} />
               </span>
               <button
                 aria-label="Hủy trả lời hoặc chỉnh sửa"
@@ -652,68 +594,168 @@ export function ConversationPane({
               </button>
             </div>
           ) : null}
+          {selectedSticker ? (
+            <div className="mb-2 flex items-center gap-2 rounded-xl bg-[var(--surface)] p-2">
+              {selectedSticker.rich?.attachments[0]?.fileId ? (
+                <img
+                  src={mediaURL(selectedSticker.rich.attachments[0].fileId)}
+                  alt="Nhãn dán chờ gửi"
+                  className="size-14 object-contain"
+                />
+              ) : (
+                <Sticker size={28} />
+              )}
+              <span className="text-xs">Nhãn dán chờ gửi</span>
+              <button
+                type="button"
+                aria-label="Bỏ nhãn dán"
+                disabled={submitting}
+                onClick={() => setSelectedSticker(null)}
+                className="grid size-8 place-items-center rounded-lg hover:bg-[var(--selected)]"
+              >
+                <X size={16} />
+              </button>
+            </div>
+          ) : null}
+          <ComposerInput
+            value={draft}
+            disabled={!ready}
+            onChange={(text) => {
+              setDraft(text);
+              draftValue.current = text;
+              requestId.current = null;
+              void save(text);
+            }}
+            onSend={() => void send()}
+          />
           <div className="flex items-end gap-2">
-            <textarea
-              id="draft"
-              rows={1}
-              placeholder="Nhập tin nhắn…"
-              value={draft}
-              disabled={!ready || submitting}
-              maxLength={8000}
-              onChange={(e) => {
-                setDraft(e.target.value);
-                requestId.current = null;
-                setSaved(false);
-                void save(e.target.value);
-              }}
-              onKeyDown={(e) => {
-                if (e.ctrlKey && e.key === "Enter") {
-                  e.preventDefault();
-                  void save();
-                }
-              }}
-              className="max-h-[120px] min-h-[45px] min-w-0 flex-1 resize-none bg-transparent py-3 text-[14px] leading-6 text-[var(--ink)] outline-none placeholder:text-[var(--ink-subtle)]"
-            />
+            <div className="min-w-0 flex-1">
+              {!conversation.fixture ? (
+                <MediaComposer
+                  key={conversation.id}
+                  files={files}
+                  onFilesChange={setFiles}
+                  onBusyChange={setMediaBusy}
+                  disabled={
+                    !canSend ||
+                    !capabilities?.media ||
+                    submitting ||
+                    !!quote?.edit
+                  }
+                  onError={onError}
+                >
+                  {!conversation.fixture ? (
+                    <div className="flex items-center gap-1 text-xs text-[var(--ink)]">
+                      <ExpressionPicker
+                        key={conversation.id}
+                        disabled={!ready || submitting}
+                        gifDisabled={
+                          !canSend ||
+                          !capabilities?.media ||
+                          submitting ||
+                          mediaBusy ||
+                          !!quote?.edit ||
+                          files.length >= 10
+                        }
+                        onGifSend={async (file, signal) => {
+                          signal.throwIfAborted();
+                          if (files.length >= 10)
+                            throw Error("Chỉ có thể đính kèm tối đa 10 tệp.");
+                          setFiles((current) =>
+                            [...current, file].slice(0, 10),
+                          );
+                        }}
+                        gifAddToComposer
+                        onSelect={(emoji) => {
+                          const text = (draft + emoji).slice(0, 8000);
+                          setDraft(text);
+                          draftValue.current = text;
+                          requestId.current = null;
+                          void save(text);
+                        }}
+                      />
+                      {capabilities?.sticker ? (
+                        <details className="relative">
+                          <summary
+                            aria-label="Nhãn dán đã nhận"
+                            title="Nhãn dán"
+                            className="grid size-9 cursor-pointer place-items-center rounded-xl text-[var(--ink-muted)] hover:bg-[var(--selected)]"
+                          >
+                            <Ticket size={19} />
+                          </summary>
+                          <div className="absolute bottom-full left-0 z-20 mb-2 flex max-h-48 w-72 flex-wrap gap-2 overflow-y-auto rounded-2xl bg-[var(--surface)] p-3 shadow-xl">
+                            {messages
+                              .filter(
+                                (m) =>
+                                  m.contentType === "sticker" &&
+                                  m.rich?.contextAvailable &&
+                                  !m.rich.recalled,
+                              )
+                              .slice(-20)
+                              .map((m) => (
+                                <button
+                                  key={m.id}
+                                  disabled={!canSend || submitting}
+                                  aria-label="Chọn nhãn dán đã nhận"
+                                  className="grid min-h-12 min-w-12 place-items-center rounded-lg bg-[var(--surface)] p-2 disabled:opacity-40"
+                                  onClick={(event) => {
+                                    setSelectedSticker(m);
+                                    selectedStickerRequest.current =
+                                      crypto.randomUUID();
+                                    event.currentTarget
+                                      .closest("details")
+                                      ?.removeAttribute("open");
+                                  }}
+                                >
+                                  {m.rich?.attachments[0]?.fileId ? (
+                                    <img
+                                      className="size-12 object-contain"
+                                      src={mediaURL(
+                                        m.rich.attachments[0].fileId,
+                                      )}
+                                      alt="Nhãn dán"
+                                    />
+                                  ) : (
+                                    "Gửi nhãn dán"
+                                  )}
+                                </button>
+                              ))}
+                            {!messages.some(
+                              (m) =>
+                                m.contentType === "sticker" &&
+                                m.rich?.contextAvailable &&
+                                !m.rich.recalled,
+                            ) ? (
+                              <p className="max-w-60 text-[var(--ink-muted)]">
+                                Chưa có nhãn dán trong phần lịch sử đã tải. Nhận
+                                hoặc tải lại lịch sử để chọn.
+                              </p>
+                            ) : null}
+                          </div>
+                        </details>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </MediaComposer>
+              ) : null}
+            </div>
             <button
-              aria-label="Lưu nháp"
-              title="Lưu nháp · Ctrl+Enter"
-              disabled={!ready || saving}
-              onClick={() => void save()}
-              className="mb-1 rounded-xl p-2 text-[var(--ink-muted)] hover:bg-[var(--selected)]"
-            >
-              <Save size={18} />
-            </button>
-            <button
-              disabled={!canSend || !ready || submitting || !draft.trim()}
-              aria-label="Gửi"
-              title={
-                canSend
-                  ? `Gửi qua tài khoản ${conversation.platform === "zalo" ? "Zalo" : "Messenger"} của hội thoại này`
-                  : "Kết nối tài khoản của hội thoại để gửi"
+              type="button"
+              disabled={
+                !canSend ||
+                !ready ||
+                submitting ||
+                mediaBusy ||
+                (!draft.trim() && !files.length && !selectedSticker)
               }
+              aria-label="Gửi"
+              title="Gửi · Enter"
               onClick={() => void send()}
-              className="mb-1 rounded-xl p-2 text-[var(--brand)]"
+              className="mb-1 grid size-9 shrink-0 place-items-center rounded-xl bg-[var(--brand)] text-[var(--on-brand)] disabled:opacity-40"
             >
               <Send size={19} />
             </button>
           </div>
-        </div>
-        <div
-          role="status"
-          className="flex min-h-5 items-center justify-between px-3 pt-1.5 text-[9px] text-[var(--ink-subtle)]"
-        >
-          <span>
-            {saved
-              ? preview
-                ? "Đã giữ nháp trong bản xem mẫu"
-                : "Đã lưu trên máy"
-              : preview
-                ? "Bản xem mẫu không gửi tin lên nền tảng."
-                : "Bản nháp được tự động lưu trên máy."}
-          </span>
-          <span className="ml-2 shrink-0">
-            {saving ? "Đang lưu…" : "Ctrl + Enter"}
-          </span>
         </div>
       </div>
     </section>

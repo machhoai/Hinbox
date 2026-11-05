@@ -45,10 +45,16 @@ export function MessengerPanel({
         connected
           ? "Đã kết nối"
           : phase === "connecting"
-            ? "Hoàn tất đăng nhập trong cửa sổ vừa mở"
+            ? connection?.hasSession
+              ? "Đang kết nối lại…"
+              : "Hoàn tất đăng nhập trong trình duyệt mặc định vừa mở"
             : phase === "error"
-              ? "Kết nối không thành công"
-              : "Chưa kết nối"
+              ? connection?.errorCode === "browser_unavailable"
+                ? "Không mở được trình duyệt mặc định. Kiểm tra trình duyệt trong cài đặt Windows rồi đăng nhập lại."
+                : "Kết nối chưa thành công. App sẽ tự thử lại nếu còn phiên đăng nhập."
+              : phase === "auth_required"
+                ? "Vui lòng đăng nhập Messenger để kết nối"
+                : "Chưa kết nối"
       }
     >
       {connected ? (
@@ -111,7 +117,9 @@ export function MessengerPanel({
               ? connected
                 ? "Ngắt kết nối"
                 : "Hủy đăng nhập"
-              : "Kết nối"}
+              : !connection?.hasSession || phase === "auth_required"
+                ? "Đăng nhập"
+                : "Kết nối lại"}
         </button>
         {connection?.hasSession ? (
           <button

@@ -8,8 +8,10 @@ from inspect_transfer import unprotect, protect_json
 
 root = Path(".g35/runs") / sys.argv[1]
 key = unprotect(root / "transfer-key.dpapi")
-path = Path(os.environ["LOCALAPPDATA"]) / "dev.unifiedinbox.desktop/inbox.sqlite3"
+path = Path(os.environ.get("UNIFIEDINBOX_APP_DATA",str(Path(os.environ["LOCALAPPDATA"]) / "dev.unifiedinbox.desktop"))) / "inbox.sqlite3"
 db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+db.execute("PRAGMA query_only=ON")
+db.execute("PRAGMA trusted_schema=OFF")
 db.row_factory = sqlite3.Row
 with db:
     accounts = db.execute("SELECT id FROM accounts WHERE platform='zalo' AND source_id=? AND fixture=0", (key["ownId"],)).fetchall()

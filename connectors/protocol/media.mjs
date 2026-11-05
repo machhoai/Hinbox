@@ -23,7 +23,13 @@ export function mediaURL(value, platform) {
     throw Error("INVALID_MEDIA_HOST");
   return u.href;
 }
-export async function fetchMedia(url, platform, fetcher, signal) {
+export async function fetchMedia(
+  url,
+  platform,
+  fetcher,
+  signal,
+  maxBytes = MAX_MEDIA_BYTES,
+) {
   let next = mediaURL(url, platform);
   const timeout = AbortSignal.timeout(60000);
   signal = signal ? AbortSignal.any([signal, timeout]) : timeout;
@@ -39,7 +45,7 @@ export async function fetchMedia(url, platform, fetcher, signal) {
     }
     if (
       !response.ok ||
-      Number(response.headers.get("content-length")) > MAX_MEDIA_BYTES
+      Number(response.headers.get("content-length")) > maxBytes
     ) {
       await response.body?.cancel();
       throw Error("MEDIA_RESPONSE_REJECTED");
@@ -49,7 +55,7 @@ export async function fetchMedia(url, platform, fetcher, signal) {
     for await (const part of response.body) {
       signal.throwIfAborted();
       length += part.length;
-      if (length > MAX_MEDIA_BYTES) {
+      if (length > maxBytes) {
         await response.body.cancel?.().catch(() => {});
         throw Error("MEDIA_TOO_LARGE");
       }

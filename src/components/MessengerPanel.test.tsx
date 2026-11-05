@@ -28,6 +28,36 @@ const connected: Connection = {
 };
 beforeEach(() => vi.resetAllMocks());
 afterEach(cleanup);
+it("distinguishes saved-session reconnect from interactive default-browser login", () => {
+  const view = render(
+    <MessengerPanel
+      connection={{ ...connected, phase: "connecting" }}
+      onChange={vi.fn()}
+      onError={vi.fn()}
+    />,
+  );
+  expect(screen.getByText("Đang kết nối lại…")).toBeInTheDocument();
+  view.rerender(
+    <MessengerPanel
+      connection={{ ...connected, phase: "connecting", hasSession: false }}
+      onChange={vi.fn()}
+      onError={vi.fn()}
+    />,
+  );
+  expect(screen.getByText(/trình duyệt mặc định vừa mở/)).toBeInTheDocument();
+  view.rerender(
+    <MessengerPanel
+      connection={{ ...connected, phase: "auth_required", hasSession: false }}
+      onChange={vi.fn()}
+      onError={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole("button", { name: "Đăng nhập" })).toBeEnabled();
+  expect(
+    screen.getByText("Vui lòng đăng nhập Messenger để kết nối"),
+  ).toBeInTheDocument();
+  expect(calls.connectMessenger).not.toHaveBeenCalled();
+});
 it("validates the PIN and clears it after an explicit restore request", async () => {
   calls.restoreMessengerHistory.mockResolvedValue(undefined);
   render(
@@ -60,7 +90,7 @@ it("connects only on click and logs out with the forget flag", async () => {
   );
   expect(calls.connectMessenger).not.toHaveBeenCalled();
   calls.connectMessenger.mockResolvedValue(connected);
-  fireEvent.click(screen.getByRole("button", { name: "Kết nối" }));
+  fireEvent.click(screen.getByRole("button", { name: "Đăng nhập" }));
   await waitFor(() => expect(onChange).toHaveBeenCalledWith(connected));
   view.rerender(
     <MessengerPanel

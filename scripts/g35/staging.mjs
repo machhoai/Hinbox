@@ -48,8 +48,12 @@ export async function stageTransfer(
 ) {
   const url = validateInfo(data, publicKey);
   const response = await fetcher(url, { redirect: "error", signal });
-  if (!response.ok || !response.body)
-    throw new Error("TRANSFER_DOWNLOAD_FAILED");
+  if (!response.ok || !response.body) {
+    const error = new Error("TRANSFER_DOWNLOAD_FAILED");
+    error.status = response.status;
+    await response.body?.cancel().catch(() => {});
+    throw error;
+  }
   const chunks = [];
   let size = 0;
   for await (const chunk of response.body) {
@@ -93,4 +97,55 @@ export async function stageTransfer(
     mapped: false,
     imported: false,
   };
+}
+
+// Only retry the read-only download of the same signed descriptor. Never send
+// another phone request, replace a staged file, or retry corrupt/unsafe data.
+export async function stageTransferWithRetry(
+  data,
+  publicKey,
+  seal,
+  signal,
+  fetcher = fetch,
+  root = resolve(".g35/staging"),
+  options = {},
+) {
+  const wait =
+    options.wait ??
+    ((ms) =>
+      new Promise((accept, reject) => {
+        const abort = () => {
+          clearTimeout(timer);
+          reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+        };
+        const timer = setTimeout(() => {
+          signal.removeEventListener("abort", abort);
+          accept();
+        }, ms);
+        signal.addEventListener("abort", abort, { once: true });
+        if (signal.aborted) abort();
+      }));
+  const delays = [1000, 2500, 5000, 10000, 20000];
+  for (let attempt = 0; attempt <= delays.length; attempt++) {
+    signal.throwIfAborted();
+    try {
+      return await stageTransfer(data, publicKey, seal, signal, fetcher, root);
+    } catch (error) {
+      signal.throwIfAborted();
+      const transient =
+        (error.message === "TRANSFER_DOWNLOAD_FAILED" &&
+          [404, 408, 425, 429, 500, 502, 503, 504].includes(error.status)) ||
+        [
+          "ECONNRESET",
+          "ETIMEDOUT",
+          "ECONNREFUSED",
+          "UND_ERR_CONNECT_TIMEOUT",
+          "UND_ERR_SOCKET",
+          "EAI_AGAIN",
+        ].includes(error.cause?.code ?? error.code);
+      if (!transient || attempt === delays.length) throw error;
+      options.onRetry?.(attempt + 1, error);
+      await wait(delays[attempt]);
+    }
+  }
 }

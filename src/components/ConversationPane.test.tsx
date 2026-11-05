@@ -21,11 +21,13 @@ const calls = vi.hoisted(() => ({
 }));
 vi.mock("../api", () => ({ api: calls, errorText: () => "Lỗi thử nghiệm" }));
 const richCalls = vi.hoisted(() => ({
+  pick: vi.fn().mockResolvedValue([]),
   queue: vi.fn().mockResolvedValue("operation"),
   operations: vi.fn().mockResolvedValue([]),
 }));
 vi.mock("../rich-api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../rich-api")>()),
+  inspectMedia: vi.fn(async (file) => file),
   richApi: {
     ...richCalls,
     capabilities: vi.fn().mockResolvedValue({
@@ -47,6 +49,180 @@ vi.mock("../rich-api", async (importOriginal) => ({
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+});
+it("sends staged attachments from the composer button and preserves unsent files after partial failure", async () => {
+  calls.draft.mockResolvedValueOnce("");
+  const one = {
+    id: "file-one",
+    name: "one.pdf",
+    kind: "file",
+    mime: "application/pdf",
+    size: 2048,
+  };
+  const two = { ...one, id: "file-two", name: "two.pdf" };
+  richCalls.pick.mockResolvedValueOnce([one, two]);
+  richCalls.queue
+    .mockResolvedValueOnce("accepted")
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce("accepted");
+  const error = vi.fn();
+  render(
+    <ConversationPane
+      conversation={{
+        id: "attachments",
+        platform: "zalo",
+        title: "Files",
+        preview: "",
+        updatedAt: 1,
+        unread: 0,
+        kind: "user",
+        fixture: false,
+      }}
+      canSend
+      onError={error}
+    />,
+  );
+  await waitFor(() =>
+    expect(screen.getByRole("button", { name: "Thêm tệp" })).toBeEnabled(),
+  );
+  expect(screen.getByRole("button", { name: "Gửi" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Thêm tệp" }));
+  await screen.findByText("two.pdf");
+  expect(richCalls.queue).not.toHaveBeenCalled();
+  expect(
+    screen.queryByRole("button", { name: "Lưu nháp" }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Gửi" }));
+  await waitFor(() => expect(error).toHaveBeenCalled());
+  expect(screen.queryByText("one.pdf")).not.toBeInTheDocument();
+  expect(screen.getByText("two.pdf")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Gửi" }));
+  await waitFor(() =>
+    expect(screen.queryByText("two.pdf")).not.toBeInTheDocument(),
+  );
+  expect(richCalls.queue.mock.calls.map((call) => call[4]?.id)).toEqual([
+    "file-one",
+    "file-two",
+    "file-two",
+  ]);
+  expect(richCalls.queue.mock.calls.map((call) => call[5])).toEqual([
+    "file-one",
+    "file-two",
+    "file-two",
+  ]);
+  expect(calls.queueText).not.toHaveBeenCalled();
+});
+
+it("autosaves typing and uses Enter to send while Ctrl+Enter only adds a line", async () => {
+  calls.draft.mockResolvedValueOnce("");
+  calls.queueText.mockResolvedValueOnce("accepted");
+  render(
+    <ConversationPane
+      conversation={{
+        id: "keyboard",
+        platform: "messenger",
+        title: "Keys",
+        preview: "",
+        updatedAt: 1,
+        unread: 0,
+        kind: "user",
+        fixture: false,
+      }}
+      canSend
+      onError={vi.fn()}
+    />,
+  );
+  const input = screen.getByRole("textbox", {
+    name: "Bản nháp riêng cho hội thoại",
+  }) as HTMLTextAreaElement;
+  await waitFor(() => expect(input).toBeEnabled());
+  fireEvent.change(input, { target: { value: "Line 1" } });
+  expect(calls.saveDraft).toHaveBeenCalledWith("keyboard", "Line 1");
+  input.setSelectionRange(6, 6);
+  fireEvent.keyDown(input, { key: "Enter", ctrlKey: true });
+  expect(input).toHaveValue("Line 1\n");
+  expect(calls.queueText).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() =>
+    expect(calls.queueText).toHaveBeenCalledWith(
+      "keyboard",
+      "Line 1\n",
+      expect.any(String),
+    ),
+  );
+  await waitFor(() => expect(input).toHaveValue(""));
+});
+it("shows one date separator per visible day, including when searching", async () => {
+  const clock = vi
+    .spyOn(Date, "now")
+    .mockReturnValue(Date.parse("2026-11-05T10:00:00+07:00"));
+  const row = {
+    id: "old",
+    body: "Nội dung cũ",
+    sourceTime: Date.parse("2026-11-03T12:00:00+07:00"),
+    selfSent: false,
+    contentType: "text",
+    fixture: false,
+  };
+  calls.messages.mockResolvedValueOnce([
+    row,
+    {
+      ...row,
+      id: "yesterday",
+      body: "Nội dung hôm qua",
+      sourceTime: Date.parse("2026-11-04T23:59:00+07:00"),
+    },
+    {
+      ...row,
+      id: "today",
+      body: "Nội dung hôm nay",
+      sourceTime: Date.parse("2026-11-05T00:01:00+07:00"),
+    },
+    {
+      ...row,
+      id: "today2",
+      body: "Nội dung cùng ngày",
+      sourceTime: Date.parse("2026-11-05T00:02:00+07:00"),
+    },
+  ]);
+  try {
+    render(
+      <ConversationPane
+        conversation={{
+          id: "dated",
+          title: "Hội thoại",
+          platform: "zalo",
+          preview: "",
+          updatedAt: 0,
+          unread: 0,
+          kind: "user",
+          fixture: false,
+        }}
+        onError={vi.fn()}
+      />,
+    );
+    await screen.findByText("Nội dung hôm nay");
+    expect(
+      screen.getAllByRole("separator").map((node) => node.textContent),
+    ).toEqual(["03/11/2026", "Hôm qua", "Hôm nay"]);
+    expect(document.getElementById("message-yesterday")).toHaveAttribute(
+      "data-message-group-position",
+      "single",
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: "Tìm kiếm trong tin nhắn" }),
+    );
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Tìm trong lịch sử đã tải" }),
+      { target: { value: "hôm nay" } },
+    );
+    expect(screen.getAllByRole("separator")).toHaveLength(1);
+    expect(
+      screen.getByRole("separator", { name: "Hôm nay" }),
+    ).toBeInTheDocument();
+  } finally {
+    clock.mockRestore();
+  }
 });
 it("loads older messages at the top and coalesces repeated scroll/wheel events", async () => {
   const row = {

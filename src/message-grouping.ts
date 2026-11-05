@@ -1,4 +1,5 @@
 import type { Message } from "./contracts";
+import { messageDay } from "./message-dates";
 export const MESSAGE_GROUP_GAP_MS = 5 * 60 * 1000;
 export type BubblePosition = "single" | "first" | "middle" | "last";
 export function joinsMessages(
@@ -16,11 +17,8 @@ export function joinsMessages(
     return false;
   const gap = current.sourceTime - previous.sourceTime;
   if (gap < 0 || gap > MESSAGE_GROUP_GAP_MS) return false;
-  const date = (time: number) => {
-    const d = new Date(time);
-    return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-  };
-  if (date(previous.sourceTime) !== date(current.sourceTime)) return false;
+  if (messageDay(previous.sourceTime) !== messageDay(current.sourceTime))
+    return false;
   if (
     previous.rich?.recalled ||
     current.rich?.recalled ||

@@ -232,3 +232,63 @@ test("rich Zalo separates private transport, resolves replies and emits reaction
   assert.equal(patches[0].body, "");
   assert.equal(patches[0].mine, true);
 });
+
+test("Zalo preserves GIF bytes and extension for animated uploads and recognizes incoming GIFs", async () => {
+  const root = await mkdtemp(join(tmpdir(), "ui-g3-gif-"));
+  try {
+    const path = join(root, "opaque-cache-id");
+    const bytes = Buffer.from(
+      "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+      "base64",
+    );
+    await writeFile(path, bytes);
+    const api = {
+      sendMessage: async (value) => {
+        const file = value.attachments[0];
+        assert.equal(file.filename, "GIPHY.gif");
+        assert.deepEqual(file.data, bytes);
+        assert.equal(file.metadata.width, 1);
+        assert.equal(file.metadata.height, 1);
+        return { attachment: [{ msgId: "gif-provider-id" }] };
+      },
+    };
+    const result = await executeZaloOperation(
+      api,
+      {
+        ...base,
+        operation: "media",
+        file: {
+          path,
+          name: "GIPHY.gif",
+          mime: "image/gif",
+          kind: "image",
+          size: bytes.length,
+        },
+      },
+      null,
+      new AbortController().signal,
+    );
+    assert.equal(result.state, "accepted");
+    assert.equal(result.providerId, "gif-provider-id");
+    const row = richZaloMessage({
+      threadId: "123",
+      type: 0,
+      isSelf: false,
+      data: {
+        msgId: "gif-incoming",
+        cliMsgId: "gif-client",
+        ts: "1793668200000",
+        msgType: "chat.gif",
+        content: { href: "https://a.zdn.vn/test.gif", title: "animation.gif" },
+      },
+    });
+    assert.equal(row.message.contentType, "image");
+    assert.equal(row.attachments[0].kind, "image");
+    assert.equal(
+      row.attachments[0].descriptor.url,
+      "https://a.zdn.vn/test.gif",
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

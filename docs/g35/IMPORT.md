@@ -1,5 +1,7 @@
 # G3.5 — Gộp lịch sử vào hội thoại đang có, 04/11/2026
 
+**Báo cáo lịch sử của lượt máy nhà.** Kết quả mới ngày 05/11 đã giải chuyển ID bằng API Zalo và đưa 124.130 bản ghi/393 hội thoại của bản iPhone nhận được vào inbox chính, gồm cả hội thoại mới khi ID không trùng. Xem [trạng thái hiện tại](IDENTITY.md).
+
 ## Yêu cầu áp dụng
 
 Người dùng xác nhận trong chat: gộp đúng hội thoại đã có, **không tạo hội thoại mới**, không thêm lại tin đã có. Không yêu cầu người dùng tự đối chiếu 90 người gửi. Hội thoại không có bằng chứng ID đủ chắc được giữ ngoài import; không ghép theo tên.
@@ -49,5 +51,7 @@ src-tauri/target/debug/mobile-import.exe apply <app-data-dir> <import-plan.dpapi
 Preview chỉ đọc DB. Apply có migrations, do đó lưu backup nhất quán và dùng phiên bản app tương thích schema 7. Không đưa run folder/plan/backup/cookie/URL/tên/nội dung thật vào Git. Evidence chỉ có aggregate. Các script `restore_verified.py` và `backup_import.py` là công cụ phục hồi của lượt này, không chạy mặc định hoặc tự khôi phục đè kho đang có tin.
 
 ## Cổng còn lại
+
+**Cập nhật 05/11:** đoạn dưới là kết luận lượt máy nhà 04/11. Luồng desktop/kho chỉ đọc và yêu cầu cho phép tạo mới khi không trùng đã được cập nhật trong [báo cáo desktop](DESKTOP.md); số liệu hai máy/bản tải không cộng dồn. Cổng toàn bộ vẫn chưa đạt.
 
 Importer đã được kiểm chứng trên phần có ánh xạ và đáp ứng quy tắc không tạo hội thoại/không nhân đôi. **Chưa nghiệm thu toàn bộ G3.5**: 88.913 dòng chưa khớp hội thoại vẫn ngoài import; cá nhân chưa có điểm đối soát, sender remote/reply/reaction/media bytes chưa đầy đủ, lỗi `transfer_error` của luồng điện thoại còn nghiên cứu. Khởi tạo mobile sync/preview/hủy trong UI desktop và đóng gói reader/runtime chưa triển khai; nút sync listener từ thay đổi UI khác không thay cho luồng mobile sync này.

@@ -1,5 +1,11 @@
 # Danh sách chức năng và ma trận kiểm chứng
 
+Avatar G3.5 — 05/11: đã triển khai ảnh hội thoại và người gửi của Zalo/Messenger tại danh sách, tiêu đề, thông tin và cuối cụm tin, có cache namespace/tải khi xem/fallback. Native tám mẫu ảnh mở được, cache giữ qua restart; còn đối chiếu live thay/gỡ ảnh và URL hết hạn. Phạm vi/giới hạn: [AVATARS](g35/AVATARS.md), [evidence](g35/avatar-evidence.json).
+
+**Cập nhật mới nhất G3.5 05/11:** lịch sử iPhone hiện nằm trong chat chính thay vì kho nghiên cứu: 124.130 bản ghi/393 hội thoại đã xác minh ID, giữ một tin thu hồi; sync tự động qua live, nhập lặp +0 và người dùng xác nhận đúng tin/người/nhóm. Sidebar tự nạp/tìm trên các trang. Media cũ, renderer chuyên biệt và nội dung không được provider xuất vẫn phải ghi giới hạn; [báo cáo hiện tại](g35/IDENTITY.md) thay kết luận ID chưa giải của lượt trước.
+
+Cập nhật G3.5 ngày 05/11: có đồng bộ điện thoại trong desktop (tải/preview/hủy/tiếp tục), import phần khớp và kho chỉ đọc phân trang cho phần chưa ghép. Lượt máy này thêm 3.697 tin, lưu riêng 120.367 bản ghi, nhập lại +0 và giữ trạng thái inbox. Đây chưa phải mức đồng bộ toàn bộ: còn ID cá nhân/hội thoại/sender, media bytes và tạo hội thoại mới không trùng. Xem [báo cáo](g35/DESKTOP.md).
+
 Ngày lập: 02/11/2026. Mọi dòng dưới đây là yêu cầu hoặc mục tiêu dự kiến, **không phải chức năng đã xây dựng**.
 
 ## Cách đọc
@@ -26,6 +32,7 @@ Ngày lập: 02/11/2026. Mọi dòng dưới đây là yêu cầu hoặc mục t
 | U04 | Tìm kiếm hội thoại local | — | — | I1 | G2 |
 | U05 | Draft theo hội thoại, phím tắt, theme, accessibility | — | — | I1 | G2–G4 |
 | U06 | Ghim/lưu trữ/mute local, phân biệt thao tác remote | — | — | I0 | G4 |
+| U07 | Gợi ý emoji theo nội dung tiếng Việt, Emojibase + Fuse.js cục bộ; giữ bộ hình Apple và màu da đã chọn | — | — | I0 | Sau G4 |
 | M01 | Gửi/nhận văn bản cá nhân và nhóm | C2 | C2 | I1 | G0/G2 |
 | M02 | Tải lịch sử theo trang, hiển thị phần thiếu | C2* | C2* | I1 | G0/G2 |
 | M03 | Nhận và phục hồi lịch sử tin mã hóa khi áp dụng | C2* | C0 | I0 | G0/G5 |

@@ -7,10 +7,12 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/rs/zerolog"
 	"go.mau.fi/mautrix-meta/pkg/messagix"
 	"go.mau.fi/mautrix-meta/pkg/messagix/cookies"
+	"go.mau.fi/mautrix-meta/pkg/messagix/httpclient"
 	"go.mau.fi/mautrix-meta/pkg/messagix/methods"
 	"go.mau.fi/mautrix-meta/pkg/messagix/securehistory"
 	"go.mau.fi/mautrix-meta/pkg/messagix/socket"
@@ -32,6 +34,14 @@ import (
 	"time"
 )
 
+func sessionRejected(err error) bool {
+	return errors.Is(err, httpclient.ErrTokenInvalidated) ||
+		errors.Is(err, httpclient.ErrChallengeRequired) ||
+		errors.Is(err, httpclient.ErrCheckpointRequired) ||
+		errors.Is(err, httpclient.ErrConsentRequired) ||
+		errors.Is(err, httpclient.ErrAccountSuspended)
+}
+
 func productID() string {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
@@ -45,6 +55,9 @@ func productID() string {
 type productHost struct {
 	catchup         chan struct{}
 	catchingUp      atomic.Bool
+	monthStarted    atomic.Bool
+	archiveMutex    sync.Mutex
+	catchupMutex    sync.Mutex
 	fetchWebHistory func(context.Context, socket.Task) (*table.LSTable, error)
 	writer          func(map[string]any)
 	events          atomic.Uint64
@@ -168,6 +181,7 @@ func (h *productHost) open(data *table.LSTable, historical bool) {
 		return
 	}
 	h.catalog.observe(data)
+	h.avatarChanges(data)
 	if len(data.LSDeleteThenInsertThread)+len(data.LSUpdateOrInsertThread)+len(data.LSVerifyHybridThreadExists)+len(data.LSUpdateThreadAuthorityAndMappingWithOTIDFromJID)+len(data.LSDeleteThenInsertContact) > 0 {
 		h.inventory()
 	}
@@ -271,6 +285,9 @@ func (h *productHost) message(thread, id, kind, title, body, content string, ts 
 func (h *productHost) encrypted(evt *events.FBMessage) { h.encryptedRich(evt) }
 
 type productCommand struct {
+	AvatarSource    string          `json:"sourceId"`
+	AvatarScope     string          `json:"scope"`
+	AvatarRequest   string          `json:"requestId"`
 	ThroughTime     int64           `json:"throughTime"`
 	ReadMessages    []productRead   `json:"readMessages"`
 	CreatedAt       int64           `json:"createdAt"`
@@ -293,6 +310,8 @@ type productCommand struct {
 	PIN             string          `json:"pin"`
 	Before          int64           `json:"before"`
 	BeforeID        string          `json:"beforeId"`
+	Since           int64           `json:"-"`
+	Deadline        time.Time       `json:"-"`
 }
 
 func runProduct() {
@@ -357,6 +376,7 @@ func runProduct() {
 	jar := &cookies.Cookies{Platform: types.Facebook}
 	jar.UpdateValues(start.Session.Cookies)
 	if len(jar.GetMissingCookieNames()) > 0 {
+		h.write(map[string]any{"kind": "status", "phase": "auth_required"})
 		return
 	}
 	gate := newFaultDialer()
@@ -366,6 +386,9 @@ func runProduct() {
 	account, data, err := client.LoadMessagesPage(authCtx)
 	authCancel()
 	if err != nil {
+		if sessionRejected(err) {
+			h.write(map[string]any{"kind": "status", "phase": "auth_required"})
+		}
 		return
 	}
 	name := "Messenger"
@@ -385,7 +408,10 @@ func runProduct() {
 		}
 	})
 	go func() {
-		if client.Connect(ctx) != nil {
+		if err := client.Connect(ctx); err != nil {
+			if sessionRejected(err) {
+				h.write(map[string]any{"kind": "status", "phase": "auth_required"})
+			}
 			cancel()
 		}
 	}()
@@ -413,7 +439,7 @@ func runProduct() {
 		case <-ctx.Done():
 			return
 		case <-h.catchup:
-			h.catchUp(encrypted)
+			go h.catchUp(encrypted)
 		case cmd := <-commands:
 			if cmd.Kind == "network_test" {
 				gate.setOffline(true)
@@ -438,7 +464,9 @@ func runProduct() {
 				}
 				continue
 			}
-			if cmd.Kind == "g3_operation" {
+			if cmd.Kind == "avatar" {
+				go h.avatar(ctx, client, encrypted, gate, cmd)
+			} else if cmd.Kind == "g3_operation" {
 				operationCtx, cancelOperation := context.WithTimeout(ctx, 140*time.Second)
 				h.operations.Store(cmd.ID, cancelOperation)
 				go func(cmd productCommand) {
@@ -455,9 +483,9 @@ func runProduct() {
 			} else if cmd.Kind == "restore_history" {
 				encrypted.restoreHistory(cmd.PIN)
 				cmd.PIN = ""
-				h.catchUp(encrypted)
+				go h.catchUp(encrypted)
 			} else if cmd.Kind == "history" {
-				h.archive(encrypted, cmd)
+				go h.archive(encrypted, cmd)
 			} else {
 				return
 			}
@@ -469,36 +497,49 @@ func runProduct() {
 // consistently replay self-sent messages from another device. Durable database
 // source keys make this read-only replay safe. Deep history stays user-paged.
 func (h *productHost) catchUp(p *encryptedProbe) {
+	if !h.catchupMutex.TryLock() {
+		return
+	}
+	defer h.catchupMutex.Unlock()
 	p.historyMutex.Lock()
 	available := p.history != nil && p.history.ID != ""
 	p.historyMutex.Unlock()
 	if !available {
 		return
 	}
+	month := h.monthStarted.CompareAndSwap(false, true)
 	h.catalog.mutex.Lock()
 	threads := []conversation{}
 	for _, thread := range h.catalog.threads {
-		if thread.Type.IsWhatsApp() && thread.JID != 0 {
+		if month || (thread.Type.IsWhatsApp() && thread.JID != 0) {
 			threads = append(threads, thread)
 		}
 	}
 	h.catalog.mutex.Unlock()
 	sort.Slice(threads, func(i, j int) bool { return threads[i].Activity > threads[j].Activity })
-	complete := len(threads) <= 50
-	if len(threads) > 50 {
+	complete := month || len(threads) <= 50
+	if !month && len(threads) > 50 {
 		threads = threads[:50]
 	}
 	h.catchingUp.Store(true)
-	h.write(map[string]any{"kind": "status", "phase": "connected", "code": "history_loading"})
+	h.write(map[string]any{"kind": "status", "phase": "connected", "code": "history_background_loading"})
 	defer func() {
 		h.catchingUp.Store(false)
 		state := "partial"
 		if complete {
 			state = "ready"
 		}
+		if month && !complete {
+			h.monthStarted.Store(false)
+		}
 		h.write(map[string]any{"kind": "status", "phase": "connected", "code": "history_" + state})
 	}()
 	deadline := time.Now().Add(60 * time.Second)
+	var since int64
+	if month {
+		deadline = time.Now().Add(30 * time.Minute)
+		since = time.Now().AddDate(0, -1, 0).UnixMilli()
+	}
 	for _, thread := range threads {
 		if time.Now().After(deadline) || p.ctx.Err() != nil {
 			complete = false
@@ -509,12 +550,18 @@ func (h *productHost) catchUp(p *encryptedProbe) {
 			server = waTypes.GroupServer
 		}
 		target := waTypes.NewJID(fmt.Sprint(thread.JID), server)
-		if !h.archive(p, productCommand{Thread: target.String()}) {
+		threadID := target.String()
+		if !thread.Type.IsWhatsApp() {
+			threadID = fmt.Sprint(thread.ID)
+		}
+		if !h.archive(p, productCommand{Thread: threadID, Since: since, Deadline: deadline}) {
 			complete = false
 		}
 	}
 }
 func (h *productHost) archive(p *encryptedProbe, cmd productCommand) bool {
+	h.archiveMutex.Lock()
+	defer h.archiveMutex.Unlock()
 	state := "partial"
 	defer func() {
 		if !h.catchingUp.Load() {
@@ -522,27 +569,42 @@ func (h *productHost) archive(p *encryptedProbe, cmd productCommand) bool {
 		}
 	}()
 	if id, err := strconv.ParseInt(cmd.Thread, 10, 64); err == nil {
-		ctx, cancel := context.WithTimeout(p.ctx, 30*time.Second)
-		defer cancel()
 		h.backfill.Store(id, true)
 		defer h.backfill.Delete(id)
-		var task socket.Task = &socket.FetchMessagesTask{ThreadKey: id, Direction: 0, ReferenceTimestampMs: cmd.Before, ReferenceMessageId: cmd.BeforeID, SyncGroup: 1, Cursor: p.meta.GetCursor(1)}
-		if cmd.BeforeID == "" {
-			task = &socket.CreateThreadTask{ThreadFBID: id, SyncGroup: 1}
-		}
-		fetch := h.fetchWebHistory
-		if fetch == nil {
-			fetch = func(ctx context.Context, task socket.Task) (*table.LSTable, error) {
-				return p.meta.ExecuteTasks(ctx, task)
+		for {
+			if p.ctx.Err() != nil || (!cmd.Deadline.IsZero() && time.Now().After(cmd.Deadline)) {
+				return false
 			}
+			ctx, cancel := context.WithTimeout(p.ctx, 30*time.Second)
+			var task socket.Task = &socket.FetchMessagesTask{ThreadKey: id, Direction: 0, ReferenceTimestampMs: cmd.Before, ReferenceMessageId: cmd.BeforeID, SyncGroup: 1, Cursor: p.meta.GetCursor(1)}
+			if cmd.BeforeID == "" {
+				task = &socket.CreateThreadTask{ThreadFBID: id, SyncGroup: 1}
+			}
+			fetch := h.fetchWebHistory
+			if fetch == nil {
+				fetch = func(ctx context.Context, task socket.Task) (*table.LSTable, error) {
+					return p.meta.ExecuteTasks(ctx, task)
+				}
+			}
+			rows, err := fetch(ctx, task)
+			cancel()
+			if err != nil {
+				return false
+			}
+			h.open(rows, true)
+			if cmd.Since > 0 {
+				oldest, oldestID := oldestWebMessage(rows, id)
+				if oldest > cmd.Since && cmd.Before > 0 && oldest >= cmd.Before {
+					return false
+				}
+				if oldest > cmd.Since && oldest > 0 && (cmd.Before == 0 || oldest < cmd.Before) {
+					cmd.Before, cmd.BeforeID = oldest, oldestID
+					continue
+				}
+			}
+			state = "ready"
+			return true
 		}
-		rows, err := fetch(ctx, task)
-		if err != nil {
-			return false
-		}
-		h.open(rows, true)
-		state = "ready"
-		return true
 	}
 	target, err := waTypes.ParseJID(cmd.Thread)
 	if err != nil || (target.Server != waTypes.MessengerServer && target.Server != waTypes.GroupServer) {
@@ -554,58 +616,79 @@ func (h *productHost) archive(p *encryptedProbe, cmd productCommand) bool {
 	if device == nil || device.ID == "" {
 		return false
 	}
-	ctx, cancel := context.WithTimeout(p.ctx, 45*time.Second)
-	defer cancel()
-	before := cmd.Before
-	if before <= 0 {
-		before = time.Now().Add(time.Minute).UnixMilli()
-	}
-	page, err := p.meta.GetSecureHistoryClient().FetchMessages(ctx, device, target.User, true, before, 20)
-	if err != nil {
-		return false
-	}
-	updated, err := device.WithEpochs(page.Epochs)
-	if err != nil {
-		return false
-	}
-	p.historyMutex.Lock()
-	p.history = updated
-	p.historyMutex.Unlock()
-	p.checkpoint()
-	rows := page.Decrypt(ctx, updated, target.User, p.meta.GetCookies().GetUserID(), target.Server == waTypes.GroupServer)
-	name := "Hội thoại Messenger"
-	h.catalog.mutex.Lock()
-	for _, thread := range h.catalog.threads {
-		if fmt.Sprint(thread.JID) == target.User {
-			name = h.title(thread)
-			break
+	for {
+		if p.ctx.Err() != nil || (!cmd.Deadline.IsZero() && time.Now().After(cmd.Deadline)) {
+			return false
 		}
-	}
-	h.catalog.mutex.Unlock()
-	for _, r := range rows {
-		if r.Message == nil || r.Message.Message == nil {
-			continue
+		p.historyMutex.Lock()
+		device = p.history
+		p.historyMutex.Unlock()
+		ctx, cancel := context.WithTimeout(p.ctx, 45*time.Second)
+		before := cmd.Before
+		if before <= 0 {
+			before = time.Now().Add(time.Minute).UnixMilli()
 		}
-		var app waMsgApplication.MessageApplication
-		if proto.Unmarshal(r.Message.Message.GetEncryptedTransportMessage(), &app) != nil {
-			continue
-		}
-		decoded, err := whatsmeow.DecodeFBApplication(&app)
+		page, err := p.meta.GetSecureHistoryClient().FetchMessages(ctx, device, target.User, true, before, 100)
 		if err != nil {
+			cancel()
+			return false
+		}
+		if page == nil || page.Exception != nil || page.DeleteMailbox {
+			cancel()
+			return false
+		}
+		updated, err := device.WithEpochs(page.Epochs)
+		if err != nil {
+			cancel()
+			return false
+		}
+		p.historyMutex.Lock()
+		p.history = updated
+		p.historyMutex.Unlock()
+		p.checkpoint()
+		rows := page.Decrypt(ctx, updated, target.User, p.meta.GetCookies().GetUserID(), target.Server == waTypes.GroupServer)
+		cancel()
+		name := "Hội thoại Messenger"
+		h.catalog.mutex.Lock()
+		for _, thread := range h.catalog.threads {
+			if fmt.Sprint(thread.JID) == target.User {
+				name = h.title(thread)
+				break
+			}
+		}
+		h.catalog.mutex.Unlock()
+		for _, r := range rows {
+			if r.Message == nil || r.Message.Message == nil {
+				continue
+			}
+			var app waMsgApplication.MessageApplication
+			if proto.Unmarshal(r.Message.Message.GetEncryptedTransportMessage(), &app) != nil {
+				continue
+			}
+			decoded, err := whatsmeow.DecodeFBApplication(&app)
+			if err != nil {
+				continue
+			}
+			content := decoded.GetConsumerApplication().GetPayload().GetContent()
+			meta := r.Message.Message.GetMetadata()
+			if revoke := decoded.GetConsumerApplication().GetPayload().GetApplicationData().GetRevoke(); revoke != nil {
+				h.commit("patches", map[string]any{"patches": []productPatch{{Thread: target.String(), Kind: targetKind(target), Source: revoke.GetKey().GetID(), Operation: "recall", Timestamp: r.Message.TimestampMS}}})
+				continue
+			}
+			senderID := meta.GetSenderID()
+			sender := waTypes.NewJID(senderID, waTypes.MessengerServer).String()
+			h.encryptedContent(target, meta.GetMessageID(), name, r.Message.TimestampMS, senderID == fmt.Sprint(h.catalog.selfID), true, sender, content, decoded.FBApplication.GetMetadata().GetQuotedMessage().GetStanzaID())
+		}
+		if next, more := nextMonthPage(page, before, cmd.Since); more {
+			cmd.Before = next
 			continue
 		}
-		content := decoded.GetConsumerApplication().GetPayload().GetContent()
-		meta := r.Message.Message.GetMetadata()
-		if revoke := decoded.GetConsumerApplication().GetPayload().GetApplicationData().GetRevoke(); revoke != nil {
-			h.commit("patches", map[string]any{"patches": []productPatch{{Thread: target.String(), Kind: targetKind(target), Source: revoke.GetKey().GetID(), Operation: "recall", Timestamp: r.Message.TimestampMS}}})
-			continue
+		if cmd.Since > 0 && page.Range != nil && page.Range.HasMoreBefore != nil && *page.Range.HasMoreBefore && (page.Range.Before <= 0 || page.Range.Before >= before) {
+			return false
 		}
-		senderID := meta.GetSenderID()
-		sender := waTypes.NewJID(senderID, waTypes.MessengerServer).String()
-		h.encryptedContent(target, meta.GetMessageID(), name, r.Message.TimestampMS, senderID == fmt.Sprint(h.catalog.selfID), true, sender, content, decoded.FBApplication.GetMetadata().GetQuotedMessage().GetStanzaID())
+		state = "ready"
+		return true
 	}
-	state = "ready"
-	return true
 }
 func (h *productHost) send(ctx context.Context, client *messagix.Client, p *encryptedProbe, cmd productCommand) {
 	state := "failed"

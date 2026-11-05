@@ -250,6 +250,9 @@ func safeMediaURL(raw string) bool {
 	return false
 }
 func downloadOpen(ctx context.Context, raw string, gate *faultDialer) ([]byte, error) {
+	return downloadOpenLimited(ctx, raw, gate, maxMediaBytes)
+}
+func downloadOpenLimited(ctx context.Context, raw string, gate *faultDialer, limit int64) ([]byte, error) {
 	if !safeMediaURL(raw) {
 		return nil, errors.New("invalid_host")
 	}
@@ -270,11 +273,11 @@ func downloadOpen(ctx context.Context, raw string, gate *faultDialer) ([]byte, e
 		return nil, e
 	}
 	defer r.Body.Close()
-	if r.StatusCode != 200 || r.ContentLength > maxMediaBytes {
+	if r.StatusCode != 200 || r.ContentLength > limit {
 		return nil, errors.New("invalid_response")
 	}
-	data, e := io.ReadAll(io.LimitReader(r.Body, maxMediaBytes+1))
-	if len(data) > maxMediaBytes {
+	data, e := io.ReadAll(io.LimitReader(r.Body, limit+1))
+	if int64(len(data)) > limit {
 		return nil, errors.New("too_large")
 	}
 	return data, e

@@ -43,6 +43,7 @@ export function zaloReceipts(event, state, ownId) {
 }
 const mapping = {
   "chat.photo": "image",
+  "chat.gif": "image",
   "chat.video.msg": "video",
   "chat.voice": "audio",
   "share.file": "file",

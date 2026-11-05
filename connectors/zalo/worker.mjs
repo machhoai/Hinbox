@@ -6,10 +6,19 @@ import { richZaloMessage, zaloPatches, zaloReceipts } from "./rich.mjs";
 import { executeZaloOperation, imageMetadata } from "./operations.mjs";
 import { sendText } from "./send.mjs";
 import { FaultAgent } from "../protocol/network.mjs";
+import {
+  mobileProgress,
+  mobileFailure,
+  syncOnConnection,
+} from "./mobile-sync.mjs";
+import { resolveMobileIdentities } from "./mobile-identities.mjs";
+import { sessionRejected } from "./auth.mjs";
+import { avatarBytes } from "./avatars.mjs";
 const network = new FaultAgent();
 let terminalDuringTest = false;
 let outageTimer;
 const operations = new Map();
+let mobileSync;
 function resumeNetwork() {
   clearTimeout(outageTimer);
   if (!api || !network.offline) return;
@@ -59,7 +68,7 @@ function acknowledged(kind, payload) {
 }
 function fail() {
   if (stopped) return;
-  if (!["expired", "declined"].includes(lastPhase))
+  if (!["auth_required", "expired", "declined"].includes(lastPhase))
     status("error", "connector_failed");
   api?.listener.stop();
   setTimeout(() => process.exit(1), 50);
@@ -121,8 +130,14 @@ async function start(params) {
     imageMetadataGetter: imageMetadata,
   });
   status("connecting");
-  if (params.session) api = await zalo.login(params.session);
-  else
+  if (params.session) {
+    try {
+      api = await zalo.login(params.session);
+    } catch (error) {
+      if (sessionRejected(error)) status("auth_required");
+      throw error;
+    }
+  } else
     api = await zalo.loginQR(undefined, (event) => {
       if (event.type === LoginQRCallbackEventType.QRCodeGenerated) {
         const image = event.data.image.replace(/^data:image\/png;base64,/, "");
@@ -197,6 +212,13 @@ async function start(params) {
         .catch(fail);
   });
   api.listener.on("message", (message) => ingest([message], false));
+  api.listener.on("group_event", (event) => {
+    if (event.type === "update_avatar" && event.threadId)
+      write({
+        kind: "avatar_changed",
+        identities: [{ sourceId: String(event.threadId), kind: "group" }],
+      });
+  });
   api.listener.on("old_messages", (messages) => ingest(messages, true));
   startListener(api.listener, status, () => {
     if (network.offline) terminalDuringTest = true;
@@ -217,7 +239,39 @@ input.on("line", (line) => {
         item.resolve();
       }
     } else if (frame.kind === "start") void start(frame).catch(fail);
-    else if (frame.kind === "network_test") {
+    else if (frame.kind === "avatar") {
+      let clear = false;
+      let errorCode = null;
+      void avatarBytes(
+        api,
+        frame.sourceId,
+        frame.scope,
+        network.fetch.bind(network),
+        (metadata) => {
+          clear = metadata.clear;
+          errorCode = metadata.code;
+        },
+      )
+        .then((bytes) =>
+          write({
+            kind: "avatar_result",
+            id: frame.id,
+            requestId: frame.requestId,
+            data: bytes?.toString("base64") ?? null,
+            clear,
+            errorCode,
+          }),
+        )
+        .catch((error) =>
+          write({
+            kind: "avatar_result",
+            id: frame.id,
+            requestId: frame.requestId,
+            data: null,
+            errorCode: error.avatarCode ?? "download_failed",
+          }),
+        );
+    } else if (frame.kind === "network_test") {
       if (!api || network.offline) throw Error("NOT_CONNECTED");
       terminalDuringTest = false;
       network.setOffline(true);
@@ -227,6 +281,39 @@ input.on("line", (line) => {
       resumeNetwork();
     } else if (frame.kind === "sync_history") {
       api?.listener.emit("sync_history");
+    } else if (frame.kind === "mobile_sync") {
+      if (mobileSync) {
+        if (mobileSync.run !== frame.run)
+          void mobileProgress(frame.run, "failed").catch(() => {});
+        return;
+      }
+      const controller = new AbortController();
+      mobileSync = { run: frame.run, controller };
+      void syncOnConnection(api, frame.run, controller.signal)
+        .catch((error) =>
+          mobileFailure(frame.run, error, "preparing").catch(() => {}),
+        )
+        .finally(() => {
+          mobileSync = undefined;
+        });
+    } else if (frame.kind === "cancel_mobile_sync") {
+      if (mobileSync?.run === frame.run) mobileSync.controller.abort();
+    } else if (frame.kind === "mobile_identities") {
+      if (mobileSync) {
+        void mobileProgress(frame.run, "failed").catch(() => {});
+        return;
+      }
+      const controller = new AbortController();
+      mobileSync = { run: frame.run, controller };
+      void mobileProgress(frame.run, "mapping")
+        .then(() => resolveMobileIdentities(api, frame.run, controller.signal))
+        .then(() => mobileProgress(frame.run, "mapped"))
+        .catch((error) =>
+          mobileFailure(frame.run, error, "mapping").catch(() => {}),
+        )
+        .finally(() => {
+          mobileSync = undefined;
+        });
     } else if (frame.kind === "g3_operation") {
       if (operations.has(frame.id)) throw Error("DUPLICATE_OPERATION");
       const controller = new AbortController();
@@ -246,6 +333,7 @@ input.on("line", (line) => {
       void sendText(api, frame).then(write).catch(fail);
     else if (frame.kind === "stop") {
       stopped = true;
+      mobileSync?.controller.abort();
       for (const controller of operations.values()) controller.abort();
       clearInterval(heartbeat);
       api?.listener.stop();

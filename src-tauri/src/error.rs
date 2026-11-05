@@ -18,8 +18,13 @@ pub enum CoreError {
     Connector,
 }
 impl From<rusqlite::Error> for CoreError {
-    fn from(_: rusqlite::Error) -> Self {
-        Self::Storage
+    fn from(error: rusqlite::Error) -> Self {
+        if matches!(error,rusqlite::Error::SqliteFailure(ref e,_)if e.code==rusqlite::ErrorCode::DiskFull)
+        {
+            Self::DiskFull
+        } else {
+            Self::Storage
+        }
     }
 }
 impl From<std::io::Error> for CoreError {
@@ -75,5 +80,17 @@ impl From<CoreError> for AppError {
             message,
             retryable,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn sqlite_full_has_a_distinct_public_error() {
+        let error = super::AppError::from(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(13),
+            None,
+        ));
+        assert_eq!(error.code, "disk_full");
     }
 }

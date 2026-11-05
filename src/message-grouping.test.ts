@@ -60,7 +60,7 @@ it("never merges peers solely because display names match", () => {
   expect(joinsMessages({ ...base, selfSent: true }, base, "group")).toBe(false);
 });
 it("breaks grouping at midnight, tombstones and system messages", () => {
-  const time = new Date(2026, 10, 4, 23, 59, 59).getTime();
+  const time = Date.parse("2026-11-04T23:59:59+07:00");
   expect(
     joinsMessages(
       { ...base, sourceTime: time },

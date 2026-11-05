@@ -35,6 +35,16 @@ pub fn validate(platform: &str, body: &str) -> bool {
     if platform == "zalo" && body.starts_with('{') {
         return request(body).is_ok();
     }
+    // Keycap emoji contain an ASCII digit, # or * followed by an enclosing keycap.
+    if platform == "messenger" {
+        let mut chars = body.chars();
+        if matches!(chars.next(), Some('0'..='9' | '#' | '*')) {
+            let next = chars.next();
+            return (next == Some('\u{20e3}')
+                || (next == Some('\u{fe0f}') && chars.next() == Some('\u{20e3}')))
+                && chars.next().is_none();
+        }
+    }
     body.chars().count() <= 32
         && (body.is_empty()
             || !body
@@ -195,6 +205,12 @@ mod tests {
             r#"{"emoji":"🛸","count":1,"remove":false}"#
         ));
         assert!(validate("messenger", "🛸"));
+        assert!(validate("messenger", "1️⃣"));
+        assert!(validate("messenger", "#️⃣"));
+        assert!(validate("messenger", "🇻🇳"));
+        assert!(validate("messenger", "👨‍👩‍👧‍👦"));
+        assert!(!validate("messenger", "1"));
+        assert!(!validate("messenger", "1️⃣2"));
         assert!(!validate("messenger", "not an emoji"));
     }
 }

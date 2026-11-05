@@ -156,8 +156,10 @@ export const richApi = {
     z
       .array(OperationSchema)
       .parse(await invoke("g3_operations", { version: 1, conversationId })),
-  pick: async () =>
-    z.array(FileSchema).parse(await invoke("g3_pick_media", { version: 1 })),
+  pick: async (imagesOnly = false) =>
+    z
+      .array(FileSchema)
+      .parse(await invoke("g3_pick_media", { version: 1, imagesOnly })),
   stage: async (blob: Blob, thumbnail = false) => {
     const data = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();

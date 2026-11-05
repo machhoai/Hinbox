@@ -1,9 +1,12 @@
-import { chromium } from "playwright-core";
+import { openLoginBrowser } from "./default-browser.mjs";
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
+// Dependencies (including browser drivers) must never log into the protocol.
+for (const method of ["log", "info", "debug", "warn", "error"])
+  console[method] = () => {};
 let child,
   browser,
   started = false,
@@ -13,7 +16,8 @@ const write = (frame) => {
   if (!stopped)
     process.stdout.write(JSON.stringify({ version: 2, ...frame }) + "\n");
 };
-function stop(reason = "stopped") {
+async function stop(reason = "stopped") {
+  if (stopped) return;
   const reasons = [
     "stopped",
     "child_input_error",
@@ -39,8 +43,8 @@ function stop(reason = "stopped") {
   }
   stopped = true;
   child?.kill();
-  void browser?.close();
-  process.exit(0);
+  await browser?.close().catch(() => {});
+  process.stdout.end(() => process.exit(0));
 }
 async function start(frame) {
   if (started) throw Error("STARTED");
@@ -48,20 +52,15 @@ async function start(frame) {
   write({ kind: "status", phase: "connecting" });
   let { session, revision } = frame;
   if (!session) {
-    browser = await chromium.launch({ channel: "msedge", headless: false });
-    const context = await browser.newContext();
-    const page = await context.newPage();
-    await page.goto("https://www.facebook.com/", {
-      waitUntil: "domcontentloaded",
-      timeout: 60000,
-    });
+    try {
+      browser = await openLoginBrowser();
+    } catch {
+      throw Error("BROWSER_UNAVAILABLE");
+    }
     const deadline = Date.now() + 600000;
-    while (!stopped && browser.isConnected() && Date.now() < deadline) {
+    while (!stopped && Date.now() < deadline) {
       const cookies = Object.fromEntries(
-        (await context.cookies("https://www.facebook.com/")).map((c) => [
-          c.name,
-          c.value,
-        ]),
+        (await browser.cookies()).map((c) => [c.name, c.value]),
       );
       if (["xs", "c_user", "datr"].every((key) => cookies[key])) {
         session = { cookies };
@@ -108,7 +107,8 @@ async function start(frame) {
     else if (value.includes("securehistory"))
       diagnostic.component = "secure_history";
   });
-  child.on("exit", (exitCode, signal) => {
+  // Drain stdout before stopping so a final auth_required frame cannot be lost.
+  child.on("close", (exitCode, signal) => {
     const marker = new URL("../../.g2/runtime.json", import.meta.url);
     if (existsSync(marker)) {
       try {
@@ -123,11 +123,40 @@ async function start(frame) {
     stop();
   });
   const output = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  let historicalRows = 0;
   output.on("line", (line) => {
     if (line.length > 8 * 1024 * 1024) return stop("output_too_large");
     try {
       const value = JSON.parse(line);
       if (value.version !== 2) return stop("output_wrong_version");
+      if (value.kind === "rich_messages")
+        historicalRows += value.messages.filter(
+          (row) => row.message?.historical,
+        ).length;
+      if (
+        value.kind === "status" &&
+        /^history_(?:ready|partial|background_loading)$/.test(
+          value.code ?? "",
+        ) &&
+        existsSync(new URL("../../.g2/runtime.json", import.meta.url))
+      ) {
+        try {
+          writeFileSync(
+            new URL(
+              "../../.g2/messenger-history-runtime.json",
+              import.meta.url,
+            ),
+            JSON.stringify({
+              pid: child.pid,
+              at: Date.now(),
+              status: value.code,
+              historicalRows,
+            }),
+          );
+        } catch {
+          /* Optional development diagnostics; never include message content. */
+        }
+      }
       write(value);
     } catch {
       stop("output_invalid_json");
@@ -147,8 +176,15 @@ input.on("line", (line) => {
     if (frame.version !== 2) return stop();
     if (frame.kind === "stop") return stop();
     if (frame.kind === "start") {
-      void start(frame).catch(() => {
-        write({ kind: "status", phase: "error" });
+      void start(frame).catch((error) => {
+        write({
+          kind: "status",
+          phase: "error",
+          code:
+            error?.message === "BROWSER_UNAVAILABLE"
+              ? "browser_unavailable"
+              : "connector_failed",
+        });
         stop("authentication_failed");
       });
       return;

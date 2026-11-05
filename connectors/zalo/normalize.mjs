@@ -28,6 +28,7 @@ export function normalizeZaloMessage(
   const text = typeof data.content === "string";
   const types = {
     "chat.photo": "image",
+    "chat.gif": "image",
     "chat.video.msg": "video",
     "chat.voice": "audio",
     "share.file": "file",

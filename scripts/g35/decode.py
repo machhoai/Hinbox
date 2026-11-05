@@ -30,6 +30,13 @@ def decode(row):
     body = row["MsgContent"] if kind == "text" else {
         "image": "[Hình ảnh]", "video": "[Video]", "audio": "[Âm thanh]", "file": "[Tệp đính kèm]",
     }.get(kind, "[Nội dung lịch sử chưa hỗ trợ]")
+    if kind=='unsupported':
+        # The mobile snapshot also stores group notices, link/card captions and
+        # other platform-specific messages as literal text. Preserve that text
+        # after the normal-header/TTL checks; never interpret it as HTML/code.
+        text=row['MsgContent']
+        if row['MsgType']==10:body='[Nhãn dán]'
+        elif isinstance(text,str)and text and '\0'not in text and len(text.encode('utf8'))<=32000:body=text
     if not isinstance(body, str) or not body or '\0' in body or len(body.encode("utf8")) > 32000:
         raise ValueError("INVALID_MESSAGE_BODY")
     attachments = []

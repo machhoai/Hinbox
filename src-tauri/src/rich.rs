@@ -52,6 +52,50 @@ impl RichMessage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn generic_live_replay_does_not_erase_restored_caption_or_verified_sender() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&dir.path().join("inbox.sqlite3")).unwrap();
+        let mut vault = Vault::new(dir.path().join("sessions")).unwrap();
+        let account = db.provider_account("zalo", "owner", "Fixture").unwrap();
+        let mut m = event("restored");
+        m.body = "Restored caption".into();
+        m.content_type = "unsupported".into();
+        db.ingest_live(
+            &account,
+            &uuid::Uuid::new_v4().to_string(),
+            std::slice::from_ref(&m),
+        )
+        .unwrap();
+        db.connection
+            .execute("UPDATE messages SET sender_source='verified-sender'", [])
+            .unwrap();
+        m.body = "[Nội dung chưa hỗ trợ]".into();
+        db.ingest_rich_metadata(
+            &account,
+            &[RichMessage {
+                message: m,
+                context: json!({"sender":""}),
+                attachments: vec![],
+                reply_source: None,
+            }],
+            &mut vault,
+        )
+        .unwrap();
+        assert_eq!(
+            db.connection
+                .query_row("SELECT body FROM messages", [], |r| r.get::<_, String>(0))
+                .unwrap(),
+            "Restored caption"
+        );
+        assert_eq!(
+            db.connection
+                .query_row("SELECT sender_source FROM messages", [], |r| r
+                    .get::<_, String>(0))
+                .unwrap(),
+            "verified-sender"
+        );
+    }
     fn event(id: &str) -> LiveMessage {
         LiveMessage {
             thread_id: "thread".into(),
@@ -251,7 +295,7 @@ mod tests {
         assert!(!db.capabilities(&encrypted_cid).unwrap().album);
     }
 }
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct IncomingAttachment {
     pub source_key: String,
@@ -477,14 +521,14 @@ impl Database {
             let mid:String=self.connection.query_row("SELECT m.id FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.account_id=?1 AND c.source_id=?2 AND c.kind=?3 AND m.source_id=?4",params![account,m.thread_id,m.kind,m.source_id],|r|r.get(0))?;
             if let Some(sender) = row.context["sender"]
                 .as_str()
-                .filter(|s| s.len() <= 128 && !s.contains('\0'))
+                .filter(|s| !s.is_empty() && s.len() <= 128 && !s.contains('\0'))
             {
                 self.connection.execute(
                     "UPDATE messages SET sender_source=?2 WHERE id=?1",
                     params![mid, sender],
                 )?;
             }
-            self.connection.execute("UPDATE messages SET content_type=?2,body=CASE WHEN content_type='unsupported' AND recalled=0 AND edited=0 THEN ?3 ELSE body END WHERE id=?1",params![mid,m.content_type,m.body])?;
+            self.connection.execute("UPDATE messages SET content_type=CASE WHEN ?2='unsupported' AND content_type!='unsupported' THEN content_type ELSE ?2 END,body=CASE WHEN content_type='unsupported' AND recalled=0 AND edited=0 AND body IN ('[Nội dung chưa hỗ trợ]','[Nội dung lịch sử chưa hỗ trợ]') AND ?3 NOT IN ('[Nội dung chưa hỗ trợ]','[Nội dung lịch sử chưa hỗ trợ]') THEN ?3 ELSE body END WHERE id=?1",params![mid,m.content_type,m.body])?;
             let key = format!("message-{mid}");
             let revision = vault.revision(&key)?.unwrap_or(0) + 1;
             vault.checkpoint(&key, revision, row.context.clone())?;
