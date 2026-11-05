@@ -1,4 +1,4 @@
-# UnifiedInbox
+# Hinbox
 
 Ứng dụng desktop gom hội thoại cá nhân Messenger và Zalo vào một hộp thư chung. Một giao diện đọc, tìm kiếm và trả lời tin; hội thoại có tin mới được đưa lên đầu. Khi mở một hội thoại, app cung cấp các thao tác riêng của nền tảng đó theo khả năng kết nối đã kiểm chứng.
 

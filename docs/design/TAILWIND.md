@@ -1,4 +1,4 @@
-# Tailwind CSS trong UnifiedInbox
+# Tailwind CSS trong Hinbox
 
 Tailwind CSS 4.3.3 và @tailwindcss/vite 4.3.3 tích hợp trực tiếp với Vite, không dùng CDN. Utility đặt trực tiếp trong App.tsx và src/components/*.tsx. Không ghép tên utility từ nhiều chuỗi động; mỗi utility phải có tên đầy đủ trong source.
 

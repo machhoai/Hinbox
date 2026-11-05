@@ -1,4 +1,4 @@
-# Kế hoạch UnifiedInbox
+# Kế hoạch Hinbox
 
 Bổ sung 05/11 — Messenger: sau đăng nhập/khôi phục PIN tự phân trang lịch sử một tháng gần nhất, tiếp tục cuộn lịch sử cũ hơn theo nhu cầu. Thông tin chat bỏ số lượng từng loại media; tải theo từng loại và cuộn lấy thêm, giữ grid media/list tệp. Không giới hạn tìm media trong 100 tin gần nhất. Xem [MONTH-HISTORY](g2/MONTH-HISTORY.md).
 
@@ -364,7 +364,7 @@ Quyết định cần chốt ở G0/G1: kiến trúc Messenger, bản Windows m�
 
 ## 12. Nguồn và giới hạn xác minh
 
-Tra cứu ngày 02/11/2026, dùng nguồn gốc dự án/tài liệu chính thức. Các nguồn xác nhận loại công nghệ và ứng viên, không chứng minh tính năng đã chạy trong UnifiedInbox.
+Tra cứu ngày 02/11/2026, dùng nguồn gốc dự án/tài liệu chính thức. Các nguồn xác nhận loại công nghệ và ứng viên, không chứng minh tính năng đã chạy trong Hinbox.
 
 - [Tauri frontend configuration](https://v2.tauri.app/start/frontend/): UI frontend và cấu hình cho desktop.
 - [Tauri external binaries](https://v2.tauri.app/develop/sidecar/): khả năng đóng gói sidecar; cần thử artifact theo target Windows.

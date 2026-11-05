@@ -124,7 +124,7 @@ Không nâng bất kỳ dòng tổng nào lên I3 từ việc adapter kết nố
 
 M01: nghiệm thu gửi Messenger cá nhân/nhóm và Zalo cá nhân qua outbox sản phẩm, accepted + echo + người dùng xác nhận. Gửi nhóm Zalo không thử theo yêu cầu người dùng, vì vậy không nâng dòng tổng M01 lên I3 cho toàn bộ bốn tổ hợp. Có tin peer cá nhân/nhóm hai nền tảng trong aggregate runtime hiện tại.
 
-M02/U01: đã thêm phân trang danh sách inbox và cursor tuple, không còn giới hạn truy cập tại 200 dòng. M03/S05: bổ sung encrypted catch-up khi nối lại, đang kiểm tra lại sau lỗi thiếu replay self-sent. S04 có late-echo theo ID và ca unknown/restart hai worker tổng hợp, không tự retry. D01: banner thật đã xuất hiện, đang xác nhận sửa nguồn UnifiedInbox/preview/click; không quy test sink thành popup đạt. Xem báo cáo G2 và evidence mới nhất.
+M02/U01: đã thêm phân trang danh sách inbox và cursor tuple, không còn giới hạn truy cập tại 200 dòng. M03/S05: bổ sung encrypted catch-up khi nối lại, đang kiểm tra lại sau lỗi thiếu replay self-sent. S04 có late-echo theo ID và ca unknown/restart hai worker tổng hợp, không tự retry. D01: banner thật đã xuất hiện, đang xác nhận sửa nguồn Hinbox/preview/click; không quy test sink thành popup đạt. Xem báo cáo G2 và evidence mới nhất.
 
 ### Đóng cổng G2 — 04/11/2026
 

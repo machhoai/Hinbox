@@ -1,4 +1,4 @@
-## UnifiedInbox
+## Hinbox
 
 Một không gian nhắn tin chung cho Messenger và Zalo. Nội dung mẫu phải được ghi rõ. Chỉ hiển thị tài khoản đã kết nối khi connector xác nhận.
 

@@ -1,4 +1,4 @@
-# Tiến độ UnifiedInbox
+# Tiến độ Hinbox
 
 ## Chốt thay đổi ngày 05/11/2026
 
@@ -128,7 +128,7 @@ Không báo hoàn thành dựa trên mock hoặc số lượng màn hình. Tiế
 
 Lượt ngắt 80 giây khôi phục dấu thực tế G2-OFFLINE-1140 tại ba đích, mỗi nơi một dấu; phát hiện cá nhân Messenger cần archive thủ công. Đã bổ sung automatic encrypted catch-up khi reconnect, đã thử lại G2R2: ngắt 317 giây, tự nhận đúng một tin, không gọi history thủ công. History sâu có giới hạn công khai, không cam kết lấy đủ mọi tin của gián đoạn dài.
 
-Người dùng đã thấy thông báo Windows nhưng báo nguồn PowerShell và thiếu preview. Đã thêm AUMID CurrentUser UnifiedInbox/WinRT toast, preview tên/nội dung tối đa 240 ký tự, tùy chọn ẩn nội dung; người dùng đã xác nhận banner có nội dung đúng và click mở đúng hội thoại. Không tự cấp quyền hoặc bật thông báo thay người dùng.
+Người dùng đã thấy thông báo Windows nhưng báo nguồn PowerShell và thiếu preview. Đã thêm AUMID CurrentUser Hinbox/WinRT toast, preview tên/nội dung tối đa 240 ký tự, tùy chọn ẩn nội dung; người dùng đã xác nhận banner có nội dung đúng và click mở đúng hội thoại. Không tự cấp quyền hoặc bật thông báo thay người dùng.
 
 Kiểm tra: 24 UI/contract, 12 Node G2, 12 G0, 18 Rust, 13 Go test hàm; lint/build/fmt/clippy và build Messenger. Script build dùng artifact tạm và so hash để kiểm tra khi binary đang chạy, không ghi đè executable bị khóa. Toàn bộ pnpm g2:check cuối đã qua; xem [bằng chứng](g2/implementation-2026-11-04.json).
 

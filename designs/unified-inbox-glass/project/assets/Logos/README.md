@@ -1,1 +1,1 @@
-Dùng nguyên biểu tượng app-icon.svg của UnifiedInbox. Màu nền #14251f, nét phong bì #c5e7ab và nét phụ #7fa06b đã có trong nguồn; không đổi màu bằng filter. Dùng cùng tên UnifiedInbox, giữ khoảng trống ít nhất 8 px quanh biểu tượng.
+Dùng nguyên biểu tượng app-icon.svg của Hinbox. Màu nền #14251f, nét phong bì #c5e7ab và nét phụ #7fa06b đã có trong nguồn; không đổi màu bằng filter. Dùng cùng tên Hinbox, giữ khoảng trống ít nhất 8 px quanh biểu tượng.
