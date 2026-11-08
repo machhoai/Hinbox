@@ -28,6 +28,48 @@ const connected: Connection = {
 };
 beforeEach(() => vi.resetAllMocks());
 afterEach(cleanup);
+it("shows provider recovery outcomes separately from paging and never treats dispatch as PIN success", async () => {
+  calls.restoreMessengerHistory.mockResolvedValue(undefined);
+  const props = { onChange: vi.fn(), onError: vi.fn() };
+  const view = render(<MessengerPanel {...props} connection={connected} />);
+  fireEvent.change(screen.getByPlaceholderText("Nhập mã PIN 6 chữ số"), {
+    target: { value: "123456" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Khôi phục tin nhắn" }));
+  expect(
+    await screen.findByText(/Đang chờ Messenger xác nhận/),
+  ).toBeInTheDocument();
+  view.rerender(
+    <MessengerPanel
+      {...props}
+      connection={{
+        ...connected,
+        historyState: "ready",
+        historyRestoreState: "failed",
+      }}
+    />,
+  );
+  expect(screen.getByText(/Chưa khôi phục được lịch sử/)).toBeInTheDocument();
+  expect(
+    screen.queryByText(/Đã khôi phục khóa lịch sử/),
+  ).not.toBeInTheDocument();
+  view.rerender(
+    <MessengerPanel
+      {...props}
+      connection={{ ...connected, historyRestoreState: "loading" }}
+    />,
+  );
+  expect(
+    screen.getByRole("button", { name: "Đang khôi phục…" }),
+  ).toBeDisabled();
+  view.rerender(
+    <MessengerPanel
+      {...props}
+      connection={{ ...connected, historyRestoreState: "ready" }}
+    />,
+  );
+  expect(screen.getByText(/Đã khôi phục khóa lịch sử/)).toBeInTheDocument();
+});
 it("distinguishes saved-session reconnect from interactive default-browser login", () => {
   const view = render(
     <MessengerPanel
@@ -80,7 +122,7 @@ it("validates the PIN and clears it after an explicit restore request", async ()
   );
   expect(input).toHaveValue("");
   expect(
-    await screen.findByText("Đã gửi yêu cầu khôi phục tin nhắn."),
+    await screen.findByText(/Đã gửi yêu cầu khôi phục.*Đang chờ Messenger xác nhận/),
   ).toBeInTheDocument();
 });
 it("connects only on click and logs out with the forget flag", async () => {

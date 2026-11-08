@@ -1,5 +1,11 @@
 # Kế hoạch Hinbox
 
+Cập nhật sửa lỗi 08/11: đã xử lý binary Messenger cũ, trạng thái khôi phục khóa, tên người gửi, toast lịch sử và đường dẫn SQLite/WAL của importer Zalo; đã phục hồi/nhập lại gói điện thoại và kiểm tra sau restart. Giữ các giới hạn nghiệm thu live trong [báo cáo sửa lỗi](BUGFIXES-2026-11-08.md), không tự nâng cổng giai đoạn.
+
+Cập nhật thực thi 08/11 — G4.2 đã triển khai danh bạ Zalo/cache offline/tìm tên/mở chat/avatar, schema 12 và đọc được 182 bạn trên tài khoản thật sau người dùng đăng nhập. Chưa coi nghiệm thu tổng khi chưa đối chiếu chính chủ và đủ ca native/live; xem [CONTACTS](g4/CONTACTS.md). Không triển khai tra số/kết bạn thay G4.3–G4.4 trong bước này.
+
+Cập nhật thực thi 07/11: người dùng thống nhất các khoảng thiếu G3.5 không chặn bắt đầu G4, vẫn theo dõi và giữ nguyên kết luận nghiệm thu G3.5. Đã bắt đầu G4.1: pin/source audit và hợp đồng API Zalo, bản đồ nguồn Messenger, kiểm thử SDK offline; live và các nhánh G4 tiếp theo chưa coi hoàn tất. Xem [G4](G4.md) và [hợp đồng](g4/CONNECTOR-CONTRACT.md). Cập nhật này thay ràng buộc tuần tự G3.5 → G4 trong lịch cơ sở bên dưới, không tự rút ngắn ước lượng hoặc giảm phạm vi.
+
 Bổ sung 05/11 — Messenger: sau đăng nhập/khôi phục PIN tự phân trang lịch sử một tháng gần nhất, tiếp tục cuộn lịch sử cũ hơn theo nhu cầu. Thông tin chat bỏ số lượng từng loại media; tải theo từng loại và cuộn lấy thêm, giữ grid media/list tệp. Không giới hạn tìm media trong 100 tin gần nhất. Xem [MONTH-HISTORY](g2/MONTH-HISTORY.md).
 
 Bổ sung media G3/G3.5 ngày 05/11: tự tải `.bin` khi xem chat, nhận diện theo nội dung và chuyển ảnh Zalo JPEG XL sang PNG cục bộ; sửa nền ảnh đã cache, giữ bản gốc. File nhị phân không phải ảnh vẫn hiển thị dạng file. Xem [BIN-IMAGES](g35/BIN-IMAGES.md).

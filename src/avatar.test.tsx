@@ -23,6 +23,24 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it("contact avatars use the existing cache with a local contact ID and never create a conversation", async () => {
+  calls.invoke.mockResolvedValue({ id, fileId: photo, state: "ready" });
+  const view = render(
+    <Avatar name="Contact" contactId="contact-avatar-only" platform="zalo" />,
+  );
+  await waitFor(() =>
+    expect(
+      view.container.querySelector(`img[src="https://uim.localhost/${photo}"]`),
+    ).toBeInTheDocument(),
+  );
+  expect(calls.invoke).toHaveBeenCalledWith("get_contact_avatar", {
+    version: 1,
+    contactId: "contact-avatar-only",
+    refresh: false,
+  });
+  expect(calls.invoke).toHaveBeenCalledTimes(1);
+});
+
 it("coalesces repeated sender images and uses only local image URLs with a platform badge", async () => {
   calls.invoke.mockResolvedValue({ id, fileId: photo, state: "ready" });
   const view = render(

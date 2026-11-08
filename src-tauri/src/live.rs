@@ -33,6 +33,7 @@ pub struct ConnectionView {
     pub has_session: bool,
     pub error_code: Option<&'static str>,
     pub history_state: String,
+    pub history_restore_state: String,
     #[serde(skip)]
     pub history_background: bool,
 }
@@ -51,6 +52,7 @@ impl Default for ConnectionView {
             has_session: false,
             error_code: None,
             history_state: "idle".into(),
+            history_restore_state: "idle".into(),
             history_background: false,
         }
     }
@@ -253,6 +255,10 @@ impl LiveManager {
         if state.lock().map_err(|_|CoreError::Storage)?.phase=="connected" {
             let avatar=db.lock().map_err(|_|CoreError::Storage)?.claim_avatar(account_id)?;
             if let Some(command)=avatar {write(&mut input,command).await?;}
+            if key=="zalo-primary" {
+                let contacts=db.lock().map_err(|_|CoreError::Storage)?.claim_contacts(account_id)?;
+                if let Some(command)=contacts {write(&mut input,command).await?;}
+            }
         }
         if inflight.is_none() && ready {
          let item=db.lock().map_err(|_|CoreError::Storage)?.claim_text(account_id)?;
@@ -303,6 +309,7 @@ impl LiveManager {
             {
                 let _ = db.interrupt_sends(account);
                 let _ = db.interrupt_operations(account);
+                let _ = db.interrupt_contacts(account);
             }
             if let Ok(mut view) = state.lock() {
                 view.qr = None;
@@ -462,6 +469,17 @@ pub fn supervise(
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Frame {
+    ContactsPage {
+        version: u8,
+        id: String,
+        #[serde(rename = "requestId")]
+        request_id: String,
+        page: u32,
+        contacts: Vec<crate::contacts::FriendProfile>,
+        done: bool,
+        #[serde(rename = "errorCode")]
+        error_code: Option<String>,
+    },
     AvatarResult {
         version: u8,
         id: String,
@@ -557,7 +575,8 @@ enum Frame {
 impl Frame {
     fn version(&self) -> u8 {
         match self {
-            Self::AvatarResult { version, .. }
+            Self::ContactsPage { version, .. }
+            | Self::AvatarResult { version, .. }
             | Self::AvatarChanged { version, .. }
             | Self::Receipts { version, .. }
             | Self::RichMessages { version, .. }
@@ -625,7 +644,8 @@ async fn apply_frame(
     key: &str,
 ) -> Result<(), CoreError> {
     match &frame {
-        Frame::Receipts { id, .. }
+        Frame::ContactsPage { id, .. }
+        | Frame::Receipts { id, .. }
         | Frame::RichMessages { id, .. }
         | Frame::Patches { id, .. }
         | Frame::G3Result { id, .. }
@@ -640,6 +660,28 @@ async fn apply_frame(
         _ => {}
     }
     let ack = match frame {
+        Frame::ContactsPage {
+            id,
+            request_id,
+            page,
+            contacts,
+            done,
+            error_code,
+            ..
+        } => {
+            if key != "zalo-primary" {
+                return Err(CoreError::Protocol);
+            }
+            db.lock().map_err(|_| CoreError::Storage)?.ingest_contacts(
+                account.as_deref().ok_or(CoreError::Protocol)?,
+                &request_id,
+                page,
+                &contacts,
+                done,
+                error_code.as_deref(),
+            )?;
+            Some(id)
+        }
         Frame::AvatarResult {
             id,
             request_id,
@@ -829,6 +871,13 @@ async fn apply_frame(
             }
             let mut view = state.lock().map_err(|_| CoreError::Storage)?;
             view.qr = None;
+            if let Some(restore) = _code
+                .as_deref()
+                .and_then(|code| code.strip_prefix("history_restore_"))
+                && ["loading", "ready", "failed", "unconfirmed"].contains(&restore)
+            {
+                view.history_restore_state = restore.into();
+            }
             if _code.as_deref() == Some("history_background_loading") {
                 view.history_state = "loading".into();
                 view.history_background = true;
@@ -905,7 +954,21 @@ async fn apply_frame(
                         &display_name,
                     )?,
             );
+            db.lock()
+                .map_err(|_| CoreError::Storage)?
+                .notification_session(
+                    account.as_deref().ok_or(CoreError::Protocol)?,
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_err(|_| CoreError::Storage)?
+                        .as_millis() as i64,
+                );
             state.lock().map_err(|_| CoreError::Storage)?.display_name = Some(display_name);
+            if key == "zalo-primary" {
+                db.lock()
+                    .map_err(|_| CoreError::Storage)?
+                    .queue_contact_sync(account.as_deref().ok_or(CoreError::Protocol)?, false)?;
+            }
             Some(id)
         }
         Frame::Messages { id, messages, .. } => {

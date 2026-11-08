@@ -1,0 +1,25 @@
+{
+  "svgAssets": 28,
+  "pngExports": 56,
+  "icoSizes": [
+    16,
+    20,
+    24,
+    32,
+    40,
+    48,
+    64,
+    128,
+    256
+  ],
+  "icnsMaxSize": 1024,
+  "pdfPages": 3,
+  "checks": [
+    "SVG parses; wordmarks outlined; no external asset references",
+    "PNG dimensions and transparency verified",
+    "ICO sizes and ICNS dimensions verified",
+    "Web tiles opaque",
+    "PDF three pages and extractable text verified"
+  ],
+  "fileCountBeforeChecksums": 129
+}

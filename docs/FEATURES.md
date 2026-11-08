@@ -1,5 +1,9 @@
 # Danh sách chức năng và ma trận kiểm chứng
 
+G4.2 — 08/11: phần **đọc danh bạ Zalo của C04 đạt C2 có giới hạn trên tài khoản thử** (182 bạn/1 trang nguồn), triển khai app **I2**: cache theo tài khoản, tìm tên, phân trang local, làm mới, mở chat và avatar. Chưa đối chiếu độ đầy đủ với chính chủ/nhiều trang thật hoặc nghiệm thu UI live toàn bộ; không nâng tìm số/kết bạn hay toàn dòng C04 thành C2/I3. Xem [CONTACTS](g4/CONTACTS.md), [evidence](g4/g42-evidence.json).
+
+G4.1 — 07/11: C04/Zalo đã xác minh nguồn ở mức **C1**, có contract tests offline cho chín API danh bạ/tìm người/lời mời, phân loại request và peer của `friend_event`; **chưa C2/live** và chưa triển khai UI danh bạ/kết bạn. Các schema folder/nickname/mention/theme Messenger mới có bản đồ nguồn C1 theo từng bề mặt, chưa nâng toàn bộ các dòng C05/C06/M14 thành đã hỗ trợ. Xem [hợp đồng G4.1](g4/CONNECTOR-CONTRACT.md), [tiến độ G4](G4.md). Các dòng ma trận ban đầu bên dưới giữ làm snapshot, cập nhật này không thay bằng chứng G0–G3.5.
+
 Avatar G3.5 — 05/11: đã triển khai ảnh hội thoại và người gửi của Zalo/Messenger tại danh sách, tiêu đề, thông tin và cuối cụm tin, có cache namespace/tải khi xem/fallback. Native tám mẫu ảnh mở được, cache giữ qua restart; còn đối chiếu live thay/gỡ ảnh và URL hết hạn. Phạm vi/giới hạn: [AVATARS](g35/AVATARS.md), [evidence](g35/avatar-evidence.json).
 
 **Cập nhật mới nhất G3.5 05/11:** lịch sử iPhone hiện nằm trong chat chính thay vì kho nghiên cứu: 124.130 bản ghi/393 hội thoại đã xác minh ID, giữ một tin thu hồi; sync tự động qua live, nhập lặp +0 và người dùng xác nhận đúng tin/người/nhóm. Sidebar tự nạp/tìm trên các trang. Media cũ, renderer chuyên biệt và nội dung không được provider xuất vẫn phải ghi giới hạn; [báo cáo hiện tại](g35/IDENTITY.md) thay kết luận ID chưa giải của lượt trước.

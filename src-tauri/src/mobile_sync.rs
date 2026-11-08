@@ -75,7 +75,7 @@ fn preview_without_live_lock(
 ) -> Result<Value, CoreError> {
     let path = {
         let db = db.lock().map_err(|_| CoreError::Storage)?;
-        PathBuf::from(db.connection.path().ok_or(CoreError::Storage)?)
+        db.file_path()?
     };
     let connection =
         rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
@@ -124,6 +124,7 @@ async fn command(
     cmd.args(args)
         .current_dir(project())
         .env("UNIFIEDINBOX_APP_DATA", root)
+        .env("UNIFIEDINBOX_DATABASE", root.join("inbox.sqlite3"))
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
@@ -165,15 +166,17 @@ pub fn cancel_mobile_sync(version: u8, state: tauri::State<'_, AppState>) -> Res
 #[tauri::command]
 pub async fn start_mobile_sync(
     version: u8,
-    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<View, AppError> {
-    use tauri::Manager;
     crate::domain::check_version(version)?;
-    let root = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|_| CoreError::Storage)?;
+    let root = state
+        .db
+        .lock()
+        .map_err(|_| CoreError::Storage)?
+        .file_path()?
+        .parent()
+        .ok_or(CoreError::Storage)?
+        .to_path_buf();
     let python = project().join(".g35/venv/Scripts/python.exe");
     if !python.is_file() || !project().join(".g35/upstream/runtime/index.js").is_file() {
         return Err(AppError {
@@ -351,12 +354,11 @@ pub async fn start_mobile_sync(
                 }
                 let path = {
                     let db = db.lock().map_err(|_| CoreError::Storage)?;
-                    PathBuf::from(db.connection.path().ok_or(CoreError::Storage)?)
+                    db.file_path()?
                 };
                 let mut db = crate::database::Database::open_mobile_import(&path)?;
-                let mut vault = crate::vault::Vault::new(
-                    path.parent().ok_or(CoreError::Storage)?.join("sessions"),
-                )?;
+                let vault_root = vault.lock().map_err(|_| CoreError::Vault)?.directory();
+                let mut vault = crate::vault::Vault::new(vault_root)?;
                 mobile_import::apply_controlled(&mut db, &mut vault, &plan, &hash, |n| {
                     if let Ok(mut j) = job.lock() {
                         j.view.processed = n as u64;
@@ -456,6 +458,11 @@ pub async fn resume_mobile_sync(
 #[tauri::command]
 pub fn apply_mobile_sync(version: u8, state: tauri::State<'_, AppState>) -> Result<(), AppError> {
     crate::domain::check_version(version)?;
+    let vault_root = state
+        .vault
+        .lock()
+        .map_err(|_| CoreError::Vault)?
+        .directory();
     let (run, cancel) = {
         let mut j = state
             .mobile_sync
@@ -481,12 +488,10 @@ pub fn apply_mobile_sync(version: u8, state: tauri::State<'_, AppState>) -> Resu
             )?;
             let path = {
                 let db = db.lock().map_err(|_| CoreError::Storage)?;
-                PathBuf::from(db.connection.path().ok_or(CoreError::Storage)?)
+                db.file_path()?
             };
             let mut db = crate::database::Database::open_mobile_import(&path)?;
-            let mut vault = crate::vault::Vault::new(
-                path.parent().ok_or(CoreError::Storage)?.join("sessions"),
-            )?;
+            let mut vault = crate::vault::Vault::new(vault_root)?;
             plan.preview_primary(&db.connection)?;
             mobile_import::apply_controlled(&mut db, &mut vault, &plan, &hash, |processed| {
                 if let Ok(mut j) = job.lock() {

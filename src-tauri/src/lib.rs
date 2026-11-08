@@ -1,5 +1,6 @@
 mod activity;
 mod avatars;
+mod contacts;
 mod database;
 mod domain;
 mod error;
@@ -14,6 +15,7 @@ mod notifications;
 mod outbox;
 mod reactions;
 mod rich;
+mod storage_paths;
 #[cfg(test)]
 mod supervisor;
 mod vault;
@@ -38,7 +40,7 @@ pub fn import_mobile_history(
             )?;
             return plan.preview(&connection);
         }
-        let mut database = Database::open(&data_dir.join("inbox.sqlite3"))?;
+        let mut database = Database::open_mobile_import(&data_dir.join("inbox.sqlite3"))?;
         let mut vault = Vault::new(data_dir.join("sessions"))?;
         mobile_import::apply(&mut database, &mut vault, &plan, &hash)
     })()
@@ -477,7 +479,7 @@ pub fn run() {
             };
             #[cfg(debug_assertions)]
             {let diagnostic_root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.g2");
-             if std::fs::create_dir_all(&diagnostic_root).is_ok(){let _=std::fs::write(diagnostic_root.join("runtime.json"),serde_json::to_vec(&serde_json::json!({"pid":std::process::id(),"dataDir":root,"schemaVersion":state.db.lock().ok().and_then(|db|db.stored_version().ok()),"databaseFile":std::fs::canonicalize(root.join("inbox.sqlite3")).ok()})).unwrap_or_default());}}
+             if std::fs::create_dir_all(&diagnostic_root).is_ok(){let _=std::fs::write(diagnostic_root.join("runtime.json"),serde_json::to_vec(&serde_json::json!({"pid":std::process::id(),"dataDir":root,"schemaVersion":state.db.lock().ok().and_then(|db|db.stored_version().ok()),"databaseFile":state.db.lock().ok().and_then(|db|db.file_path().ok())})).unwrap_or_default());}}
             let connectors=if cfg!(debug_assertions){std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../connectors")}else{app.path().resource_dir()?.join("_up_/connectors")};
             #[cfg(debug_assertions)]
             if let Ok(db)=state.db.lock(){avatars::diagnostics(&db);media_store::binary_diagnostics(&db);}
@@ -488,6 +490,11 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            contacts::get_contact_accounts,
+            contacts::get_contact_page,
+            contacts::refresh_contacts,
+            contacts::open_contact_chat,
+            contacts::get_contact_avatar,
             avatars::get_avatar,
             mobile_sync::get_mobile_sync,mobile_sync::start_mobile_sync,mobile_sync::cancel_mobile_sync,mobile_sync::apply_mobile_sync,mobile_sync::resume_mobile_sync,mobile_archive::get_mobile_archive,
             g3::read_conversation,g3::g3_prepare_media,g3::g3_attachment,g3::g3_set_retention,g3::g3_reveal,

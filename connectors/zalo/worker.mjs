@@ -14,11 +14,13 @@ import {
 import { resolveMobileIdentities } from "./mobile-identities.mjs";
 import { sessionRejected } from "./auth.mjs";
 import { avatarBytes } from "./avatars.mjs";
+import { streamZaloFriends } from "./contacts.mjs";
 const network = new FaultAgent();
 let terminalDuringTest = false;
 let outageTimer;
 const operations = new Map();
 let mobileSync;
+let contactsSync;
 function resumeNetwork() {
   clearTimeout(outageTimer);
   if (!api || !network.offline) return;
@@ -271,6 +273,22 @@ input.on("line", (line) => {
             errorCode: error.avatarCode ?? "download_failed",
           }),
         );
+    } else if (frame.kind === "contacts_sync") {
+      if (!/^[\da-f-]{36}$/.test(frame.requestId))
+        throw Error("CONTACTS_INVALID");
+      contactsSync?.abort();
+      const controller = new AbortController();
+      contactsSync = controller;
+      void streamZaloFriends(
+        api,
+        frame.requestId,
+        (page) => acknowledged("contacts_page", page),
+        controller.signal,
+      )
+        .catch(fail)
+        .finally(() => {
+          if (contactsSync === controller) contactsSync = undefined;
+        });
     } else if (frame.kind === "network_test") {
       if (!api || network.offline) throw Error("NOT_CONNECTED");
       terminalDuringTest = false;
@@ -333,6 +351,7 @@ input.on("line", (line) => {
       void sendText(api, frame).then(write).catch(fail);
     else if (frame.kind === "stop") {
       stopped = true;
+      contactsSync?.abort();
       mobileSync?.controller.abort();
       for (const controller of operations.values()) controller.abort();
       clearInterval(heartbeat);
@@ -345,6 +364,7 @@ input.on("line", (line) => {
 });
 input.on("close", () => {
   stopped = true;
+  contactsSync?.abort();
   clearInterval(heartbeat);
   api?.listener.stop();
   process.exit(0);

@@ -53,27 +53,28 @@ func productID() string {
 }
 
 type productHost struct {
-	catchup         chan struct{}
-	catchingUp      atomic.Bool
-	monthStarted    atomic.Bool
-	archiveMutex    sync.Mutex
-	catchupMutex    sync.Mutex
-	fetchWebHistory func(context.Context, socket.Task) (*table.LSTable, error)
-	writer          func(map[string]any)
-	events          atomic.Uint64
-	decrypted       atomic.Uint64
-	failures        atomic.Uint64
-	backfill        sync.Map
-	messageThreads  sync.Map
-	operations      sync.Map
-	sentMutex       sync.Mutex
-	sentRefresh     map[string]*time.Timer
-	output          sync.Mutex
-	checkpoint      sync.Mutex
-	revision        uint64
-	acks            sync.Map
-	ctx             context.Context
-	catalog         *threadCatalog
+	catchup          chan struct{}
+	catchingUp       atomic.Bool
+	monthStarted     atomic.Bool
+	restoringHistory atomic.Bool
+	archiveMutex     sync.Mutex
+	catchupMutex     sync.Mutex
+	fetchWebHistory  func(context.Context, socket.Task) (*table.LSTable, error)
+	writer           func(map[string]any)
+	events           atomic.Uint64
+	decrypted        atomic.Uint64
+	failures         atomic.Uint64
+	backfill         sync.Map
+	messageThreads   sync.Map
+	operations       sync.Map
+	sentMutex        sync.Mutex
+	sentRefresh      map[string]*time.Timer
+	output           sync.Mutex
+	checkpoint       sync.Mutex
+	revision         uint64
+	acks             sync.Map
+	ctx              context.Context
+	catalog          *threadCatalog
 }
 
 func (h *productHost) write(v map[string]any) {
@@ -113,6 +114,9 @@ func (h *productHost) event(value any) {
 		} else {
 			return
 		}
+	}
+	if code := historyRestoreStatus(v); code != "" {
+		h.write(map[string]any{"kind": "status", "phase": "connected", "code": code})
 	}
 	if v["event"] == "error" {
 		if v["code"] == "checkpoint_failed" {
@@ -195,7 +199,7 @@ func (h *productHost) open(data *table.LSTable, historical bool) {
 		name := h.title(thread)
 		sender := h.catalog.contacts[m.SenderId]
 		if sender == "" {
-			sender = fmt.Sprintf("Thành viên %d", m.SenderId)
+			sender = "Thành viên"
 		}
 		h.catalog.mutex.Unlock()
 		if !ok || thread.Type.IsWhatsApp() {
@@ -432,6 +436,7 @@ func runProduct() {
 	history := "partial"
 	if start.Session.History != nil && start.Session.History.ID != "" {
 		history = "ready"
+		h.write(map[string]any{"kind": "status", "phase": "connected", "code": "history_restore_ready"})
 	}
 	h.write(map[string]any{"kind": "status", "phase": "connected", "code": "history_" + history})
 	for {
@@ -481,9 +486,17 @@ func runProduct() {
 			} else if cmd.Kind == "send_text" {
 				h.send(ctx, client, encrypted, cmd)
 			} else if cmd.Kind == "restore_history" {
-				encrypted.restoreHistory(cmd.PIN)
+				if h.restoringHistory.CompareAndSwap(false, true) {
+					pin := cmd.PIN
+					h.write(map[string]any{"kind": "status", "phase": "connected", "code": "history_restore_loading"})
+					go func() {
+						defer h.restoringHistory.Store(false)
+						encrypted.restoreHistory(pin)
+						pin = ""
+						h.catchUp(encrypted)
+					}()
+				}
 				cmd.PIN = ""
-				go h.catchUp(encrypted)
 			} else if cmd.Kind == "history" {
 				go h.archive(encrypted, cmd)
 			} else {

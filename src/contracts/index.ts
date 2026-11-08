@@ -165,6 +165,9 @@ export const ConnectionSchema = z
     historyState: z
       .enum(["idle", "waiting", "loading", "ready", "partial", "empty"])
       .default("idle"),
+    historyRestoreState: z
+      .enum(["idle", "loading", "ready", "failed", "unconfirmed"])
+      .optional(),
   })
   .strict();
 export type Connection = z.infer<typeof ConnectionSchema>;

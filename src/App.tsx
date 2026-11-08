@@ -8,18 +8,22 @@ import { RecoveryCheck } from "./components/RecoveryCheck";
 import { listen } from "@tauri-apps/api/event";
 import type { Connection } from "./contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { MessageCircle, Search, X, Options, ChatBubbles } from "./icons";
+import { MessageCircle, Search, X, Options, ChatBubbles, Users } from "./icons";
 import { PlatformFilters } from "./components/PlatformFilters";
 import { WindowTitleBar } from "./components/WindowTitleBar";
 import { ThemeSwitcher, ConversationRow } from "./components/DesignSystem";
 import { ConversationPane } from "./components/ConversationPane";
 import { ConversationInfo } from "./components/ConversationInfo";
+import { ContactsPane } from "./components/ContactsPane";
+import type { OpenContact } from "./contacts-api";
 import { useThemePreference, setThemePreference } from "./theme";
 import { useUI } from "./store";
 import { api, errorText } from "./api";
 import type { Snapshot } from "./contracts";
 export default function App() {
   const theme = useThemePreference();
+  const [showContacts, setShowContacts] = useState(false);
+  const [openedContact, setOpenedContact] = useState<OpenContact | null>(null);
   const inboxLoadLock = useRef(false);
   const searchPageRequest = useRef("");
   const [inboxPages, setInboxPages] = useState(1);
@@ -91,6 +95,7 @@ export default function App() {
     const pending = listen<string>("open-conversation", (event) => {
       if (!active) return;
       setShowSystem(false);
+      setShowContacts(false);
       useUI.getState().setFilter("all");
       useUI.getState().setQuery("");
       useUI.getState().select(event.payload);
@@ -175,6 +180,7 @@ export default function App() {
       setFilter("all");
       setQuery("");
       select(null);
+      setOpenedContact(null);
     }
   }
   const conversations = (snapshot?.conversations ?? []).filter(
@@ -192,7 +198,11 @@ export default function App() {
         Number(pinned.includes(b.id)) - Number(pinned.includes(a.id)) ||
         b.updatedAt - a.updatedAt,
     );
-  const current = list.find((c) => c.id === selected) ?? list[0];
+  const current =
+    list.find((c) => c.id === selected) ??
+    (openedContact?.conversation.id === selected
+      ? openedContact.conversation
+      : list[0]);
   useEffect(() => {
     if (current && selected === null) select(current.id);
   }, [current, selected, select]);
@@ -208,18 +218,37 @@ export default function App() {
           <button
             type="button"
             aria-label="Tin nhắn"
-            aria-pressed={!showSystem}
-            onClick={() => setShowSystem(false)}
-            className={`flex w-full aspect-square flex-col items-center justify-center gap-2 rounded-2xl text-[10px] transition-colors hover:bg-white/10 ${!showSystem ? "bg-white/15 text-white" : ""}`}
+            aria-pressed={!showSystem && !showContacts}
+            onClick={() => {
+              setShowSystem(false);
+              setShowContacts(false);
+            }}
+            className={`flex w-full aspect-square flex-col items-center justify-center gap-2 rounded-2xl text-[10px] transition-colors hover:bg-white/10 ${!showSystem && !showContacts ? "bg-white/15 text-white" : ""}`}
           >
             <ChatBubbles size={23} />
             <span>Tin nhắn</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Danh bạ"
+            aria-pressed={showContacts}
+            onClick={() => {
+              setShowContacts(true);
+              setShowSystem(false);
+            }}
+            className={`mt-2 flex min-h-16 w-full flex-col items-center justify-center gap-2 rounded-2xl text-[10px] hover:bg-white/10 ${showContacts ? "bg-white/15 text-white" : ""}`}
+          >
+            <Users size={23} aria-hidden="true" />
+            <span>Danh bạ</span>
           </button>
           <div className="mt-auto flex w-full flex-col items-center">
             <button
               aria-label="Hệ thống"
               aria-pressed={showSystem}
-              onClick={() => setShowSystem(!showSystem)}
+              onClick={() => {
+                setShowSystem(!showSystem);
+                setShowContacts(false);
+              }}
               className={`flex w-full flex-col items-center gap-2 rounded-2xl py-3 text-[10px] hover:bg-white/10 ${showSystem ? "bg-white/15 text-white" : ""}`}
             >
               <Options size={23} />
@@ -258,6 +287,7 @@ export default function App() {
               onChange={(value) => {
                 setFilter(value);
                 setShowSystem(false);
+                setShowContacts(false);
               }}
             />
             <button
@@ -290,6 +320,10 @@ export default function App() {
                   onSelect={() => {
                     select(c.id);
                     setShowSystem(false);
+                    setShowContacts(false);
+                    setOpenedContact((value) =>
+                      value?.conversation.id === c.id ? value : null,
+                    );
                   }}
                 />
               ))}
@@ -352,13 +386,33 @@ export default function App() {
                 </span>
                 <button
                   className="min-h-11 rounded-xl px-4 font-semibold text-[var(--brand)] hover:bg-[var(--surface-hover)]"
-                  onClick={() => setShowSystem(true)}
+                  onClick={() => {
+                    setShowSystem(true);
+                    setShowContacts(false);
+                  }}
                 >
                   Đăng nhập
                 </button>
               </div>
             ) : null}
-            {showSystem ? (
+            {showContacts ? (
+              <ContactsPane
+                connected={connection?.phase === "connected"}
+                onOpen={(value) => {
+                  setOpenedContact(value);
+                  setFilter("all");
+                  setQuery("");
+                  setUnreadOnly(false);
+                  select(value.conversation.id);
+                  setShowContacts(false);
+                  setShowSystem(false);
+                  void api
+                    .snapshot(inboxPages)
+                    .then(setSnapshot)
+                    .catch(() => {});
+                }}
+              />
+            ) : showSystem ? (
               <section className="min-h-0 flex-1 overflow-auto p-2">
                 <span className="flex gap-2 mt-2">
                   <Options size={30} className="mb-5 text-[var(--brand)]" />
@@ -406,6 +460,8 @@ export default function App() {
                 conversation={current}
                 canSend={
                   !current.fixture &&
+                  (openedContact?.conversation.id !== current.id ||
+                    openedContact.accountActive) &&
                   (current.platform === "zalo"
                     ? connection?.phase === "connected"
                     : messenger?.phase === "connected")
@@ -462,7 +518,7 @@ export default function App() {
             )}
           </div>
         </div>
-        {current && !showSystem && infoOpen ? (
+        {current && !showSystem && !showContacts && infoOpen ? (
           <>
             <div className="hidden min-[1180px]:flex">
               <ConversationInfo

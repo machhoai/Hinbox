@@ -173,6 +173,14 @@ pub fn start(
                 if !active.load(Ordering::Relaxed) {
                     continue;
                 }
+                // The conversation may have been read while a toast was queued.
+                if !db
+                    .lock()
+                    .ok()
+                    .is_some_and(|db| db.notification_pending(&id).unwrap_or(false))
+                {
+                    continue;
+                }
                 let (title, body) = if show_preview.load(Ordering::Relaxed) {
                     db.lock()
                         .ok()

@@ -96,6 +96,15 @@ impl Database {
             }
             kind = "user".into();
         }
+        self.avatar_identity(&account, &source, &kind, refresh)
+    }
+    pub(crate) fn avatar_identity(
+        &mut self,
+        account: &str,
+        source: &str,
+        kind: &str,
+        refresh: bool,
+    ) -> Result<AvatarView, CoreError> {
         let now = unix_seconds();
         self.connection.execute(
             "INSERT OR IGNORE INTO avatar_cache(id,account_id,source_id,kind) VALUES(?1,?2,?3,?4)",
@@ -370,11 +379,11 @@ mod tests {
             .query_row("SELECT count(*) FROM messages", [], |r| r.get(0))
             .unwrap();
         db.connection
-            .execute_batch("DROP TABLE avatar_cache; PRAGMA user_version=8;")
+            .execute_batch("DROP TABLE contact_staging; DROP TABLE contact_sync; DROP TABLE contacts; DROP TABLE avatar_cache; PRAGMA user_version=8;")
             .unwrap();
         drop(db);
         let db = Database::open(&temp.path().join("inbox.sqlite3")).unwrap();
-        assert_eq!(db.stored_version().unwrap(), 11);
+        assert_eq!(db.stored_version().unwrap(), 12);
         assert_eq!(
             db.connection
                 .query_row("SELECT count(*) FROM messages", [], |r| r.get::<_, i64>(0))

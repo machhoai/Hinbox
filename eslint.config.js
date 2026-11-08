@@ -39,6 +39,8 @@ export default tseslint.config(
       "tests/g2/*.mjs",
       "tests/g3/*.mjs",
       "tests/g35/*.mjs",
+      "tests/g4/*.mjs",
+      "scripts/g4/*.mjs",
       "scripts/g35/*.mjs",
       "scripts/g1/*.mjs",
       "scripts/design/*.mjs",

@@ -53,6 +53,56 @@ impl RichMessage {
 mod tests {
     use super::*;
     #[test]
+    fn verified_replay_repairs_blank_author_without_reinsertion_or_erasing_known_names() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&temp.path().join("db.sqlite3")).unwrap();
+        let mut vault = Vault::new(temp.path().join("sessions")).unwrap();
+        let account = db.provider_account("messenger", "99", "Fixture").unwrap();
+        let mut m = event("legacy");
+        m.self_sent = false;
+        m.sender_name = String::new();
+        m.historical = true;
+        db.ingest_live(&account, &uuid::Uuid::new_v4().to_string(), &[m.clone()])
+            .unwrap();
+        m.sender_name = "Verified name".into();
+        db.ingest_rich_metadata(
+            &account,
+            &[RichMessage {
+                message: m.clone(),
+                context: json!({"sender":"42@msgr"}),
+                attachments: vec![],
+                reply_source: None,
+            }],
+            &mut vault,
+        )
+        .unwrap();
+        m.sender_name = "Thành viên".into();
+        db.ingest_rich_metadata(
+            &account,
+            &[RichMessage {
+                message: m,
+                context: json!({"sender":"42@msgr"}),
+                attachments: vec![],
+                reply_source: None,
+            }],
+            &mut vault,
+        )
+        .unwrap();
+        assert_eq!(
+            db.connection
+                .query_row("SELECT sender_name FROM messages", [], |r| r
+                    .get::<_, String>(0))
+                .unwrap(),
+            "Verified name"
+        );
+        assert_eq!(
+            db.connection
+                .query_row("SELECT count(*) FROM messages", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+    }
+    #[test]
     fn generic_live_replay_does_not_erase_restored_caption_or_verified_sender() {
         let dir = tempfile::tempdir().unwrap();
         let mut db = Database::open(&dir.path().join("inbox.sqlite3")).unwrap();
@@ -527,6 +577,14 @@ impl Database {
                     "UPDATE messages SET sender_source=?2 WHERE id=?1",
                     params![mid, sender],
                 )?;
+                let name = m.sender_name.trim();
+                if !name.is_empty()
+                    && !["Thành viên", "Người gửi chưa rõ", "Người gửi chưa có tên"].contains(&name)
+                    && !name.starts_with("Thành viên ")
+                {
+                    // Repair old blank labels only from authenticated metadata.
+                    self.connection.execute("UPDATE messages SET sender_name=?2 WHERE id=?1 AND self_sent=0 AND (sender_name='' OR sender_name IN ('Thành viên','Người gửi chưa rõ','Người gửi chưa có tên') OR sender_name LIKE 'Thành viên %')",params![mid,name])?;
+                }
             }
             self.connection.execute("UPDATE messages SET content_type=CASE WHEN ?2='unsupported' AND content_type!='unsupported' THEN content_type ELSE ?2 END,body=CASE WHEN content_type='unsupported' AND recalled=0 AND edited=0 AND body IN ('[Nội dung chưa hỗ trợ]','[Nội dung lịch sử chưa hỗ trợ]') AND ?3 NOT IN ('[Nội dung chưa hỗ trợ]','[Nội dung lịch sử chưa hỗ trợ]') THEN ?3 ELSE body END WHERE id=?1",params![mid,m.content_type,m.body])?;
             let key = format!("message-{mid}");

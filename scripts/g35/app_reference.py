@@ -1,6 +1,6 @@
 """Copy only this app's account reference records, read-only, into DPAPI staging."""
 import json
-import os
+from app_paths import app_database
 from pathlib import Path
 import sqlite3
 import sys
@@ -8,7 +8,7 @@ from inspect_transfer import unprotect, protect_json
 
 root = Path(".g35/runs") / sys.argv[1]
 key = unprotect(root / "transfer-key.dpapi")
-path = Path(os.environ.get("UNIFIEDINBOX_APP_DATA",str(Path(os.environ["LOCALAPPDATA"]) / "dev.unifiedinbox.desktop"))) / "inbox.sqlite3"
+path = app_database()
 db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
 db.execute("PRAGMA query_only=ON")
 db.execute("PRAGMA trusted_schema=OFF")

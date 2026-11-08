@@ -6,24 +6,30 @@ pub struct Database {
     pub(crate) connection: Connection,
     pub media_store: Option<crate::media_store::MediaStore>,
     pub notification_sink: Option<tokio::sync::mpsc::Sender<String>>,
+    notification_since: std::collections::HashMap<String, i64>,
 }
 impl Database {
     // A mobile import gets its own WAL connection. It must not hold the live
     // actor's mutex or run startup repair against in-flight sends.
     pub(crate) fn open_mobile_import(path: &Path) -> Result<Self, CoreError> {
-        let c = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let initial =
+            Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let physical = crate::storage_paths::database_file(&initial)?;
+        drop(initial);
+        let c = Connection::open_with_flags(physical, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         c.busy_timeout(std::time::Duration::from_secs(5))?;
         c.pragma_update(None, "foreign_keys", true)?;
         c.pragma_update(None, "synchronous", "FULL")?;
         let version: i64 = c.pragma_query_value(None, "user_version", |r| r.get(0))?;
         let journal: String = c.pragma_query_value(None, "journal_mode", |r| r.get(0))?;
-        if version != 11 || journal != "wal" {
+        if version != 12 || journal != "wal" {
             return Err(CoreError::Storage);
         }
         Ok(Self {
             connection: c,
             media_store: None,
             notification_sink: None,
+            notification_since: Default::default(),
         })
     }
     pub fn notification_preview(&self, id: &str) -> Result<(String, String), CoreError> {
@@ -42,21 +48,30 @@ impl Database {
         self.connection.query_row("SELECT c.source_id FROM conversations c JOIN accounts a ON a.id=c.account_id JOIN session_references s ON s.account_id=a.id WHERE c.id=?1 AND a.platform='messenger' AND s.vault_key='messenger-primary' AND c.fixture=0",[id],|r|r.get(0)).map_err(Into::into)
     }
     pub fn open(path: &Path) -> Result<Self, CoreError> {
-        let mut db = Self::initialize(Connection::open(path)?)?;
+        let initial = Connection::open(path)?;
+        let physical = crate::storage_paths::database_file(&initial)?;
+        // All connections must agree on WAL/SHM filenames before any writes.
+        drop(initial);
+        let mut db = Self::initialize(Connection::open(&physical)?)?;
         db.media_store = Some(crate::media_store::MediaStore::new(
-            path.parent().unwrap_or(Path::new(".")).join("media-cache"),
+            physical
+                .parent()
+                .ok_or(CoreError::Storage)?
+                .join("media-cache"),
         )?);
         let store = db.media_store.clone().ok_or(CoreError::Storage)?;
         store.cleanup(&mut db, false)?;
         Ok(db)
     }
     fn initialize(mut c: Connection) -> Result<Self, CoreError> {
+        // A restart can overlap a committed import batch. Install the busy
+        // handler before journal-mode PRAGMAs, which can also require a lock.
+        c.busy_timeout(std::time::Duration::from_secs(5))?;
         c.pragma_update(None, "foreign_keys", true)?;
         c.pragma_update(None, "journal_mode", "WAL")?;
         c.pragma_update(None, "synchronous", "FULL")?;
-        c.busy_timeout(std::time::Duration::from_secs(5))?;
         let version: i64 = c.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version > 11 {
+        if version > 12 {
             return Err(CoreError::Storage);
         }
         if version == 0 {
@@ -114,6 +129,13 @@ impl Database {
             tx.execute_batch(include_str!("../migrations/011_avatar_failures.sql"))?;
             tx.commit()?;
         }
+        if version < 12 {
+            let tx = c.transaction()?;
+            tx.execute_batch(include_str!("../migrations/012_contacts.sql"))?;
+            tx.commit()?;
+        }
+        c.execute("UPDATE contact_sync SET state='failed',error_code='interrupted' WHERE state IN ('queued','syncing')", [])?;
+        c.execute("DELETE FROM contact_staging", [])?;
         c.execute(
             "INSERT OR IGNORE INTO app_settings(key,value) VALUES('media_retention_days','0')",
             [],
@@ -134,6 +156,7 @@ impl Database {
         Ok(Self {
             connection: c,
             notification_sink: None,
+            notification_since: Default::default(),
             media_store: None,
         })
     }
@@ -387,11 +410,11 @@ mod tests {
         })
         .unwrap();
         db.connection
-            .execute_batch("ALTER TABLE avatar_cache DROP COLUMN error_code; PRAGMA user_version=9")
+            .execute_batch("DROP TABLE contact_staging; DROP TABLE contact_sync; DROP TABLE contacts; ALTER TABLE avatar_cache DROP COLUMN error_code; PRAGMA user_version=9")
             .unwrap();
         drop(db);
         let db = Database::open(&path).unwrap();
-        assert_eq!(db.stored_version().unwrap(), 11);
+        assert_eq!(db.stored_version().unwrap(), 12);
         for table in ["accounts", "conversations", "messages"] {
             assert_eq!(
                 db.connection
@@ -549,6 +572,25 @@ pub struct LiveConversation {
     pub preview: String,
 }
 impl Database {
+    pub(crate) fn file_path(&self) -> Result<std::path::PathBuf, CoreError> {
+        crate::storage_paths::database_file(&self.connection)
+    }
+    pub(crate) fn notification_session(&mut self, account: &str, since: i64) {
+        self.notification_since.insert(account.to_string(), since);
+    }
+    pub(crate) fn notification_pending(&self, conversation: &str) -> Result<bool, CoreError> {
+        let account: String = self.connection.query_row(
+            "SELECT account_id FROM conversations WHERE id=?1",
+            [conversation],
+            |r| r.get(0),
+        )?;
+        let since = self
+            .notification_since
+            .get(&account)
+            .copied()
+            .unwrap_or(i64::MIN);
+        Ok(self.connection.query_row("SELECT EXISTS(SELECT 1 FROM messages WHERE conversation_id=?1 AND self_sent=0 AND local_read=0 AND source_time>=?2)",params![conversation,since],|r|r.get(0))?)
+    }
     pub fn ingest_conversations(
         &mut self,
         account: &str,
@@ -685,7 +727,14 @@ impl Database {
             let already_read:bool=m.self_sent||m.historical||tx.query_row("SELECT EXISTS(SELECT 1 FROM conversation_reads WHERE conversation_id=?1 AND (source_time,message_id)>=(?2,?3)) OR EXISTS(SELECT 1 FROM receipt_events WHERE account_id=?4 AND thread_id=?5 AND kind=?6 AND actor_id='__self__' AND (source_id=?7 OR (source_id='' AND through_time>=?2)))",params![cid,m.source_time,mid,account,m.thread_id,m.kind,m.source_id],|r|r.get(0))?;
             let changed=tx.execute("INSERT OR IGNORE INTO messages(id,conversation_id,source_id,body,content_type,source_time,received_time,updated_time,self_sent,fixture,sender_name,local_read) VALUES(?1,?2,?3,?4,?5,?6,unixepoch()*1000,?6,?7,0,?8,?9)",params![mid,cid,m.source_id,m.body,m.content_type,m.source_time,m.self_sent,m.sender_name,already_read])?;
             if changed > 0 {
-                if !already_read {
+                if !already_read
+                    && m.source_time
+                        >= self
+                            .notification_since
+                            .get(account)
+                            .copied()
+                            .unwrap_or(i64::MIN)
+                {
                     notify.insert(cid.clone());
                 }
                 inserted += 1;
@@ -713,6 +762,48 @@ impl Database {
 #[cfg(test)]
 mod live_tests {
     use super::*;
+    #[test]
+    fn session_replay_never_toasts_old_or_already_read_messages_even_if_mislabelled_live() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&temp.path().join("db.sqlite3")).unwrap();
+        let account = db.provider_account("messenger", "42", "Fixture").unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        db.notification_sink = Some(tx);
+        db.notification_session(&account, 1000);
+        db.ingest_live(
+            &account,
+            &uuid::Uuid::new_v4().to_string(),
+            &[
+                message("old-socket-replay", 900, false, "user"),
+                message("archive", 1100, true, "user"),
+            ],
+        )
+        .unwrap();
+        assert!(rx.try_recv().is_err());
+        db.ingest_live(
+            &account,
+            &uuid::Uuid::new_v4().to_string(),
+            &[message("fresh", 1200, false, "user")],
+        )
+        .unwrap();
+        let conversation = rx.try_recv().unwrap();
+        assert!(db.notification_pending(&conversation).unwrap());
+        db.connection
+            .execute(
+                "UPDATE messages SET local_read=1 WHERE conversation_id=?1",
+                [&conversation],
+            )
+            .unwrap();
+        assert!(!db.notification_pending(&conversation).unwrap());
+        db.notification_session(&account, 2000);
+        db.ingest_live(
+            &account,
+            &uuid::Uuid::new_v4().to_string(),
+            &[message("reconnect-catchup", 1500, false, "user")],
+        )
+        .unwrap();
+        assert!(rx.try_recv().is_err());
+    }
     #[test]
     fn two_platforms_keep_namespaces_and_notifications_follow_commit_only() {
         let temp = tempfile::tempdir().unwrap();
@@ -886,7 +977,7 @@ mod live_tests {
         drop(db);
         let reopened = Database::open(&path).unwrap();
         let snapshot = reopened.snapshot().unwrap();
-        assert_eq!(snapshot.schema_version, 11);
+        assert_eq!(snapshot.schema_version, 12);
         assert_eq!(snapshot.conversations.len(), 3);
         let conversation = snapshot
             .conversations

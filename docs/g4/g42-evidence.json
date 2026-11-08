@@ -1,0 +1,48 @@
+{
+  "date": "2026-11-08",
+  "scope": "G4.2 Zalo contacts, implementation and bounded live-read evidence",
+  "schemaVersion": 12,
+  "checks": {
+    "pnpmCheck": "passed",
+    "uiTests": 106,
+    "uiFiles": 27,
+    "targetedUiAfterFinalChanges": 22,
+    "g0": 12,
+    "g2": 16,
+    "g3": 18,
+    "g4Node": 16,
+    "rustLibrary": 66,
+    "clippyWarningsDenied": "passed",
+    "buildWarning": "large chunk"
+  },
+  "nativeStorage": {
+    "canonicalDatabasePathUsedForAudit": true,
+    "preMigrationConsistentBackup": true,
+    "preMigrationSchema": 7,
+    "realMessagesMissingFromBackup": 0,
+    "realConversationsMissingFromBackup": 0,
+    "sqliteQuickCheck": "ok",
+    "foreignKeyErrors": 0
+  },
+  "liveRead": {
+    "userLoggedIn": true,
+    "presentContacts": 182,
+    "sourcePages": 1,
+    "sourcePageSize": 200,
+    "state": "ready",
+    "errorCode": null,
+    "stagedRows": 0,
+    "duplicateAccountSourceKeys": 0,
+    "contactsAfterAppRebuild": 182,
+    "officialClientCountCompared": false,
+    "multipleSourcePagesVerifiedLive": false
+  },
+  "nativeUI": {
+    "offlineScreenReviewed": true,
+    "darkThemeReviewed": true,
+    "computerUseStoppedByUserEscape": true,
+    "liveSearchPagingOpenChatVerifiedByAgent": false
+  },
+  "messagesOrFriendRequestsSentForTest": 0,
+  "acceptance": "implemented-and-live-source-read-passed; full-G4.2-acceptance-pending"
+}

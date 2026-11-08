@@ -24,6 +24,7 @@ export function MessengerPanel({
   const phase = connection?.phase ?? "idle";
   const connected = phase === "connected";
   const active = ["connecting", "connected"].includes(phase);
+  const restoreState = connection?.historyRestoreState ?? "idle";
   async function run(action: () => Promise<Connection | void>) {
     setBusy(true);
     try {
@@ -89,14 +90,24 @@ export function MessengerPanel({
             />
           </label>
           <button
-            disabled={busy || !/^\d{6}$/.test(pin)}
+            disabled={
+              busy || restoreState === "loading" || !/^\d{6}$/.test(pin)
+            }
             className={`${secondaryButton} w-full`}
           >
-            {busy ? "Đang xử lý…" : "Khôi phục tin nhắn"}
+            {busy || restoreState === "loading"
+              ? "Đang khôi phục…"
+              : "Khôi phục tin nhắn"}
           </button>
-          {restored ? (
+          {restored || restoreState !== "idle" ? (
             <p role="status" className="text-xs text-[var(--ink-muted)]">
-              Đã gửi yêu cầu khôi phục tin nhắn.
+              {restoreState === "ready"
+                ? "Đã khôi phục khóa lịch sử. Tin nhắn đang được tải theo dữ liệu Messenger cung cấp."
+                : restoreState === "failed"
+                  ? "Chưa khôi phục được lịch sử. Kiểm tra PIN và kết nối; ứng dụng không tự thử lại PIN."
+                  : restoreState === "unconfirmed"
+                    ? "Messenger chưa xác nhận thiết bị khôi phục. Chưa thể xác nhận lịch sử đã sẵn sàng."
+                    : "Đã gửi yêu cầu khôi phục. Đang chờ Messenger xác nhận."}
             </p>
           ) : null}
         </form>

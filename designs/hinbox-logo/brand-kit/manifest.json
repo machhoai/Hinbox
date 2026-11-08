@@ -1,0 +1,206 @@
+{
+  "name": "Hinbox Logo Kit",
+  "version": "1.0",
+  "date": "2026-11-07",
+  "assets": [
+    {
+      "name": "hinbox-mark-primary",
+      "svg": "svg/hinbox-mark-primary.svg",
+      "width": 108,
+      "height": 108,
+      "category": "mark"
+    },
+    {
+      "name": "hinbox-horizontal-primary",
+      "svg": "svg/hinbox-horizontal-primary.svg",
+      "width": 484.864,
+      "height": 160,
+      "category": "horizontal"
+    },
+    {
+      "name": "hinbox-stacked-primary",
+      "svg": "svg/hinbox-stacked-primary.svg",
+      "width": 400,
+      "height": 280,
+      "category": "stacked"
+    },
+    {
+      "name": "hinbox-wordmark-primary",
+      "svg": "svg/hinbox-wordmark-primary.svg",
+      "width": 366.864,
+      "height": 144,
+      "category": "wordmark"
+    },
+    {
+      "name": "hinbox-mark-reverse",
+      "svg": "svg/hinbox-mark-reverse.svg",
+      "width": 108,
+      "height": 108,
+      "category": "mark"
+    },
+    {
+      "name": "hinbox-horizontal-reverse",
+      "svg": "svg/hinbox-horizontal-reverse.svg",
+      "width": 484.864,
+      "height": 160,
+      "category": "horizontal"
+    },
+    {
+      "name": "hinbox-stacked-reverse",
+      "svg": "svg/hinbox-stacked-reverse.svg",
+      "width": 400,
+      "height": 280,
+      "category": "stacked"
+    },
+    {
+      "name": "hinbox-wordmark-reverse",
+      "svg": "svg/hinbox-wordmark-reverse.svg",
+      "width": 366.864,
+      "height": 144,
+      "category": "wordmark"
+    },
+    {
+      "name": "hinbox-mark-indigo",
+      "svg": "svg/hinbox-mark-indigo.svg",
+      "width": 108,
+      "height": 108,
+      "category": "mark"
+    },
+    {
+      "name": "hinbox-horizontal-indigo",
+      "svg": "svg/hinbox-horizontal-indigo.svg",
+      "width": 484.864,
+      "height": 160,
+      "category": "horizontal"
+    },
+    {
+      "name": "hinbox-stacked-indigo",
+      "svg": "svg/hinbox-stacked-indigo.svg",
+      "width": 400,
+      "height": 280,
+      "category": "stacked"
+    },
+    {
+      "name": "hinbox-wordmark-indigo",
+      "svg": "svg/hinbox-wordmark-indigo.svg",
+      "width": 366.864,
+      "height": 144,
+      "category": "wordmark"
+    },
+    {
+      "name": "hinbox-mark-black",
+      "svg": "svg/hinbox-mark-black.svg",
+      "width": 108,
+      "height": 108,
+      "category": "mark"
+    },
+    {
+      "name": "hinbox-horizontal-black",
+      "svg": "svg/hinbox-horizontal-black.svg",
+      "width": 484.864,
+      "height": 160,
+      "category": "horizontal"
+    },
+    {
+      "name": "hinbox-stacked-black",
+      "svg": "svg/hinbox-stacked-black.svg",
+      "width": 400,
+      "height": 280,
+      "category": "stacked"
+    },
+    {
+      "name": "hinbox-wordmark-black",
+      "svg": "svg/hinbox-wordmark-black.svg",
+      "width": 366.864,
+      "height": 144,
+      "category": "wordmark"
+    },
+    {
+      "name": "hinbox-mark-white",
+      "svg": "svg/hinbox-mark-white.svg",
+      "width": 108,
+      "height": 108,
+      "category": "mark"
+    },
+    {
+      "name": "hinbox-horizontal-white",
+      "svg": "svg/hinbox-horizontal-white.svg",
+      "width": 484.864,
+      "height": 160,
+      "category": "horizontal"
+    },
+    {
+      "name": "hinbox-stacked-white",
+      "svg": "svg/hinbox-stacked-white.svg",
+      "width": 400,
+      "height": 280,
+      "category": "stacked"
+    },
+    {
+      "name": "hinbox-wordmark-white",
+      "svg": "svg/hinbox-wordmark-white.svg",
+      "width": 366.864,
+      "height": 144,
+      "category": "wordmark"
+    },
+    {
+      "name": "hinbox-horizontal-tagline-primary",
+      "svg": "svg/hinbox-horizontal-tagline-primary.svg",
+      "width": 484.864,
+      "height": 174,
+      "category": "tagline",
+      "optionalTagline": true
+    },
+    {
+      "name": "hinbox-horizontal-tagline-black",
+      "svg": "svg/hinbox-horizontal-tagline-black.svg",
+      "width": 484.864,
+      "height": 174,
+      "category": "tagline",
+      "optionalTagline": true
+    },
+    {
+      "name": "hinbox-horizontal-tagline-white",
+      "svg": "svg/hinbox-horizontal-tagline-white.svg",
+      "width": 484.864,
+      "height": 174,
+      "category": "tagline",
+      "optionalTagline": true
+    },
+    {
+      "name": "hinbox-app-gradient",
+      "svg": "svg/hinbox-app-gradient.svg",
+      "width": 108,
+      "height": 108,
+      "category": "app"
+    },
+    {
+      "name": "hinbox-app-solid",
+      "svg": "svg/hinbox-app-solid.svg",
+      "width": 108,
+      "height": 108,
+      "category": "app"
+    },
+    {
+      "name": "hinbox-app-dark",
+      "svg": "svg/hinbox-app-dark.svg",
+      "width": 108,
+      "height": 108,
+      "category": "app"
+    },
+    {
+      "name": "hinbox-app-square",
+      "svg": "svg/hinbox-app-square.svg",
+      "width": 108,
+      "height": 108,
+      "category": "app"
+    },
+    {
+      "name": "hinbox-app-maskable",
+      "svg": "svg/hinbox-app-maskable.svg",
+      "width": 108,
+      "height": 108,
+      "category": "app"
+    }
+  ]
+}

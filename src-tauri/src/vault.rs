@@ -19,6 +19,9 @@ pub struct Vault {
     root: PathBuf,
 }
 impl Vault {
+    pub(crate) fn directory(&self) -> PathBuf {
+        self.root.clone()
+    }
     pub fn new(root: PathBuf) -> Result<Self, CoreError> {
         fs::create_dir_all(&root).map_err(|_| CoreError::Vault)?;
         Ok(Self { root })

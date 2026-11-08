@@ -12,6 +12,7 @@ export async function loadAvatar(
   conversationId: string,
   messageId?: string,
   refresh = false,
+  contactId?: string,
 ): Promise<View> {
   const old = cache.get(key);
   if (old?.pending) return old.pending;
@@ -24,12 +25,16 @@ export async function loadAvatar(
   )
     return old.value;
   const entry: Entry = { value: old?.value, time: Date.now() };
-  entry.pending = invoke("get_avatar", {
-    version: 1,
-    conversationId,
-    messageId: messageId ?? null,
-    refresh,
-  })
+  entry.pending = (
+    contactId
+      ? invoke("get_contact_avatar", { version: 1, contactId, refresh })
+      : invoke("get_avatar", {
+          version: 1,
+          conversationId,
+          messageId: messageId ?? null,
+          refresh,
+        })
+  )
     .then((value) => AvatarSchema.parse(value))
     .catch(() => old?.value ?? empty)
     .then((value) => {
@@ -55,23 +60,33 @@ export function useAvatar(
   messageId?: string,
   senderKey?: string,
   enabled = true,
+  contactId?: string,
 ) {
   const [element, setElement] = useState<HTMLDivElement | null>(null);
-  const key = conversationId
-    ? `${conversationId}/${messageId ? (senderKey ?? messageId) : "conversation"}`
-    : "";
+  const key = contactId
+    ? `contact:${contactId}`
+    : conversationId
+      ? `${conversationId}/${messageId ? (senderKey ?? messageId) : "conversation"}`
+      : "";
   const [snapshot, setSnapshot] = useState<{ key: string; value: View }>({
     key: "",
     value: empty,
   });
   const [failed, setFailed] = useState("");
   useEffect(() => {
-    if (!enabled || !conversationId || !isTauri() || !element) return;
+    if (!enabled || (!conversationId && !contactId) || !isTauri() || !element)
+      return;
     let active = true,
       visible = false;
     const read = async () => {
       if (!visible || !active) return;
-      const value = await loadAvatar(key, conversationId, messageId);
+      const value = await loadAvatar(
+        key,
+        conversationId ?? "",
+        messageId,
+        false,
+        contactId,
+      );
       if (active) setSnapshot({ key, value });
     };
     const observer =
@@ -95,7 +110,7 @@ export function useAvatar(
       clearInterval(timer);
       observer?.disconnect();
     };
-  }, [key, conversationId, messageId, enabled, element]);
+  }, [key, conversationId, messageId, enabled, element, contactId]);
   const file = snapshot.key === key ? snapshot.value.fileId : null;
   return {
     ref: setElement,
@@ -105,9 +120,9 @@ export function useAvatar(
         ? avatarHint(snapshot.value.reason)
         : undefined,
     onError: () => {
-      if (!file || !conversationId) return;
+      if (!file || (!conversationId && !contactId)) return;
       setFailed(file);
-      void loadAvatar(key, conversationId, messageId, true);
+      void loadAvatar(key, conversationId ?? "", messageId, true, contactId);
     },
   };
 }
