@@ -79,6 +79,28 @@ func main() {
 		emit(map[string]string{"event": "error", "code": "load_messages_page_failed"})
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "--g42-contacts" {
+		probeFriendContacts(ctx, client, jar.GetUserID())
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--g42-friends-web" {
+		probeFriendsWeb(ctx, client, table)
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--g42-request-reader" {
+		reader := &friendRequestReader{}
+		for _, direction := range []string{"incoming", "outgoing"} {
+			request, cancel := context.WithTimeout(ctx, 90*time.Second)
+			rows, err := reader.read(request, client, direction)
+			cancel()
+			result := map[string]any{"event": "friend_request_reader", "state": direction, "rows": len(rows)}
+			if err != nil {
+				result["code"] = err.Error()
+			}
+			emit(result)
+		}
+		return
+	}
 	rows, tables := 0, 0
 	if table != nil {
 		value := reflect.ValueOf(table).Elem()

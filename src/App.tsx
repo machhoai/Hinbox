@@ -398,6 +398,7 @@ export default function App() {
             {showContacts ? (
               <ContactsPane
                 connected={connection?.phase === "connected"}
+                messengerConnected={messenger?.phase === "connected"}
                 onOpen={(value) => {
                   setOpenedContact(value);
                   setFilter("all");

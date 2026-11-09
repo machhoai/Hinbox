@@ -22,6 +22,7 @@ pub struct ContactAccount {
     id: String,
     display_name: String,
     active: bool,
+    platform: Platform,
 }
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -48,7 +49,27 @@ pub struct OpenContact {
 }
 
 impl Database {
-    fn contact_account(&self, account: &str) -> Result<bool, CoreError> {
+    pub(crate) fn directory_account(&self, account: &str) -> Result<(Platform, bool), CoreError> {
+        if uuid::Uuid::parse_str(account).is_err() {
+            return Err(CoreError::Invalid);
+        }
+        let (platform, active): (String, bool) = self.connection.query_row(
+            "SELECT a.platform,EXISTS(SELECT 1 FROM session_references s
+             WHERE s.account_id=a.id AND s.vault_key=a.platform||'-primary')
+             FROM accounts a WHERE a.id=?1 AND a.fixture=0 AND a.platform IN ('zalo','messenger')",
+            [account],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        Ok((
+            if platform == "zalo" {
+                Platform::Zalo
+            } else {
+                Platform::Messenger
+            },
+            active,
+        ))
+    }
+    pub(crate) fn contact_account(&self, account: &str) -> Result<bool, CoreError> {
         if uuid::Uuid::parse_str(account).is_err() {
             return Err(CoreError::Invalid);
         }
@@ -63,12 +84,17 @@ impl Database {
         Ok(self.connection.query_row("SELECT EXISTS(SELECT 1 FROM session_references WHERE account_id=?1 AND vault_key='zalo-primary')",[account],|r|r.get(0))?)
     }
     pub fn contact_accounts(&self) -> Result<Vec<ContactAccount>, CoreError> {
-        let mut q=self.connection.prepare("SELECT a.id,a.display_name,EXISTS(SELECT 1 FROM session_references s WHERE s.account_id=a.id AND s.vault_key='zalo-primary') FROM accounts a WHERE a.platform='zalo' AND a.fixture=0 ORDER BY a.display_name,a.id")?;
+        let mut q=self.connection.prepare("SELECT a.id,a.display_name,EXISTS(SELECT 1 FROM session_references s WHERE s.account_id=a.id AND s.vault_key=a.platform||'-primary'),a.platform FROM accounts a WHERE a.platform IN ('zalo','messenger') AND a.fixture=0 ORDER BY a.platform,a.display_name,a.id")?;
         Ok(q.query_map([], |r| {
             Ok(ContactAccount {
                 id: r.get(0)?,
                 display_name: r.get(1)?,
                 active: r.get(2)?,
+                platform: if r.get::<_, String>(3)? == "zalo" {
+                    Platform::Zalo
+                } else {
+                    Platform::Messenger
+                },
             })
         })?
         .collect::<Result<Vec<_>, _>>()?)
@@ -262,7 +288,13 @@ impl Database {
         if uuid::Uuid::parse_str(contact).is_err() {
             return Err(CoreError::Invalid);
         }
-        let (account,source,name,profile):(String,String,String,String)=self.connection.query_row("SELECT account_id,source_id,display_name,profile_name FROM contacts WHERE id=?1 AND present=1",[contact],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
+        let (account,source,name,profile):(String,String,String,String)=self.connection.query_row(
+            "SELECT account_id,source_id,display_name,profile_name FROM contacts WHERE id=?1 AND present=1
+             UNION ALL
+             SELECT c.account_id,c.source_id,f.display_name,f.profile_name
+             FROM contacts c JOIN friend_requests f ON f.contact_id=c.id
+             WHERE c.id=?1 AND c.present=0 ORDER BY 3,4 LIMIT 1",
+            [contact],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
         let active = self.contact_account(&account)?;
         let title = if name.is_empty() {
             if profile.is_empty() {
@@ -291,11 +323,12 @@ impl Database {
             return Err(CoreError::Invalid);
         }
         let (account, source): (String, String) = self.connection.query_row(
-            "SELECT account_id,source_id FROM contacts WHERE id=?1 AND present=1",
+            "SELECT account_id,source_id FROM contacts WHERE id=?1 AND
+             (present=1 OR EXISTS(SELECT 1 FROM friend_requests WHERE contact_id=?1))",
             [contact],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        self.contact_account(&account)?;
+        self.directory_account(&account)?;
         self.avatar_identity(&account, &source, "user", refresh)
     }
 }
@@ -631,10 +664,10 @@ mod tests {
             body: "Giữ bản nháp".into(),
         })
         .unwrap();
-        db.connection.execute_batch("DROP TABLE contact_staging; DROP TABLE contact_sync; DROP TABLE contacts; PRAGMA user_version=11;").unwrap();
+        db.connection.execute_batch("DROP TABLE friend_requests; DROP TABLE friend_request_sync; DROP TABLE contact_staging; DROP TABLE contact_sync; DROP TABLE contacts; PRAGMA user_version=11;").unwrap();
         drop(db);
         let db = Database::open(&temp.path().join("db.sqlite3")).unwrap();
-        assert_eq!(db.stored_version().unwrap(), 12);
+        assert_eq!(db.stored_version().unwrap(), 13);
         assert_eq!(db.draft(&chat.id).unwrap(), "Giữ bản nháp");
         assert_eq!(
             db.connection

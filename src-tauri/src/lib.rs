@@ -4,6 +4,7 @@ mod contacts;
 mod database;
 mod domain;
 mod error;
+mod friend_requests;
 mod g3;
 mod image_decode;
 mod live;
@@ -495,6 +496,8 @@ pub fn run() {
             contacts::refresh_contacts,
             contacts::open_contact_chat,
             contacts::get_contact_avatar,
+            friend_requests::get_friend_requests,
+            friend_requests::refresh_friend_requests,
             avatars::get_avatar,
             mobile_sync::get_mobile_sync,mobile_sync::start_mobile_sync,mobile_sync::cancel_mobile_sync,mobile_sync::apply_mobile_sync,mobile_sync::resume_mobile_sync,mobile_archive::get_mobile_archive,
             g3::read_conversation,g3::g3_prepare_media,g3::g3_attachment,g3::g3_set_retention,g3::g3_reveal,

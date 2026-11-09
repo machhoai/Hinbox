@@ -26,6 +26,7 @@ import (
 	waTypes "go.mau.fi/whatsmeow/types"
 	"go.mau.fi/whatsmeow/types/events"
 	"google.golang.org/protobuf/proto"
+	"io"
 	"os"
 	"sort"
 	"strconv"
@@ -53,28 +54,30 @@ func productID() string {
 }
 
 type productHost struct {
-	catchup          chan struct{}
-	catchingUp       atomic.Bool
-	monthStarted     atomic.Bool
-	restoringHistory atomic.Bool
-	archiveMutex     sync.Mutex
-	catchupMutex     sync.Mutex
-	fetchWebHistory  func(context.Context, socket.Task) (*table.LSTable, error)
-	writer           func(map[string]any)
-	events           atomic.Uint64
-	decrypted        atomic.Uint64
-	failures         atomic.Uint64
-	backfill         sync.Map
-	messageThreads   sync.Map
-	operations       sync.Map
-	sentMutex        sync.Mutex
-	sentRefresh      map[string]*time.Timer
-	output           sync.Mutex
-	checkpoint       sync.Mutex
-	revision         uint64
-	acks             sync.Map
-	ctx              context.Context
-	catalog          *threadCatalog
+	protocol            io.Writer
+	friendRequestReader friendRequestReader
+	catchup             chan struct{}
+	catchingUp          atomic.Bool
+	monthStarted        atomic.Bool
+	restoringHistory    atomic.Bool
+	archiveMutex        sync.Mutex
+	catchupMutex        sync.Mutex
+	fetchWebHistory     func(context.Context, socket.Task) (*table.LSTable, error)
+	writer              func(map[string]any)
+	events              atomic.Uint64
+	decrypted           atomic.Uint64
+	failures            atomic.Uint64
+	backfill            sync.Map
+	messageThreads      sync.Map
+	operations          sync.Map
+	sentMutex           sync.Mutex
+	sentRefresh         map[string]*time.Timer
+	output              sync.Mutex
+	checkpoint          sync.Mutex
+	revision            uint64
+	acks                sync.Map
+	ctx                 context.Context
+	catalog             *threadCatalog
 }
 
 func (h *productHost) write(v map[string]any) {
@@ -85,7 +88,7 @@ func (h *productHost) write(v map[string]any) {
 		h.writer(v)
 		return
 	}
-	_ = json.NewEncoder(os.Stdout).Encode(v)
+	_ = json.NewEncoder(h.protocol).Encode(v)
 }
 func (h *productHost) commit(kind string, v map[string]any) {
 	id := productID()
@@ -289,6 +292,7 @@ func (h *productHost) message(thread, id, kind, title, body, content string, ts 
 func (h *productHost) encrypted(evt *events.FBMessage) { h.encryptedRich(evt) }
 
 type productCommand struct {
+	Direction       string          `json:"direction"`
 	AvatarSource    string          `json:"sourceId"`
 	AvatarScope     string          `json:"scope"`
 	AvatarRequest   string          `json:"requestId"`
@@ -319,6 +323,14 @@ type productCommand struct {
 }
 
 func runProduct() {
+	// Keep dependency prints out of the private JSON protocol.
+	protocol := os.Stdout
+	discard, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+	if err != nil {
+		return
+	}
+	os.Stdout = discard
+	defer discard.Close()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	scanner := bufio.NewScanner(os.Stdin)
@@ -339,7 +351,7 @@ func runProduct() {
 	if json.Unmarshal(scanner.Bytes(), &start) != nil || start.Version != 2 || start.Kind != "start" {
 		return
 	}
-	h := &productHost{ctx: ctx, revision: start.Revision, catalog: newCatalog(), catchup: make(chan struct{}, 1)}
+	h := &productHost{protocol: protocol, ctx: ctx, revision: start.Revision, catalog: newCatalog(), catchup: make(chan struct{}, 1)}
 	productOutput = h.event
 	commands := make(chan productCommand, 8)
 	go func() {
@@ -471,6 +483,8 @@ func runProduct() {
 			}
 			if cmd.Kind == "avatar" {
 				go h.avatar(ctx, client, encrypted, gate, cmd)
+			} else if cmd.Kind == "friend_requests_sync" {
+				go h.friendRequests(ctx, client, cmd)
 			} else if cmd.Kind == "g3_operation" {
 				operationCtx, cancelOperation := context.WithTimeout(ctx, 140*time.Second)
 				h.operations.Store(cmd.ID, cancelOperation)

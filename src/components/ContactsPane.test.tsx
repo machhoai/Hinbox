@@ -13,6 +13,8 @@ const calls = vi.hoisted(() => ({
   page: vi.fn(),
   refresh: vi.fn(),
   open: vi.fn(),
+  requests: vi.fn(),
+  refreshRequests: vi.fn(),
 }));
 vi.mock("../contacts-api", () => ({ contactsApi: calls }));
 vi.mock("@tauri-apps/api/core", () => ({
@@ -30,6 +32,7 @@ const account = {
   id: "10000000-0000-4000-8000-000000000001",
   displayName: "Tài khoản một",
   active: true,
+  platform: "zalo",
 };
 const contact = {
   id: "20000000-0000-4000-8000-000000000001",
@@ -51,6 +54,112 @@ beforeEach(() => {
   calls.refresh.mockResolvedValue(undefined);
 });
 afterEach(cleanup);
+it("separates platforms, keyboard tabs and connection states without exposing unsupported Messenger actions", async () => {
+  const messenger = {
+    ...account,
+    id: "10000000-0000-4000-8000-000000000002",
+    platform: "messenger",
+    displayName: "Tài khoản Messenger",
+  };
+  calls.accounts.mockResolvedValue([account, messenger]);
+  calls.requests.mockResolvedValue({
+    requests: [
+      {
+        contactId: contact.id,
+        name: "Lời mời Facebook",
+        message: "",
+        sourceTime: null,
+      },
+    ],
+    lastSuccess: page.lastSuccess,
+    syncState: "ready",
+  });
+  calls.refreshRequests.mockResolvedValue(undefined);
+  const onOpen = vi.fn();
+  const view = render(
+    <ContactsPane connected messengerConnected={false} onOpen={onOpen} />,
+  );
+  await screen.findByRole("button", { name: /Đặng Ánh/ });
+  const zaloTab = screen.getByRole("tab", { name: "Zalo" });
+  const messengerTab = screen.getByRole("tab", {
+    name: "Messenger",
+  });
+  fireEvent.keyDown(zaloTab, { key: "ArrowRight" });
+  expect(messengerTab).toHaveAttribute("aria-selected", "true");
+  expect(messengerTab).toHaveFocus();
+  await screen.findByText("Lời mời Facebook");
+  expect(calls.requests).toHaveBeenCalledWith(messenger.id, "incoming");
+  expect(
+    screen.queryByRole("button", { name: "Bạn bè" }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: /Đặng Ánh/ }),
+  ).not.toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Làm mới lời mời" }),
+  ).toBeDisabled();
+  expect(screen.getByRole("combobox")).toHaveValue(messenger.id);
+  view.rerender(
+    <ContactsPane connected={false} messengerConnected onOpen={onOpen} />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Đã gửi" }));
+  await screen.findByText("Lời mời Facebook");
+  fireEvent.click(screen.getByRole("button", { name: "Làm mới lời mời" }));
+  await waitFor(() =>
+    expect(calls.refreshRequests).toHaveBeenCalledWith(
+      messenger.id,
+      "outgoing",
+    ),
+  );
+  expect(calls.open).not.toHaveBeenCalled();
+  fireEvent.keyDown(messengerTab, { key: "Home" });
+  await screen.findByRole("button", { name: /Đặng Ánh/ });
+  expect(screen.getByRole("combobox")).toHaveValue(account.id);
+});
+it("keeps cached incoming requests on failure and refreshes the outgoing list separately", async () => {
+  const opened = { conversation: { id: "chat" }, accountActive: true };
+  const onOpen = vi.fn();
+  calls.open.mockResolvedValue(opened);
+  calls.refreshRequests.mockResolvedValue(undefined);
+  calls.requests.mockImplementation(async (_: string, direction: string) =>
+    direction === "incoming"
+      ? {
+          requests: [
+            {
+              contactId: contact.id,
+              name: contact.name,
+              message: "Xin chào",
+              sourceTime: null,
+            },
+          ],
+          syncState: "failed",
+          lastSuccess: page.lastSuccess,
+        }
+      : { requests: [], syncState: "idle", lastSuccess: null },
+  );
+  render(<ContactsPane connected onOpen={onOpen} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Đã nhận" }));
+  const request = await screen.findByRole("button", {
+    name: /Đặng Ánh.*Xin chào.*Mở chat/,
+  });
+  expect(screen.getByText(/Chưa cập nhật được lời mời/)).toBeInTheDocument();
+  expect(screen.getByText(/chỉ cung cấp một phần lời mời/)).toBeInTheDocument();
+  fireEvent.click(request);
+  await waitFor(() => expect(onOpen).toHaveBeenCalledWith(opened));
+  expect(calls.open).toHaveBeenCalledWith(contact.id);
+
+  fireEvent.click(screen.getByRole("button", { name: "Đã gửi" }));
+  await screen.findByText("Chưa có dữ liệu lời mời đã lưu.");
+  expect(screen.queryByText("Xin chào")).not.toBeInTheDocument();
+  expect(
+    screen.queryByText(/chỉ cung cấp một phần lời mời/),
+  ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Làm mới lời mời" }));
+  await waitFor(() =>
+    expect(calls.refreshRequests).toHaveBeenCalledWith(account.id, "outgoing"),
+  );
+  expect(calls.refresh).not.toHaveBeenCalled();
+});
 it("reads cached contacts offline and opens the selected local identity without sending a message", async () => {
   const onOpen = vi.fn();
   const opened = { conversation: { id: "chat" }, accountActive: true };

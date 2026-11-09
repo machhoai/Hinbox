@@ -1,5 +1,9 @@
 # Kế hoạch Hinbox
 
+Cập nhật giao diện G4.2 ngày 09/11 — Danh bạ chia tab nền tảng Zalo/Messenger. Đã tích hợp đọc lời mời Messenger Đã nhận/Đã gửi với làm mới, cache và kiểm tra kết thúc phân trang. Native trên hồ sơ thử tải 152/59 lời mời. Khả năng danh bạ bạn bè và mở chat Messenger tiếp tục chờ kiểm chứng. Các thao tác quan hệ tiếp tục theo G4.4.
+
+Cập nhật G4.2 ngày 09/11 — Phạm vi mở rộng ở [STATUS](STATUS.md) đưa phần đọc lời mời Zalo lên G4.2 và thêm nghiên cứu danh bạ, tìm tên, mở chat, lời mời Messenger. Đã tích hợp hai danh sách lời mời Zalo. Probe Messenger có phản hồi giới hạn nhưng chưa xác định được bạn bè từ dữ liệu nguồn. Tra số Zalo tiếp tục ở G4.3. Các thao tác gửi, chấp nhận, từ chối và thu hồi lời mời tiếp tục ở G4.4.
+
 Cập nhật sửa lỗi 08/11: đã xử lý binary Messenger cũ, trạng thái khôi phục khóa, tên người gửi, toast lịch sử và đường dẫn SQLite/WAL của importer Zalo; đã phục hồi/nhập lại gói điện thoại và kiểm tra sau restart. Giữ các giới hạn nghiệm thu live trong [báo cáo sửa lỗi](BUGFIXES-2026-11-08.md), không tự nâng cổng giai đoạn.
 
 Cập nhật thực thi 08/11 — G4.2 đã triển khai danh bạ Zalo/cache offline/tìm tên/mở chat/avatar, schema 12 và đọc được 182 bạn trên tài khoản thật sau người dùng đăng nhập. Chưa coi nghiệm thu tổng khi chưa đối chiếu chính chủ và đủ ca native/live; xem [CONTACTS](g4/CONTACTS.md). Không triển khai tra số/kết bạn thay G4.3–G4.4 trong bước này.

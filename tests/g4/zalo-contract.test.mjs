@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { FriendEventType, FriendRecommendationsType } from "zca-js";
+import { readZaloFriendRequests } from "../../connectors/zalo/contacts.mjs";
 import {
   normalizeZaloProfile,
   normalizeReceivedRequests,
@@ -14,6 +15,41 @@ const row = (userId = "200") => ({
   zaloName: "Tên gốc",
   displayName: "Tên khác",
   avatar: "",
+});
+test("worker reads only the chosen direction, drops private fields and preserves error 112 as failure", async () => {
+  const signal = new AbortController().signal;
+  const api = {
+    async getFriendRecommendations() {
+      return {
+        recommItems: [
+          { dataInfo: { ...row("300"), recommType: 1 } },
+          {
+            dataInfo: {
+              ...row(),
+              avatar: "private-avatar-url",
+              phoneNumber: "private-number",
+              recommType: 2,
+              recommTime: 123,
+              recommInfo: { message: "Xin chào" },
+            },
+          },
+        ],
+      };
+    },
+    async getSentFriendRequest() {
+      throw Object.assign(new Error("provider details"), { code: 112 });
+    },
+  };
+  assert.deepEqual(await readZaloFriendRequests(api, "incoming", signal), [
+    {
+      sourceId: "200",
+      displayName: "Tên khác",
+      profileName: "Tên gốc",
+      message: "Xin chào",
+      sourceTime: 123,
+    },
+  ]);
+  assert.equal(await readZaloFriendRequests(api, "outgoing", signal), null);
 });
 test("profile keys use exact source IDs; lookup field names differ; display names do not prove aliases", () => {
   assert.equal(normalizeZaloProfile(row()).alias, null);

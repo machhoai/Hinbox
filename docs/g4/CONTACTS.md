@@ -37,3 +37,19 @@ G4.2 không có tra cứu số, gửi lời mời, đổi biệt danh hoặc cá
 ## Trạng thái nghiệm thu và phần còn chờ
 
 **Đã triển khai; có bằng chứng tải danh bạ live, chưa gán I3 cho toàn bộ G4.2.** Cần đối chiếu 182 bạn và mẫu tên/avatar với app chính chủ, thử tài khoản có nhiều trang nguồn thật, xác nhận native tìm/phân trang/mở chat cũ/mới và cache offline sau ngắt phiên. Các ca tương ứng đã có kiểm thử tự động; không dùng fixture thay live. Chưa kiểm tra đủ cả sáng/tối trên danh bạ có dữ liệu thật. Không yêu cầu số điện thoại để tiếp tục nghiệm thu phần đọc này.
+
+## Phần đọc lời mời và nghiệm thu ngày 09/11/2026
+
+- Schema 13 bổ sung snapshot riêng theo tài khoản và chiều Đã nhận/Đã gửi. Mở mục để xem cache và bấm **Làm mới lời mời** để tải từ Zalo. Thông tin gồm tên, lời nhắn và thời gian khi có. Avatar và mở chat dùng cùng ID nội bộ với danh bạ. Lượt lỗi hoặc phản hồi muộn giữ bản lưu trước.
+- Bản desktop chính báo lỗi SQLite trước khi hoàn thành nâng schema. Bản desktop kiểm thử chạy với hồ sơ tách riêng, dùng phiên Zalo do người dùng đăng nhập bằng QR. Native tải 157 bạn, kiểm tra tìm theo tên, phân trang local, sáng/tối, mở và dùng lại chat theo cùng ID và xem cache offline. Một lượt làm mới lỗi giữ 157 mục, lần thử lại sau kết nối trả thành công với 157 mục.
+- Hai API lời mời trả thành công với 5 mục đã nhận và 0 mục đã gửi. Native hiển thị ảnh đại diện cho cả 5 mục và vẫn đọc được danh sách sau ngắt kết nối. Bấm một lời mời mở chat và xác nhận hội thoại không có tin mới, preview hoặc unread do thao tác mở tạo ra. SQLite hồ sơ thử trả `quick_check=ok`, 0 lỗi khóa ngoại và 0 mục outbox.
+- Còn đối chiếu số lượng/tên/avatar và lời mời với Zalo chính chủ, giải thích chênh lệch với 182 bạn ở lượt trước, thử danh bạ có nhiều trang nguồn, thử danh sách đã gửi có dữ liệu và xác minh ý nghĩa lỗi 112. Lượt trả rỗng thành công không chứng minh trường hợp lỗi 112.
+
+## Phân trang live và giới hạn tần suất — 09/11/2026
+
+- Dùng phiên Zalo kiểm thử đã lưu, đọc theo cỡ trang 50 trả **50 + 50 + 50 + 7 = 157 ID duy nhất**. Tập ID và tên hiển thị trùng với lượt đọc cỡ trang 200. Đây là kiểm tra phân trang thật của API. Ứng dụng giữ cỡ trang 200.
+- Zalo có lúc trả HTTP 429 không kèm `Retry-After`. Trang thứ tư trả thành công khi thử lại một lần sau 12 giây. Connector dùng lại các trang vừa tải cho cache tên lúc khởi động và áp một lần thử lại có giới hạn cho trang bị 429. Nếu vẫn lỗi, host giữ snapshot trước. Worker sản phẩm sau sửa tải lại 157 bạn qua đúng luồng protocol. Kiểm thử tự động kiểm tra cả hai kết quả thử lại.
+- Người dùng đối chiếu trên Zalo chính chủ và xác nhận **157 bạn**, khớp API, và **24 lời mời đã nhận**. Probe cùng phiên kiểm thử trả 47 mục từ `getFriendRecommendations()`, gồm 42 gợi ý (loại 1) và 5 lời mời (loại 2). Chênh lệch nằm ở dữ liệu endpoint trả về. Giao diện Đã nhận ghi rõ Zalo có thể chỉ cung cấp một phần lời mời. Cần tìm nguồn danh sách đầy đủ.
+- Danh sách đã gửi trả HTTP 200 với 0 mục ở lượt này. Lỗi 112 và danh sách đã gửi có dữ liệu vẫn cần đối chiếu.
+
+Lượt kiểm chứng tiếp theo dùng phiên kiểm thử đã lưu và lặp lại đúng kết quả: 5 lời mời đã nhận trong 47 mục từ endpoint, 0 đã gửi qua HTTP 200. Người dùng xác nhận lại 24 mục Đã nhận trên Zalo chính chủ. Chưa có bằng chứng về endpoint đọc đủ 24 mục hoặc mẫu Đã gửi có dữ liệu. Giữ lỗi 112 là lỗi chưa xác định thay vì chuyển thành danh sách rỗng.

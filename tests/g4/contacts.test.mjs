@@ -73,6 +73,31 @@ test("partial error or malformed payload uses fixed failure and never emits a su
     assert.equal(JSON.stringify(pages).includes("private"), false);
   }
 });
+test("429 retries only the affected page once and preserves completion semantics", async () => {
+  const rateLimit = Object.assign(
+    new Error("Request failed with status code 429"),
+    {
+      name: "ZcaApiError",
+    },
+  );
+  for (const recovers of [true, false]) {
+    const calls = [];
+    const api = {
+      async getAllFriends(_, page) {
+        calls.push(page);
+        if (page === 1) return batch();
+        if (recovers && calls.length === 3) return [row(201)];
+        throw rateLimit;
+      },
+    };
+    const pages = await run(api, { rateLimitDelay: 0 });
+    assert.deepEqual(calls, [1, 2, 2]);
+    assert.equal(pages[0].done, false);
+    assert.equal(pages[1].done, true);
+    assert.equal(pages[1].contacts.length, recovers ? 1 : 0);
+    assert.equal(pages[1].errorCode, recovers ? null : "limited");
+  }
+});
 test("cancellation and timeout discard a late SDK response without retry or second listener", async () => {
   let resolve;
   const pending = new Promise((r) => {

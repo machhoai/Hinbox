@@ -259,6 +259,8 @@ impl LiveManager {
                 let contacts=db.lock().map_err(|_|CoreError::Storage)?.claim_contacts(account_id)?;
                 if let Some(command)=contacts {write(&mut input,command).await?;}
             }
+            let requests=db.lock().map_err(|_|CoreError::Storage)?.claim_friend_requests(account_id)?;
+            if let Some(command)=requests {write(&mut input,command).await?;}
         }
         if inflight.is_none() && ready {
          let item=db.lock().map_err(|_|CoreError::Storage)?.claim_text(account_id)?;
@@ -310,6 +312,7 @@ impl LiveManager {
                 let _ = db.interrupt_sends(account);
                 let _ = db.interrupt_operations(account);
                 let _ = db.interrupt_contacts(account);
+                let _ = db.interrupt_friend_requests(account);
             }
             if let Ok(mut view) = state.lock() {
                 view.qr = None;
@@ -469,6 +472,14 @@ pub fn supervise(
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Frame {
+    FriendRequestsResult {
+        version: u8,
+        id: String,
+        #[serde(rename = "requestId")]
+        request_id: String,
+        direction: crate::friend_requests::RequestDirection,
+        requests: Option<Vec<crate::friend_requests::RequestProfile>>,
+    },
     ContactsPage {
         version: u8,
         id: String,
@@ -576,6 +587,7 @@ impl Frame {
     fn version(&self) -> u8 {
         match self {
             Self::ContactsPage { version, .. }
+            | Self::FriendRequestsResult { version, .. }
             | Self::AvatarResult { version, .. }
             | Self::AvatarChanged { version, .. }
             | Self::Receipts { version, .. }
@@ -645,6 +657,7 @@ async fn apply_frame(
 ) -> Result<(), CoreError> {
     match &frame {
         Frame::ContactsPage { id, .. }
+        | Frame::FriendRequestsResult { id, .. }
         | Frame::Receipts { id, .. }
         | Frame::RichMessages { id, .. }
         | Frame::Patches { id, .. }
@@ -660,6 +673,26 @@ async fn apply_frame(
         _ => {}
     }
     let ack = match frame {
+        Frame::FriendRequestsResult {
+            id,
+            request_id,
+            direction,
+            requests,
+            ..
+        } => {
+            if !["zalo-primary", "messenger-primary"].contains(&key) {
+                return Err(CoreError::Protocol);
+            }
+            db.lock()
+                .map_err(|_| CoreError::Storage)?
+                .ingest_friend_requests(
+                    account.as_deref().ok_or(CoreError::Protocol)?,
+                    &request_id,
+                    direction,
+                    requests.as_deref(),
+                )?;
+            Some(id)
+        }
         Frame::ContactsPage {
             id,
             request_id,

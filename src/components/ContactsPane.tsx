@@ -5,23 +5,29 @@ import {
   type ContactAccount,
   type ContactPage,
   type OpenContact,
+  type RequestDirection,
+  type RequestList,
 } from "../contacts-api";
 import { errorText } from "../api";
 import { Avatar } from "./DesignSystem";
 
 const button =
   "min-h-11 rounded-xl bg-[var(--selected)] px-4 py-2 text-sm font-semibold hover:bg-[var(--brand-soft)] focus-visible:outline-2 focus-visible:outline-[var(--brand)] disabled:opacity-40";
+type DirectoryPlatform = "zalo" | "messenger";
+
 export function ContactsPane({
   connected,
+  messengerConnected = false,
   onOpen,
 }: {
   connected: boolean;
+  messengerConnected?: boolean;
   onOpen: (value: OpenContact) => void;
 }) {
   const [accounts, setAccounts] = useState<ContactAccount[]>([]);
-  const [selected, setSelected] = useState("");
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
+  const [platform, setPlatform] = useState<DirectoryPlatform>("zalo");
   useEffect(() => {
     if (!isTauri()) return;
     let alive = true;
@@ -48,32 +54,116 @@ export function ContactsPane({
       clearTimeout(timer);
     };
   }, []);
+
+  return (
+    <section aria-label="Danh bạ" className="flex min-h-0 flex-1 flex-col p-5">
+      <h1 className="text-xl font-semibold">Danh bạ</h1>
+      <div
+        role="tablist"
+        aria-label="Nền tảng danh bạ"
+        className="mt-4 flex gap-2 border-b border-[var(--glass-border)] pb-3"
+      >
+        {(["zalo", "messenger"] as const).map((id) => (
+          <button
+            key={id}
+            id={`directory-tab-${id}`}
+            role="tab"
+            type="button"
+            aria-selected={platform === id}
+            aria-controls={`directory-panel-${id}`}
+            tabIndex={platform === id ? 0 : -1}
+            className={`${button} aria-selected:bg-[var(--brand-soft)] aria-selected:text-[var(--brand)]`}
+            onClick={() => setPlatform(id)}
+            onKeyDown={(event) => {
+              let next: DirectoryPlatform;
+              if (event.key === "Home") next = "zalo";
+              else if (event.key === "End") next = "messenger";
+              else if (event.key === "ArrowLeft" || event.key === "ArrowRight")
+                next = id === "zalo" ? "messenger" : "zalo";
+              else return;
+              event.preventDefault();
+              setPlatform(next);
+              document.getElementById(`directory-tab-${next}`)?.focus();
+            }}
+          >
+            {id === "zalo" ? "Zalo" : "Messenger"}
+          </button>
+        ))}
+      </div>
+      <PlatformContacts
+        key={platform}
+        platform={platform}
+        accounts={accounts.filter((account) => account.platform === platform)}
+        connected={platform === "zalo" ? connected : messengerConnected}
+        loaded={loaded}
+        error={error}
+        onOpen={onOpen}
+      />
+    </section>
+  );
+}
+
+function PlatformContacts({
+  platform,
+  accounts,
+  connected,
+  loaded,
+  error,
+  onOpen,
+}: {
+  platform: DirectoryPlatform;
+  accounts: ContactAccount[];
+  connected: boolean;
+  loaded: boolean;
+  error: string;
+  onOpen: (value: OpenContact) => void;
+}) {
+  const [selected, setSelected] = useState("");
+  const [view, setView] = useState<"friends" | RequestDirection>(
+    platform === "zalo" ? "friends" : "incoming",
+  );
+  const label = platform === "zalo" ? "Zalo" : "Messenger";
   const account =
     accounts.find((a) => a.id === selected) ??
     accounts.find((a) => a.active) ??
     accounts[0];
+  const views =
+    platform === "zalo"
+      ? ([
+          ["friends", "Bạn bè"],
+          ["incoming", "Đã nhận"],
+          ["outgoing", "Đã gửi"],
+        ] as const)
+      : ([
+          ["incoming", "Đã nhận"],
+          ["outgoing", "Đã gửi"],
+        ] as const);
+
   return (
-    <section
-      aria-label="Danh bạ Zalo"
-      className="flex min-h-0 flex-1 flex-col p-5"
+    <div
+      role="tabpanel"
+      id={`directory-panel-${platform}`}
+      aria-labelledby={`directory-tab-${platform}`}
+      className="flex min-h-0 flex-1 flex-col"
     >
-      <h1 className="text-xl font-semibold">Danh bạ Zalo</h1>
-      <p className="mt-1 text-sm text-[var(--ink-muted)]">
-        Bạn bè của bạn, kể cả người chưa có cuộc trò chuyện.
+      <p className="mt-3 text-sm text-[var(--ink-muted)]">
+        {platform === "zalo"
+          ? "Bạn bè và lời mời kết bạn Zalo của bạn."
+          : "Lời mời kết bạn Facebook của tài khoản Messenger. Danh sách bạn bè đang chờ xác minh độ đầy đủ."}
       </p>
-      {!isTauri() ? (
+      {!isTauri() && (
         <p role="status" className="mt-5">
           Mở ứng dụng desktop để xem danh bạ.
         </p>
-      ) : null}
-      {error ? (
+      )}
+      {error && (
         <p role="alert" className="mt-4 text-sm text-[var(--danger)]">
           {error}
         </p>
-      ) : null}
+      )}
       {accounts.length ? (
         <label className="mt-4 text-sm">
-          Tài khoản Zalo
+          Tài khoản {label}
           <select
             aria-label="Tài khoản danh bạ"
             value={account?.id ?? ""}
@@ -82,7 +172,7 @@ export function ContactsPane({
           >
             {accounts.map((a) => (
               <option key={a.id} value={a.id}>
-                {a.displayName || "Tài khoản Zalo"}
+                {a.displayName || `Tài khoản ${label}`}
                 {!a.active ? " — đã lưu" : ""}
               </option>
             ))}
@@ -90,24 +180,246 @@ export function ContactsPane({
         </label>
       ) : loaded && !error ? (
         <p role="status" className="mt-5 text-sm text-[var(--ink-muted)]">
-          Đăng nhập Zalo trong Hệ thống để đồng bộ danh bạ.
+          Đăng nhập {label} trong Hệ thống để đồng bộ danh bạ.
         </p>
       ) : isTauri() && !error ? (
         <p role="status" className="mt-5">
           Đang tải tài khoản…
         </p>
       ) : null}
-      {account ? (
-        <ContactList
-          key={account.id}
-          account={account}
-          connected={connected && account.active}
-          onOpen={onOpen}
-        />
-      ) : null}
+      {account && (
+        <>
+          <div
+            role="group"
+            aria-label={`Mục danh bạ ${label}`}
+            className="mt-4 flex flex-wrap gap-2"
+          >
+            {views.map(([id, text]) => (
+              <button
+                key={id}
+                className={`${button} aria-pressed:bg-[var(--brand-soft)] aria-pressed:text-[var(--brand)]`}
+                aria-pressed={view === id}
+                onClick={() => setView(id)}
+              >
+                {text}
+              </button>
+            ))}
+          </div>
+          {view === "friends" && platform === "zalo" ? (
+            <ContactList
+              key={account.id}
+              account={account}
+              connected={connected && account.active}
+              onOpen={onOpen}
+            />
+          ) : (
+            <FriendRequestList
+              key={`${account.id}/${view}`}
+              accountId={account.id}
+              platform={platform}
+              connected={connected && account.active}
+              direction={view === "friends" ? "incoming" : view}
+              onOpen={onOpen}
+            />
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function requestDate(time: number | null) {
+  // The SDK exposes an untyped Unix value. Only display plausible dates.
+  if (!time || time < 1_000_000_000) return null;
+  const ms = time < 10_000_000_000 ? time * 1000 : time;
+  return ms <= Date.now() + 86_400_000
+    ? new Date(ms).toLocaleString("vi-VN")
+    : null;
+}
+
+function FriendRequestList({
+  accountId,
+  platform,
+  connected,
+  direction,
+  onOpen,
+}: {
+  accountId: string;
+  platform: DirectoryPlatform;
+  connected: boolean;
+  direction: RequestDirection;
+  onOpen: (value: OpenContact) => void;
+}) {
+  const label = platform === "zalo" ? "Zalo" : "Messenger";
+  const RequestRow = platform === "zalo" ? "button" : "div";
+  const [list, setList] = useState<RequestList | null>(null);
+  const [readError, setReadError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const lifetime = useRef<AbortController | null>(null);
+  const action = useRef(false);
+  const syncing = list?.syncState === "queued" || list?.syncState === "syncing";
+  const heading =
+    direction === "incoming" ? "Lời mời đã nhận" : "Lời mời đã gửi";
+
+  useEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller;
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    let timer: ReturnType<typeof setTimeout>;
+    async function read() {
+      try {
+        const data = await contactsApi.requests(accountId, direction);
+        if (alive) {
+          setList(data);
+          setReadError("");
+        }
+      } catch (error) {
+        if (alive) setReadError(errorText(error));
+      } finally {
+        if (alive) timer = setTimeout(() => void read(), 2000);
+      }
+    }
+    void read();
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [accountId, direction, revision]);
+
+  async function run(contactId?: string) {
+    const signal = lifetime.current?.signal;
+    if (!signal || signal.aborted || action.current) return;
+    action.current = true;
+    setBusy(true);
+    setActionError("");
+    try {
+      if (contactId) {
+        const value = await contactsApi.open(contactId);
+        if (!signal.aborted) onOpen(value);
+      } else {
+        await contactsApi.refreshRequests(accountId, direction);
+        if (!signal.aborted) setRevision((n) => n + 1);
+      }
+    } catch (error) {
+      if (!signal.aborted) setActionError(errorText(error));
+    } finally {
+      action.current = false;
+      if (!signal.aborted) setBusy(false);
+    }
+  }
+
+  return (
+    <section
+      aria-label={heading}
+      className="mt-4 flex min-h-0 flex-1 flex-col gap-3"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold">{heading}</h2>
+        <button
+          className={button}
+          disabled={!connected || syncing || busy}
+          onClick={() => void run()}
+        >
+          {syncing ? "Đang tải lời mời…" : "Làm mới lời mời"}
+        </button>
+      </div>
+      <div role="status" className="text-sm text-[var(--ink-muted)]">
+        {platform === "zalo" &&
+          direction === "incoming" &&
+          list?.lastSuccess != null && (
+            <p>Zalo có thể chỉ cung cấp một phần lời mời đã nhận.</p>
+          )}
+        {!connected && <p>Kết nối tài khoản này để tải lời mời từ {label}.</p>}
+        {list?.lastSuccess != null && (
+          <p>
+            Lần cập nhật gần nhất{" "}
+            {new Date(list.lastSuccess * 1000).toLocaleString("vi-VN")}
+          </p>
+        )}
+        {list?.syncState === "failed" && (
+          <p>
+            Chưa cập nhật được lời mời từ {label}. Dữ liệu đã lưu vẫn có thể
+            xem.
+          </p>
+        )}
+        {list?.syncState === "idle" && <p>Chưa có dữ liệu lời mời đã lưu.</p>}
+        {list?.syncState === "ready" && list.requests.length === 0 && (
+          <p>{label} chưa trả về lời mời nào trong lần tải gần nhất.</p>
+        )}
+        {!list && !readError && <p>Đang đọc dữ liệu đã lưu…</p>}
+      </div>
+      {list?.lastSuccess != null && (
+        <p className="text-xs text-[var(--ink-muted)]">
+          {list.requests.length}{" "}
+          {direction === "incoming" ? "lời mời đã nhận" : "lời mời đã gửi"}{" "}
+          trong dữ liệu đã lưu
+        </p>
+      )}
+      {(readError || actionError) && (
+        <p role="alert" className="text-sm text-[var(--danger)]">
+          {readError || actionError}
+        </p>
+      )}
+      {platform === "messenger" && list && list.requests.length > 0 && (
+        <p className="text-xs text-[var(--ink-muted)]">
+          Mở chat từ lời mời Messenger đang chờ xác minh.
+        </p>
+      )}
+      {list && list.requests.length > 0 && (
+        <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto">
+          {list.requests.map((request) => {
+            const date = requestDate(request.sourceTime);
+            return (
+              <li key={request.contactId}>
+                <RequestRow
+                  disabled={platform === "zalo" ? busy : undefined}
+                  onClick={
+                    platform === "zalo"
+                      ? () => void run(request.contactId)
+                      : undefined
+                  }
+                  className="flex min-h-16 w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-[var(--selected)] focus-visible:outline-2 focus-visible:outline-[var(--brand)] disabled:cursor-default"
+                >
+                  <Avatar
+                    name={request.name}
+                    platform={platform}
+                    size="small"
+                    contactId={request.contactId}
+                  />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold">
+                      {request.name}
+                    </span>
+                    {request.message && (
+                      <span className="block whitespace-pre-wrap break-words text-sm">
+                        {request.message}
+                      </span>
+                    )}
+                    {date && (
+                      <span className="block text-xs text-[var(--ink-muted)]">
+                        {date}
+                      </span>
+                    )}
+                  </span>
+                  <span className="shrink-0 text-xs text-[var(--brand)]">
+                    {platform === "zalo" ? "Mở chat" : ""}
+                  </span>
+                </RequestRow>
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </section>
   );
 }
+
 function ContactList({
   account,
   connected,

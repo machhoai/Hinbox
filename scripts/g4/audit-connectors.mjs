@@ -60,11 +60,14 @@ const files = [
   "node_modules/zca-js/dist/apis.js",
   "node_modules/zca-js/dist/apis/listen.js",
   "research/upstream/mautrix-meta/pkg/messagix/socket/database.go",
+  "research/upstream/mautrix-meta/pkg/messagix/socket/contacts.go",
   "research/upstream/mautrix-meta/pkg/messagix/socket/threads.go",
+  "research/upstream/mautrix-meta/pkg/messagix/table/search.go",
   "research/upstream/mautrix-meta/pkg/messagix/table/threads.go",
   "research/upstream/mautrix-meta/pkg/messagix/table/contacts.go",
   "research/upstream/mautrix-meta/pkg/messagix/table/enums.go",
   "research/upstream/mautrix-meta/pkg/messagix/table/sync_groups.go",
+  "research/upstream/mautrix-meta/pkg/connector/startchat.go",
 ];
 const sources = {};
 for (const file of files) {

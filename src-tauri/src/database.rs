@@ -2,6 +2,8 @@ use crate::{domain::*, error::CoreError};
 use rusqlite::{Connection, params};
 use std::path::Path;
 
+const SCHEMA_VERSION: i64 = 13;
+
 pub struct Database {
     pub(crate) connection: Connection,
     pub media_store: Option<crate::media_store::MediaStore>,
@@ -22,7 +24,7 @@ impl Database {
         c.pragma_update(None, "synchronous", "FULL")?;
         let version: i64 = c.pragma_query_value(None, "user_version", |r| r.get(0))?;
         let journal: String = c.pragma_query_value(None, "journal_mode", |r| r.get(0))?;
-        if version != 12 || journal != "wal" {
+        if version != SCHEMA_VERSION || journal != "wal" {
             return Err(CoreError::Storage);
         }
         Ok(Self {
@@ -71,7 +73,7 @@ impl Database {
         c.pragma_update(None, "journal_mode", "WAL")?;
         c.pragma_update(None, "synchronous", "FULL")?;
         let version: i64 = c.pragma_query_value(None, "user_version", |r| r.get(0))?;
-        if version > 12 {
+        if version > SCHEMA_VERSION {
             return Err(CoreError::Storage);
         }
         if version == 0 {
@@ -134,6 +136,15 @@ impl Database {
             tx.execute_batch(include_str!("../migrations/012_contacts.sql"))?;
             tx.commit()?;
         }
+        if version < 13 {
+            let tx = c.transaction()?;
+            tx.execute_batch(include_str!("../migrations/013_friend_requests.sql"))?;
+            tx.commit()?;
+        }
+        c.execute(
+            "UPDATE friend_request_sync SET state='failed' WHERE state IN ('queued','syncing')",
+            [],
+        )?;
         c.execute("UPDATE contact_sync SET state='failed',error_code='interrupted' WHERE state IN ('queued','syncing')", [])?;
         c.execute("DELETE FROM contact_staging", [])?;
         c.execute(
@@ -410,11 +421,11 @@ mod tests {
         })
         .unwrap();
         db.connection
-            .execute_batch("DROP TABLE contact_staging; DROP TABLE contact_sync; DROP TABLE contacts; ALTER TABLE avatar_cache DROP COLUMN error_code; PRAGMA user_version=9")
+            .execute_batch("DROP TABLE friend_requests; DROP TABLE friend_request_sync; DROP TABLE contact_staging; DROP TABLE contact_sync; DROP TABLE contacts; ALTER TABLE avatar_cache DROP COLUMN error_code; PRAGMA user_version=9")
             .unwrap();
         drop(db);
         let db = Database::open(&path).unwrap();
-        assert_eq!(db.stored_version().unwrap(), 12);
+        assert_eq!(db.stored_version().unwrap(), SCHEMA_VERSION);
         for table in ["accounts", "conversations", "messages"] {
             assert_eq!(
                 db.connection
@@ -977,7 +988,7 @@ mod live_tests {
         drop(db);
         let reopened = Database::open(&path).unwrap();
         let snapshot = reopened.snapshot().unwrap();
-        assert_eq!(snapshot.schema_version, 12);
+        assert_eq!(snapshot.schema_version, SCHEMA_VERSION);
         assert_eq!(snapshot.conversations.len(), 3);
         let conversation = snapshot
             .conversations

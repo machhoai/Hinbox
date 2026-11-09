@@ -14,13 +14,16 @@ import {
 import { resolveMobileIdentities } from "./mobile-identities.mjs";
 import { sessionRejected } from "./auth.mjs";
 import { avatarBytes } from "./avatars.mjs";
-import { streamZaloFriends } from "./contacts.mjs";
+import { readZaloFriendRequests, streamZaloFriends } from "./contacts.mjs";
 const network = new FaultAgent();
 let terminalDuringTest = false;
 let outageTimer;
 const operations = new Map();
 let mobileSync;
 let contactsSync;
+const startupFriendPages = new Map();
+let startupFriendsReadAt = 0;
+const friendRequestsLifetime = new AbortController();
 function resumeNetwork() {
   clearTimeout(outageTimer);
   if (!api || !network.offline) return;
@@ -79,6 +82,16 @@ async function cacheNames() {
   try {
     for (let page = 1; page <= 10; page++) {
       const friends = await api.getAllFriends(200, page);
+      if (!Array.isArray(friends) || friends.length > 200) break;
+      startupFriendPages.set(
+        page,
+        friends.map(({ userId, displayName, zaloName }) => ({
+          userId,
+          displayName,
+          zaloName,
+        })),
+      );
+      startupFriendsReadAt = Date.now();
       for (const friend of friends)
         names.set(
           "user:" + friend.userId,
@@ -279,8 +292,19 @@ input.on("line", (line) => {
       contactsSync?.abort();
       const controller = new AbortController();
       contactsSync = controller;
+      const startupPages = new Map(startupFriendPages);
+      startupFriendPages.clear();
       void streamZaloFriends(
-        api,
+        {
+          getAllFriends(count, page) {
+            if (
+              Date.now() - startupFriendsReadAt < 30000 &&
+              startupPages.has(page)
+            )
+              return startupPages.get(page);
+            return api.getAllFriends(count, page);
+          },
+        },
         frame.requestId,
         (page) => acknowledged("contacts_page", page),
         controller.signal,
@@ -289,6 +313,24 @@ input.on("line", (line) => {
         .finally(() => {
           if (contactsSync === controller) contactsSync = undefined;
         });
+    } else if (frame.kind === "friend_requests_sync") {
+      const { requestId, direction } = frame;
+      if (
+        !/^[\da-f-]{36}$/.test(requestId) ||
+        !["incoming", "outgoing"].includes(direction)
+      )
+        throw Error("FRIEND_REQUESTS_INVALID");
+      const signal = friendRequestsLifetime.signal;
+      void readZaloFriendRequests(api, direction, signal)
+        .then((requests) => {
+          if (!signal.aborted)
+            return acknowledged("friend_requests_result", {
+              requestId,
+              direction,
+              requests,
+            });
+        })
+        .catch(fail);
     } else if (frame.kind === "network_test") {
       if (!api || network.offline) throw Error("NOT_CONNECTED");
       terminalDuringTest = false;
@@ -352,6 +394,7 @@ input.on("line", (line) => {
     else if (frame.kind === "stop") {
       stopped = true;
       contactsSync?.abort();
+      friendRequestsLifetime.abort();
       mobileSync?.controller.abort();
       for (const controller of operations.values()) controller.abort();
       clearInterval(heartbeat);
@@ -365,6 +408,7 @@ input.on("line", (line) => {
 input.on("close", () => {
   stopped = true;
   contactsSync?.abort();
+  friendRequestsLifetime.abort();
   clearInterval(heartbeat);
   api?.listener.stop();
   process.exit(0);

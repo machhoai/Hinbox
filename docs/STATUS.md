@@ -1,5 +1,29 @@
 # Tiến độ Hinbox
 
+## G4.2 — Danh bạ theo nền tảng, 09/11/2026
+
+Trang Danh bạ có tab **Zalo** và **Messenger**, hỗ trợ phím mũi tên/Home/End và bộ chọn tài khoản riêng từng nền tảng. Zalo có Bạn bè, Đã nhận, Đã gửi và mở chat. Messenger có Đã nhận và Đã gửi ở chế độ đọc, làm mới và cache offline. Danh bạ bạn bè Messenger cùng mở chat từ lời mời vẫn chờ xác minh đầy đủ.
+
+Đã tích hợp bộ đọc lời mời Messenger vào worker sản phẩm → protocol → SQLite → IPC → React. Native trên hồ sơ thử riêng tải thành công **152 Đã nhận / 59 Đã gửi**, khớp lượt đối chiếu Facebook, và vẫn hiển thị cache sau ngắt kết nối. Chuyển sang tab Zalo giữ đúng nền tảng/tài khoản và 157 bạn. Đã xem giao diện sáng/tối. Worker giới hạn thời gian, số mục và kích thước; chỉ thay snapshot khi đọc hết trang và kiểm tra dữ liệu thành công.
+
+Trong nghiệm thu phát hiện dòng ngoài JSON làm worker Messenger đóng kết nối. Sidecar sản phẩm dùng writer riêng cho protocol và chuyển các lần in stdout khác sang thiết bị bỏ qua trước khi khởi tạo thư viện. Sau sửa, luồng native tải hai danh sách đạt. Kho SQLite chính vẫn cần phục hồi như mục bên dưới, các ca live ở lượt này dùng hồ sơ G4.2 riêng. Xem [G4](G4.md).
+
+Kiểm tra sau tích hợp: `pnpm check` đạt với 109 UI tests cùng G0/G2/G3/G4. 71 Rust tests đạt khi chạy tuần tự. Go tests/build và phép thử trực tiếp bộ đọc sản phẩm đạt. SQLite của hồ sơ thử có `quick_check=ok`, 0 lỗi khóa ngoại và 0 mục outbox.
+
+**G4.2 chưa nghiệm thu tổng.** Các mục còn mở gồm nguồn đọc đủ 24 lời mời Đã nhận Zalo (hiện API trả 5), ca Đã gửi Zalo có dữ liệu và lỗi 112, đối chiếu đủ danh bạ Messenger (340 ID hợp lệ so với 417 trên Facebook), mở chat cũ/mới Messenger và phục hồi kho SQLite chính. Phần đọc lời mời Messenger đã tích hợp và nghiệm thu trong phạm vi hồ sơ thử.
+
+## G4.2 — phân trang và phục hồi, 09/11/2026
+
+- **Zalo:** Bốn trang nguồn (50/50/50/7) trùng 157 ID và tên hiển thị với lượt cỡ trang 200. Người dùng đối chiếu Zalo chính chủ có 157 bạn và 24 lời mời đã nhận. Endpoint trả 5 lời mời và 42 gợi ý, nên Đã nhận hiển thị giới hạn độ đầy đủ. Danh sách đã gửi trả 0 qua HTTP 200. Sửa HTTP 429 bằng tái sử dụng trang khởi động và thử lại trang đang tải một lần. Chờ nguồn đầy đủ cho Đã nhận, mẫu Đã gửi có dữ liệu và lỗi 112. [Kết quả Zalo](g4/CONTACTS.md).
+- **Facebook:** Probe chỉ đọc trên phiên connector lấy đủ 152 Đã nhận qua 11 trang và 59 Đã gửi qua 6 trang, khớp giao diện chính chủ. Danh sách Bạn bè đến trang cuối với 340 ID hợp lệ và 3 hàng có ID không hợp lệ, chưa khớp 417. Đã đối chiếu 1 hội thoại thường và 15 hội thoại E2EE theo ID. Còn xác minh độ đầy đủ danh bạ, mở chat và tạo đích mới, rồi tích hợp vào Hinbox. [Kết quả Facebook](G4.md).
+- **SQLite desktop:** Đã lưu riêng các tệp gốc và WAL/SHM hiện có. Khôi phục trực tiếp chỉ cho hàng không xác định được bảng. Đã tạo ứng viên schema 13 từ backup hợp lệ, giữ toàn bộ tin/hội thoại/bản nháp thật của backup. Chạy importer với gói Zalo đã lưu mới nhất tương thích trên bản sao ứng viên: 124.136 trùng, 6 thêm, 1 loại; sau nhập có 124.150 tin Zalo và 537 tin Messenger, `quick_check=ok`, 0 lỗi khóa ngoại. Báo cáo ngày 08/11 ghi 124.798 và 2.548, nên ứng viên chưa thay thế kho chính.
+
+## G4.2 mở rộng — cập nhật 09/11/2026
+
+- **Zalo:** Đã thêm hai mục Đã nhận/Đã gửi trong Danh bạ, đọc và làm mới riêng từng mục, giữ cache khi lỗi hoặc offline. Dùng lại ID liên hệ, cache avatar và luồng mở chat. Schema 13. Phiên live trên bản desktop kiểm thử riêng trả **157 bạn, 5 lời mời đã nhận và 0 lời mời đã gửi**. Danh sách đã gửi lần này trả thành công. Chưa xác minh nghĩa lỗi 112, độ đầy đủ của các endpoint hoặc chênh lệch với lượt 182 bạn trước đó. Xem [CONTACTS](g4/CONTACTS.md).
+- **Messenger:** Probe chỉ đọc `GetContactsTask` với giới hạn 20/100 trả 19/99 liên hệ khác tài khoản hiện tại. Cả 99 có quan hệ chưa xác định, và 19 mục của lượt đầu đều có trong lượt sau. Ba truy vấn chi tiết theo ID trả `CONTACT_OF_VIEWER`, chưa có bằng chứng `FACEBOOK_FRIEND`. Chưa có cursor hoặc nguồn lời mời đã xác minh. Chưa tích hợp danh bạ/tìm tên/mở chat Messenger từ danh bạ. Audit nguồn pin mở rộng lên 48 tệp. Xem [G4](G4.md).
+- Cơ sở dữ liệu desktop chính báo SQLite `database disk image is malformed` khi mở. Các phép thử native dùng hồ sơ riêng và phiên Zalo người dùng đăng nhập bằng QR. Cần xử lý kho chính và đối chiếu ứng dụng chính chủ trước khi nghiệm thu tổng.
+
 ## Xác minh connector cho G4.2 mở rộng — 08/11/2026
 
 Theo yêu cầu mới, phạm vi dự kiến G4.2 gồm **bạn bè, tìm theo tên, danh sách lời mời đã nhận/đã gửi và click mở chat cũ hoặc khởi tạo đích chat mới trên Zalo/Messenger**. Đây là cập nhật phạm vi và kết quả rà nguồn, **chưa triển khai phần mở rộng**. Việc gửi/chấp nhận/từ chối/thu hồi lời mời vẫn ở G4.4; tra số Zalo vẫn ở G4.3. Phần đọc lời mời Zalo được đưa sớm từ G4.4 lên G4.2 để tránh làm hai lần. Tin nhắn chờ/spam ở G4.7–G4.8 không phải lời mời kết bạn.
@@ -117,7 +141,7 @@ G3.5 ngày 04/11/2026: **đã kiểm chứng importer trên phần ánh xạ đ�
 | G2 | Đạt cổng cơ bản có ngoại lệ theo người dùng | Hai adapter, 3 tin gửi được xác nhận + echo, history/paging, schema 3/tên người gửi, unknown/late echo, notification identity/preview, checkpoint/resume/backoff | Gửi nhóm Zalo chưa nghiệm thu theo yêu cầu; history sâu có giới hạn; installer/closed-app activation và ổn định dài để G6 |
 | G3 | Đạt cổng media cơ bản; bổ sung đã triển khai, một số ca chờ đối chiếu live | Bộ 5 media × 3 đích/album/sticker/micro/quote/sửa; schema 6; read receipt, prefetch, lưu media không quota tổng, context menu, Zalo nhiều cảm xúc, tự nạp trang và gom cụm; 51 UI/28 Rust ở lượt gần nhất | Zalo cộng dồn/gỡ từng loại chưa nghiệm thu live; chưa mọi peer/media; không album Messenger mã hóa/sửa Zalo; catalog/GIF/forward còn G4 |
 | G3.5 | Đạt lịch sử/định danh trong phạm vi bản iPhone nhận được; còn giới hạn nghiệm thu tổng | 124.130 bản ghi/393 hội thoại trong inbox chính, một tin thu hồi giữ nguyên; 788 user/86 group IDs xác minh; một nút tự động qua live, vẫn kết nối, lặp +0; người dùng xác nhận tin cũ đúng người/nhóm | Chưa chứng minh provider xuất mọi tin từng có trên iPhone; media bytes/định dạng riêng/reply/reaction; một số hồ sơ không trả tên; đóng gói reader và ca lỗi live đầy đủ |
-| G4 | G4.1 đã có source/contract; G4.2 đã triển khai và đọc danh bạ live, chưa qua cổng tổng | Audit 45 tệp nguồn, 16 Node G4 tests; schema 12/danh bạ/cache/tìm/mở chat/avatar, 182 bạn live; UI emoji/GIF/composer làm sớm | G4.2 còn đối chiếu chính chủ và ca native/live; G4.1 các API còn lại và G4.3–G4.10 theo PLAN; GIF thật còn cần kiểm chứng |
+| G4 | G4.2 có tab danh bạ Zalo/Messenger, chưa qua cổng tổng | Audit 48 tệp nguồn, 18 Node G4 tests. Schema 13. Native thử riêng đọc Zalo 157 bạn/5 đã nhận/0 đã gửi và Messenger 152 đã nhận/59 đã gửi, có cache offline | Zalo còn nguồn đủ lời mời và ca Đã gửi/lỗi 112. Messenger còn đủ danh bạ và mở chat. Kho SQLite chính còn phục hồi. G4.3–G4.10 theo PLAN |
 | G5 | Chưa bắt đầu | Các điểm nghiên cứu khó | Kết quả gọi, mã hóa và khoảng thiếu |
 | G6 | Chưa bắt đầu | Tiêu chí chất lượng | Báo cáo chạy thực tế, installer, hướng dẫn |
 

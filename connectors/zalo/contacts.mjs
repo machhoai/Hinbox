@@ -1,4 +1,9 @@
-import { normalizeZaloProfile } from "./contact-contract.mjs";
+import { setTimeout as delay } from "node:timers/promises";
+import {
+  normalizeReceivedRequests,
+  normalizeSentRequests,
+  normalizeZaloProfile,
+} from "./contact-contract.mjs";
 
 async function bounded(promise, signal, ms) {
   let timer, abort;
@@ -28,15 +33,27 @@ export async function streamZaloFriends(
   const pageSize = 200;
   const seen = new Set();
   let page = 1;
+  const rateLimited = (error) =>
+    error?.name === "ZcaApiError" &&
+    error.message === "Request failed with status code 429";
+  const readPage = () =>
+    bounded(
+      api.getAllFriends(pageSize, page),
+      signal,
+      options.timeout ?? 20000,
+    );
   try {
     if (!api || signal.aborted) throw new Error("CONTACTS_INTERRUPTED");
     for (; page <= (options.maxPages ?? 500); page++) {
       if (signal.aborted) throw new Error("CONTACTS_INTERRUPTED");
-      const rows = await bounded(
-        api.getAllFriends(pageSize, page),
-        signal,
-        options.timeout ?? 20000,
-      );
+      let rows;
+      try {
+        rows = await readPage();
+      } catch (error) {
+        if (!rateLimited(error) || signal.aborted) throw error;
+        await delay(options.rateLimitDelay ?? 12000, undefined, { signal });
+        rows = await readPage();
+      }
       if (!Array.isArray(rows) || rows.length > pageSize)
         throw new Error("CONTACTS_INVALID");
       const contacts = rows.map((row) => {
@@ -74,9 +91,42 @@ export async function streamZaloFriends(
       errorCode:
         error?.message === "CONTACTS_STALLED"
           ? "stalled"
-          : error?.message === "CONTACTS_LIMIT"
+          : error?.message === "CONTACTS_LIMIT" || rateLimited(error)
             ? "limited"
             : "request_failed",
     });
+  }
+}
+
+export async function readZaloFriendRequests(api, direction, signal) {
+  try {
+    if (!api || signal.aborted) return null;
+    const incoming = direction === "incoming";
+    const payload = await bounded(
+      incoming ? api.getFriendRecommendations() : api.getSentFriendRequest(),
+      signal,
+      20000,
+    );
+    const { requests } = incoming
+      ? normalizeReceivedRequests(payload)
+      : normalizeSentRequests(payload);
+    if (requests.length > 5000) return null;
+    const rows = requests.map(
+      ({ sourceId, displayName, profileName, message, sourceTime }) => {
+        if (
+          Buffer.byteLength(displayName) > 4096 ||
+          Buffer.byteLength(profileName) > 4096 ||
+          Buffer.byteLength(message) > 16384
+        )
+          throw new Error("FRIEND_REQUESTS_INVALID");
+        return { sourceId, displayName, profileName, message, sourceTime };
+      },
+    );
+    return Buffer.byteLength(JSON.stringify(rows)) <= 4 * 1024 * 1024
+      ? rows
+      : null;
+  } catch {
+    // Provider errors, including sent-list 112, leave the cached list intact.
+    return null;
   }
 }
