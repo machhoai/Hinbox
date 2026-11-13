@@ -31,6 +31,14 @@ Nguồn chính: `node_modules/zca-js/dist/apis/<API>.{js,d.ts}`, `dist/models/{U
 
 ## Lỗi và trạng thái thao tác
 
+G4.3 dùng lệnh Tauri `lookup_zalo_phone(version, accountId, phone)` cho tài khoản Zalo đang hoạt động. Backend nhận số di động Việt Nam dạng `0…`, `84…`, `+84…`, bỏ dấu cách, gạch ngang và dấu chấm, rồi chuyển sang `84…` trước khi gọi `findUser`. Mỗi worker thực hiện tối đa một lượt tra cứu cùng lúc. Yêu cầu có mã đối chiếu riêng, giới hạn mạng 12 giây và giới hạn chờ IPC 15 giây.
+
+Kết quả `found` gồm `sourceId`, `name`, `avatarAvailable` và `lookupId`. UID phải là chuỗi số. `UserBasic` chưa có trường xác nhận quan hệ. Số điện thoại và URL nguồn không được ghi vào SQLite hoặc trả trong kết quả IPC.
+
+`open_zalo_phone_chat` và `get_zalo_phone_avatar` nhận `lookupId` từ kết quả gần nhất, lưu trong RAM tối đa 5 phút và ràng buộc với tài khoản Zalo đang hoạt động. Backend lấy UID từ kết quả đã kiểm tra. Mở chat tái sử dụng đích theo tài khoản, UID và loại hội thoại. Nếu chưa có chat, backend tạo đích cục bộ để composer sử dụng. Avatar đi qua hàng đợi cache hiện có.
+
+HTTP 401 và 429 do SDK báo lần lượt thành `session_expired` và `rate_limited`. Phản hồi 216, 403, dữ liệu rỗng hoặc sai cấu trúc giữ trạng thái `unavailable`. Đây là hợp đồng đã kiểm tra bằng mã SDK và fixture. Ca tra số thật vẫn chờ số được phép tra cứu.
+
 | Trường hợp | Bằng chứng nguồn/offline | Quy tắc cho tích hợp G4 |
 |---|---|---|
 | 112 ở sent-list | SDK ném lỗi, ghi chú có thể là không có request | Giữ lỗi/unknown; chỉ chốt empty khi live chứng minh chính xác và có phạm vi áp dụng. |
@@ -48,9 +56,19 @@ Nguồn chính: `node_modules/zca-js/dist/apis/<API>.{js,d.ts}`, `dist/models/{U
 - SEEN_FRIEND_REQUEST là danh sách ID, không chứng minh đã chấp nhận/từ chối. PIN_CREATE/PIN_UNPIN và UNKNOWN không dùng cập nhật quan hệ.
 - Không có version/timestamp đáng tin cậy trong union quan hệ: coi sự kiện là tín hiệu invalidation, gộp yêu cầu đọc lại. Replay/đảo thứ tự không trực tiếp thêm/xóa bạn. Reconnect/restart phải đọc lại cả friends/received/sent, vì listener không chứng minh có bù đủ các sự kiện đã bỏ lỡ.
 
-`connectors/zalo/contact-contract.mjs` là bộ chuẩn hóa nội bộ thuần dữ liệu để khóa các quy tắc này; chưa gắn vào worker. Duplicate hoặc ID sai/mismatch làm fail snapshot, không âm thầm ghi dữ liệu danh bạ không đầy đủ. ID nguồn chỉ nhận chuỗi số, không ép số JavaScript hoặc ghép theo tên. Profile/request không giữ số điện thoại và trường nguồn không cần thiết. Avatar URL là dữ liệu riêng adapter, phải đi qua bộ cache/validation hiện có trước khi phục vụ UI.
+`connectors/zalo/contact-contract.mjs` chuẩn hóa dữ liệu và kiểm tra sự kiện theo tài khoản. ID trùng hoặc sai làm hỏng lượt đọc snapshot. ID nguồn được giữ dưới dạng chuỗi số. Avatar URL đi qua bộ cache và kiểm tra hiện có trước khi phục vụ UI.
+
+Khi host gửi `friendDirectoryEvents: true` trong frame `start`, worker gom các sự kiện hợp lệ trong cửa sổ 2 giây và phát tín hiệu `friend_directory_changed` với cờ `refreshContacts`. Tín hiệu chỉ yêu cầu đọc lại và không mang ID người dùng. Host giữ yêu cầu cho đúng phiên Zalo, chờ lượt đọc đang chạy hoàn tất rồi đưa danh bạ và cả hai chiều lời mời vào hàng đợi hiện có. Khi worker kết nối lần đầu, tín hiệu bổ sung lượt đọc lời mời. Khi socket kết nối lại, tín hiệu yêu cầu đọc lại cả danh bạ.
 
 ## Hợp đồng tích hợp đề xuất cho G4.2–G4.4
+
+### Hàng đợi thao tác G4.4
+
+`queue_zalo_friend_action` nhận tài khoản đang kết nối, `clientId` và loại thao tác. `send` dùng `lookupId` còn hạn và lời nhắn tùy chọn tối đa 512 byte. `accept` và `reject` dùng `contactId` của lời mời đã nhận, còn `undo` dùng lời mời đã gửi. Backend lấy UID từ dữ liệu đã xác minh. `get_zalo_friend_action` đọc trạng thái bằng tài khoản và ID thao tác.
+
+SQLite lưu thao tác trước khi worker nhận lệnh. Mỗi tài khoản có tối đa một thao tác đang gửi. Lệnh trùng `clientId` trả lại bản ghi cùng đích và thao tác. Một kết quả `unknown` tiếp tục khóa các thao tác mới với cùng người dùng. Khi ngắt kết nối hoặc khởi động lại, mục đang chờ chuyển thành `not_dispatched`, mục đang gửi chuyển thành `unknown`.
+
+Worker gọi đúng một API thay đổi quan hệ khi lượt đọc trước đó xác nhận điều kiện. Gửi yêu cầu ba cờ quan hệ đều bằng 0. Ba thao tác còn lại yêu cầu có UID trong danh sách đúng chiều. Phản hồi SDK thành công được lưu là `acknowledged`. Kết quả mơ hồ sau khi gọi API được lưu là `unknown`. Host lưu kết quả trước ACK và xếp lịch đọc lại danh bạ cùng hai danh sách. Cờ `isFriend`, `isRequested`, `isRequesting` được giữ riêng để đối soát theo phản hồi nguồn.
 
 - Danh tính: khóa `(platform,accountId,sourceUserId)`; alias có thêm thread khi nguồn quy định. Không dùng tên làm khóa. Profile name/display name/alias là các trường riêng, không gộp tên nhóm.
 - Snapshot danh bạ: `requestId/accountId,kind,items,next,coverage,errorCode,lastSuccessfulAt`. Coverage phải tách `partial`, `source_exhausted` và `provider_complete_verified`. Dừng ở trang ngắn/rỗng chỉ chứng minh nguồn trả hết lượt đó; chưa chứng minh toàn bộ bạn bè. Trùng trang/không tiến triển, lỗi giữa chừng hoặc giới hạn trang giữ partial, không đối soát xóa.
@@ -70,6 +88,12 @@ Nguồn chính: `node_modules/zca-js/dist/apis/<API>.{js,d.ts}`, `dist/models/{U
 | Theme | Thread ThemeFbid, LSUpdateThreadTheme, LSUpsertTheme.BackgroundUrl/AppColorMode, LSUpsertGradientColor.ThemeFbid | Nối theme ID, ánh xạ sáng/tối, cache/fallback, cập nhật thường/E2EE; không đổi theme remote trong sync. |
 
 Các bề mặt này mới source/C1; triển khai và nghiệm thu chi tiết ở G4.5–G4.9. Quản lý nhóm, nhiều tài khoản, tìm kiếm và chuyển tiếp vẫn theo phạm vi G4 tổng, không được coi hoàn thành nhờ G4.1.
+
+## Biệt danh và thành viên G4.5
+
+- Zalo đọc `getAliasList` khi kết nối và mỗi 5 phút. Một snapshot hợp lệ đến trang cuối mới thay thế biệt danh đã lưu theo tài khoản và UID. Với nhóm, `getGroupInfo` cung cấp `currentMems`, `memberIds` hoặc `memVerList` theo định dạng `UID_phiên-bản`. Chỉ đối soát thành viên vắng mặt khi UID hợp lệ, duy nhất, khớp `totalMember` và `hasMoreMember=0`. `getGroupMembersInfo` bổ sung tên khi UID trong hồ sơ khớp UID đã yêu cầu.
+- Messenger lấy biệt danh từ `LSAddParticipantIdToGroupThread` và lưu theo tài khoản, hội thoại và UID. Bản dựng sidecar giữ sự hiện diện của trường bằng Go overlay trên phiên bản đã khóa. Thiếu trường giữ giá trị đã lưu, còn chuỗi rỗng tường minh đưa tên về hồ sơ. Hội thoại E2EE chỉ nhận dữ liệu khi bản ghi thread có JID và loại thread phù hợp.
+- Dữ liệu thật đã xác nhận biệt danh trên Zalo, Messenger thường và Messenger E2EE. Người dùng xác nhận Hinbox trở về tên gốc sau khi xóa biệt danh trên cả hai ứng dụng chính chủ. Kiểm tra trên hồ sơ hằng ngày xác nhận hai nhóm Messenger giữ biệt danh riêng cho cùng một thành viên. Xem [trạng thái nghiệm thu](../STATUS.md#g45--hoàn-thành-đồng-bộ-biệt-danh-và-thành-viên-13112026).
 
 ## Ma trận live cần hoàn tất
 

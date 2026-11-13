@@ -4,7 +4,6 @@ import { useConversationActivity } from "./useConversationActivity";
 import type { Message } from "../contracts";
 const calls = vi.hoisted(() => ({
   read: vi.fn().mockResolvedValue(null),
-  prepare: vi.fn().mockResolvedValue(0),
 }));
 vi.mock("../rich-api", () => ({ richApi: calls }));
 afterEach(() => {
@@ -91,54 +90,17 @@ it("opens at the newest message, preserves a scrolled-up view, and follows again
   rerender({ ...base, ready: true, messages: [message("three")] });
   expect(node.scrollTop).toBe(1200);
 });
-it("only marks read while foreground and prepares playable media without downloading generic files", async () => {
+it("only marks read while foreground", async () => {
   vi.spyOn(document, "hasFocus").mockReturnValue(false);
-  const attachment = (kind: string) => ({
-    id: crypto.randomUUID(),
-    name: "test",
-    kind,
-    mime: null,
-    size: null,
-    state: "pending",
-    fileId: null,
-  });
-  const image = {
-    ...message("image"),
-    rich: {
-      contextAvailable: true,
-      attachments: [attachment("image")],
-      reactions: [],
-      recalled: false,
-      edited: false,
-      replyTo: null,
-      replyText: null,
-    },
-  } as Message;
-  const file = {
-    ...image,
-    id: "file",
-    rich: { ...image.rich!, attachments: [attachment("file")] },
-  } as Message;
-  const binary = {
-    ...file,
-    id: "binary",
-    rich: {
-      ...file.rich!,
-      attachments: [{ ...attachment("file"), name: "[Hình ảnh].BIN" }],
-    },
-  } as Message;
   renderHook(() =>
     useConversationActivity({
       conversationId: "chat",
-      messages: [image, file, binary],
+      messages: [message("binary")],
       ready: true,
       enabled: true,
       query: "",
       onError: vi.fn(),
     }),
-  );
-  await waitFor(() =>
-    expect(calls.prepare).toHaveBeenCalledWith("chat", ["image", "binary"]),
   );
   expect(calls.read).not.toHaveBeenCalled();
   vi.mocked(document.hasFocus).mockReturnValue(true);

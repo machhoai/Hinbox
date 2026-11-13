@@ -17,6 +17,25 @@ function requireDesktop() {
     );
 }
 export const api = {
+  async conversationMembers(conversationId: string) {
+    requireDesktop();
+    return z
+      .array(
+        z
+          .object({
+            sourceId: z.string(),
+            name: z.string(),
+            profileName: z.string(),
+          })
+          .strict(),
+      )
+      .parse(
+        await invoke("get_conversation_members", {
+          version: 1,
+          conversationId,
+        }),
+      );
+  },
   async testRecovery(platform: "zalo" | "messenger") {
     await invoke("test_connection_recovery", { version: 1, platform });
   },
@@ -192,6 +211,8 @@ export function errorText(error: unknown) {
       connector_timeout: "Connector không phản hồi đúng hạn.",
       connector_unavailable: "Chưa tìm thấy Node.js hoặc sidecar kiểm thử.",
       invalid_request: "Yêu cầu không hợp lệ.",
+      invalid_phone: "Nhập số di động Việt Nam hợp lệ.",
+      lookup_expired: "Kết quả đã hết hạn. Hãy tra cứu lại.",
     };
     return messages[code] ?? "Không thể hoàn tất thao tác.";
   }

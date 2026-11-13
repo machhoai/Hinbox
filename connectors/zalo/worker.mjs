@@ -1,5 +1,7 @@
+import { fillGroupMemberNames, zaloGroupMembers } from "./group-members.mjs";
 import { createInterface } from "node:readline";
 import { randomUUID } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { Zalo, LoginQRCallbackEventType } from "zca-js";
 import { startListener } from "./listener.mjs";
 import { richZaloMessage, zaloPatches, zaloReceipts } from "./rich.mjs";
@@ -15,7 +17,14 @@ import { resolveMobileIdentities } from "./mobile-identities.mjs";
 import { sessionRejected } from "./auth.mjs";
 import { avatarBytes } from "./avatars.mjs";
 import { readZaloFriendRequests, streamZaloFriends } from "./contacts.mjs";
+import { lookupPhone } from "./phone-lookup.mjs";
+import { friendEventInvalidation } from "./contact-contract.mjs";
+import { executeFriendAction } from "./friend-actions.mjs";
+import { readZaloAliases } from "./aliases.mjs";
 const network = new FaultAgent();
+const requestSignalScope = new AsyncLocalStorage();
+let phoneLookupPending = false;
+let friendActionPending = false;
 let terminalDuringTest = false;
 let outageTimer;
 const operations = new Map();
@@ -47,6 +56,21 @@ let api,
   queued = 0,
   lastPhase = "idle";
 let ownId = "";
+let directoryRefreshTimer;
+let refreshDirectoryContacts = false;
+function invalidateFriendDirectory(refreshContacts) {
+  if (refreshContacts) startupFriendPages.clear();
+  refreshDirectoryContacts ||= refreshContacts;
+  if (directoryRefreshTimer) return;
+  directoryRefreshTimer = setTimeout(() => {
+    directoryRefreshTimer = undefined;
+    write({
+      kind: "friend_directory_changed",
+      refreshContacts: refreshDirectoryContacts,
+    });
+    refreshDirectoryContacts = false;
+  }, 2000);
+}
 const write = (value) => {
   if (!stopped)
     process.stdout.write(JSON.stringify({ version: VERSION, ...value }) + "\n");
@@ -78,7 +102,9 @@ function fail() {
   api?.listener.stop();
   setTimeout(() => process.exit(1), 50);
 }
-async function cacheNames() {
+async function cacheNames(collectMembers) {
+  const snapshots = [];
+  let memberCount = 0;
   try {
     for (let page = 1; page <= 10; page++) {
       const friends = await api.getAllFriends(200, page);
@@ -109,12 +135,20 @@ async function cacheNames() {
     );
     for (let i = 0; i < ids.length; i += 20) {
       const info = await api.getGroupInfo(ids.slice(i, i + 20));
-      for (const [id, group] of Object.entries(info.gridInfoMap))
+      for (const [id, group] of Object.entries(info.gridInfoMap)) {
         names.set("group:" + id, group.name);
+        if (!collectMembers || memberCount >= 10000) continue;
+        const snapshot = zaloGroupMembers(id, group);
+        if (snapshot?.members.length) {
+          memberCount += snapshot.members.length;
+          snapshots.push(snapshot);
+        }
+      }
     }
   } catch {
     /* Unknown group names retain a source ID label. */
   }
+  return snapshots;
 }
 function ingest(messages, historical) {
   const records = messages
@@ -138,7 +172,16 @@ async function start(params) {
   revision = params.revision ?? 0;
   const zalo = new Zalo({
     agent: network,
-    polyfill: network.fetch.bind(network),
+    polyfill(input, options) {
+      const signal = requestSignalScope.getStore();
+      if (!signal) return network.fetch(input, options);
+      return network.fetch(input, {
+        ...options,
+        signal: options?.signal
+          ? AbortSignal.any([options.signal, signal])
+          : signal,
+      });
+    },
     logging: false,
     checkUpdate: false,
     selfListen: true,
@@ -190,7 +233,68 @@ async function start(params) {
   }
   await acknowledged("account", { sourceId, displayName });
   status("connecting");
-  await cacheNames();
+  const snapshots = await cacheNames(params.conversationMemberUpdates === true);
+  if (params.conversationMemberUpdates === true) {
+    let first = true;
+    let memberSync = Promise.resolve();
+    const publish = async (snapshots) => {
+      const signal = AbortSignal.timeout(15000);
+      await requestSignalScope.run(signal, () =>
+        fillGroupMemberNames(
+          api,
+          snapshots,
+          (id) => names.get("user:" + id),
+          signal,
+        ),
+      );
+      for (const snapshot of snapshots) {
+        if (lastPhase !== "connected") break;
+        await acknowledged("zalo_member_snapshot", { snapshot });
+      }
+    };
+    api.listener.on("connected", () => {
+      if (first) {
+        first = false;
+        memberSync = memberSync
+          .then(async () => {
+            await publish(snapshots);
+            snapshots.length = 0;
+          })
+          .catch(() => {});
+      } else {
+        memberSync = memberSync
+          .then(async () => {
+            if (lastPhase !== "connected") return;
+            const refreshed = await cacheNames(true);
+            await publish(refreshed);
+          })
+          .catch(() => {});
+      }
+    });
+    api.listener.on("group_event", (event) => {
+      const threadId = event.threadId;
+      if (
+        !["join", "leave", "remove_member"].includes(event.type) ||
+        typeof threadId !== "string" ||
+        !/^[1-9][0-9]{0,31}$/.test(threadId)
+      )
+        return;
+      memberSync = memberSync
+        .then(async () => {
+          if (lastPhase !== "connected") return;
+          const info = await requestSignalScope.run(
+            AbortSignal.timeout(12000),
+            () => api.getGroupInfo(threadId),
+          );
+          const snapshot = zaloGroupMembers(
+            threadId,
+            info.gridInfoMap?.[threadId],
+          );
+          if (snapshot?.members.length) await publish([snapshot]);
+        })
+        .catch(() => {});
+    });
+  }
   for (const [event, state] of [
     ["seen_messages", "read"],
     ["delivered_messages", "delivered"],
@@ -235,6 +339,47 @@ async function start(params) {
       });
   });
   api.listener.on("old_messages", (messages) => ingest(messages, true));
+  if (params.friendDirectoryEvents === true) {
+    let directoryConnected = false;
+    api.listener.on("connected", () => {
+      // Account registration already schedules the initial contacts refresh.
+      invalidateFriendDirectory(directoryConnected);
+      directoryConnected = true;
+    });
+    api.listener.on("friend_event", (event) => {
+      try {
+        if (friendEventInvalidation(event, ownId))
+          invalidateFriendDirectory(true);
+      } catch {
+        // An invalid or foreign event has no bearing on this account's cache.
+      }
+    });
+  }
+  if (params.zaloAliasSnapshots === true) {
+    let syncingAliases = false;
+    const syncAliases = async () => {
+      if (syncingAliases || lastPhase !== "connected" || network.offline)
+        return;
+      syncingAliases = true;
+      try {
+        const signal = AbortSignal.timeout(20000);
+        const aliases = await requestSignalScope.run(signal, () =>
+          readZaloAliases(api, signal),
+        );
+        if (lastPhase === "connected" && !network.offline)
+          await acknowledged("zalo_aliases", { aliases });
+      } catch {
+        // A partial or failed read leaves the previous snapshot intact.
+      } finally {
+        syncingAliases = false;
+      }
+    };
+    // Run after the listener publishes the connected state.
+    api.listener.on("connected", () =>
+      queueMicrotask(() => void syncAliases()),
+    );
+    setInterval(() => void syncAliases(), 300000).unref();
+  }
   startListener(api.listener, status, () => {
     if (network.offline) terminalDuringTest = true;
     else fail();
@@ -254,7 +399,54 @@ input.on("line", (line) => {
         item.resolve();
       }
     } else if (frame.kind === "start") void start(frame).catch(fail);
-    else if (frame.kind === "avatar") {
+    else if (frame.kind === "phone_lookup") {
+      if (!/^[\da-f-]{36}$/.test(frame.requestId))
+        throw Error("LOOKUP_INVALID");
+      const reply = (result) =>
+        write({
+          kind: "phone_lookup_result",
+          requestId: frame.requestId,
+          result,
+        });
+      if (!api || network.offline) reply({ status: "offline" });
+      else if (phoneLookupPending) reply({ status: "busy" });
+      else {
+        phoneLookupPending = true;
+        const signal = AbortSignal.timeout(12000);
+        void requestSignalScope
+          .run(signal, () => lookupPhone(api, frame.phone, signal))
+          .then(reply)
+          .finally(() => {
+            phoneLookupPending = false;
+          });
+      }
+    } else if (frame.kind === "friend_action") {
+      if (!/^[\da-f-]{36}$/.test(frame.actionId))
+        throw Error("FRIEND_ACTION_INVALID");
+      const reply = (result) =>
+        acknowledged("friend_action_result", {
+          actionId: frame.actionId,
+          ...result,
+        });
+      if (
+        !api ||
+        lastPhase !== "connected" ||
+        network.offline ||
+        friendActionPending
+      ) {
+        void reply({ outcome: "not_dispatched", flags: null }).catch(fail);
+      } else {
+        friendActionPending = true;
+        const signal = AbortSignal.timeout(20000);
+        void requestSignalScope
+          .run(signal, () => executeFriendAction(api, frame, ownId, signal))
+          .finally(() => {
+            friendActionPending = false;
+          })
+          .then(reply)
+          .catch(fail);
+      }
+    } else if (frame.kind === "avatar") {
       let clear = false;
       let errorCode = null;
       void avatarBytes(

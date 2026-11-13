@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { equalData } from "./poll-data";
 import { AvatarSchema } from "./contracts";
 import type { z } from "zod";
 type View = z.infer<typeof AvatarSchema>;
@@ -13,6 +14,7 @@ export async function loadAvatar(
   messageId?: string,
   refresh = false,
   contactId?: string,
+  lookupId?: string,
 ): Promise<View> {
   const old = cache.get(key);
   if (old?.pending) return old.pending;
@@ -26,14 +28,16 @@ export async function loadAvatar(
     return old.value;
   const entry: Entry = { value: old?.value, time: Date.now() };
   entry.pending = (
-    contactId
-      ? invoke("get_contact_avatar", { version: 1, contactId, refresh })
-      : invoke("get_avatar", {
-          version: 1,
-          conversationId,
-          messageId: messageId ?? null,
-          refresh,
-        })
+    lookupId
+      ? invoke("get_zalo_phone_avatar", { version: 1, lookupId, refresh })
+      : contactId
+        ? invoke("get_contact_avatar", { version: 1, contactId, refresh })
+        : invoke("get_avatar", {
+            version: 1,
+            conversationId,
+            messageId: messageId ?? null,
+            refresh,
+          })
   )
     .then((value) => AvatarSchema.parse(value))
     .catch(() => old?.value ?? empty)
@@ -61,20 +65,29 @@ export function useAvatar(
   senderKey?: string,
   enabled = true,
   contactId?: string,
+  lookupId?: string,
 ) {
   const [element, setElement] = useState<HTMLDivElement | null>(null);
-  const key = contactId
-    ? `contact:${contactId}`
-    : conversationId
-      ? `${conversationId}/${messageId ? (senderKey ?? messageId) : "conversation"}`
-      : "";
+  const key = lookupId
+    ? `phone-lookup:${lookupId}`
+    : contactId
+      ? `contact:${contactId}`
+      : conversationId
+        ? `${conversationId}/${messageId ? (senderKey ?? messageId) : "conversation"}`
+        : "";
   const [snapshot, setSnapshot] = useState<{ key: string; value: View }>({
     key: "",
     value: empty,
   });
+  const snapshotRef = useRef(snapshot);
   const [failed, setFailed] = useState("");
   useEffect(() => {
-    if (!enabled || (!conversationId && !contactId) || !isTauri() || !element)
+    if (
+      !enabled ||
+      (!conversationId && !contactId && !lookupId) ||
+      !isTauri() ||
+      !element
+    )
       return;
     let active = true,
       visible = false;
@@ -86,8 +99,13 @@ export function useAvatar(
         messageId,
         false,
         contactId,
+        lookupId,
       );
-      if (active) setSnapshot({ key, value });
+      const next = { key, value };
+      if (active && !equalData(snapshotRef.current, next)) {
+        snapshotRef.current = next;
+        setSnapshot(next);
+      }
     };
     const observer =
       typeof IntersectionObserver !== "undefined"
@@ -110,7 +128,7 @@ export function useAvatar(
       clearInterval(timer);
       observer?.disconnect();
     };
-  }, [key, conversationId, messageId, enabled, element, contactId]);
+  }, [key, conversationId, messageId, enabled, element, contactId, lookupId]);
   const file = snapshot.key === key ? snapshot.value.fileId : null;
   return {
     ref: setElement,
@@ -120,9 +138,16 @@ export function useAvatar(
         ? avatarHint(snapshot.value.reason)
         : undefined,
     onError: () => {
-      if (!file || (!conversationId && !contactId)) return;
+      if (!file || (!conversationId && !contactId && !lookupId)) return;
       setFailed(file);
-      void loadAvatar(key, conversationId ?? "", messageId, true, contactId);
+      void loadAvatar(
+        key,
+        conversationId ?? "",
+        messageId,
+        true,
+        contactId,
+        lookupId,
+      );
     },
   };
 }

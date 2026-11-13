@@ -232,6 +232,10 @@ func probeFriendPage(ctx context.Context, transport *httpclient.HTTPClient, path
 		return nil, nil
 	}
 	variables := map[string]any{"scale": 1}
+	if name == "FriendingCometDeactivatedUserDialogQuery" {
+		// The official entrypoint supplies the current viewer's userID as id.
+		variables["id"] = strconv.FormatInt(transport.GetCookies().GetUserID(), 10)
+	}
 	if count > 0 {
 		if cursor == "" {
 			return nil, nil
@@ -298,6 +302,7 @@ func probeFriendPages(ctx context.Context, transport *httpclient.HTTPClient, pat
 	cursors := make(map[string]bool)
 	page := first
 	pages, duplicates, invalid := 0, 0, 0
+	users, restricted, nullNodes, opaqueIDs := 0, 0, 0, 0
 	terminal := 0
 	state := "incomplete"
 	for page != nil && pages < 25 {
@@ -311,10 +316,22 @@ func probeFriendPages(ctx context.Context, transport *httpclient.HTTPClient, pat
 			if node, ok := row["node"].(map[string]any); ok {
 				row = node
 			}
+			if row["node"] == nil && row["id"] == nil {
+				nullNodes++
+			}
+			if row["__typename"] == "RestrictedUser" {
+				restricted++
+			}
+			if row["__typename"] == "User" {
+				users++
+			}
 			source, _ := row["id"].(string)
 			id, err := strconv.ParseInt(source, 10, 64)
 			if err != nil || id <= 0 {
 				invalid++
+				if source != "" {
+					opaqueIDs++
+				}
 				continue
 			}
 			if ids[id] {
@@ -339,7 +356,7 @@ func probeFriendPages(ctx context.Context, transport *httpclient.HTTPClient, pat
 		next, _ := probeFriendPage(ctx, transport, path, name, documents[name], cursor, count, connection)
 		page = next[connection]
 	}
-	emit(map[string]any{"event": "friend_pagination", "page": connection, "state": state, "pages": pages, "rows": len(ids), "duplicates": duplicates, "invalidRows": invalid, "terminal": terminal})
+	emit(map[string]any{"event": "friend_pagination", "page": connection, "state": state, "pages": pages, "rows": len(ids), "duplicates": duplicates, "invalidRows": invalid, "terminal": terminal, "users": users, "restricted": restricted, "nullNodes": nullNodes, "opaqueIds": opaqueIDs})
 	return ids
 }
 

@@ -8,6 +8,60 @@ const send = (frame) =>
 const lines = createInterface({ input: process.stdin });
 lines.on("line", (line) => {
   const frame = JSON.parse(line);
+  if (frame.kind === "friend_action") {
+    send({
+      kind: "friend_action_result",
+      id: randomUUID(),
+      actionId: frame.actionId,
+      outcome: "acknowledged",
+      flags: { isFriend: false, isRequested: true, isRequesting: false },
+    });
+    return;
+  }
+  if (frame.kind === "phone_lookup") {
+    send({
+      kind: "phone_lookup_result",
+      requestId: randomUUID(),
+      result: { status: "unavailable" },
+    });
+    setTimeout(
+      () =>
+        send({
+          kind: "phone_lookup_result",
+          requestId: frame.requestId,
+          result: {
+            status: "found",
+            sourceId: "123",
+            name: "Synthetic",
+            avatarAvailable: false,
+          },
+        }),
+      250,
+    );
+    return;
+  }
+  if (frame.kind === "g3_operation") {
+    // Hold downloads until cancellation so tests can exercise the other lane.
+    if (frame.operation !== "download") {
+      send({
+        kind: "g3_result",
+        id: randomUUID(),
+        operationId: frame.id,
+        state: "accepted",
+      });
+    }
+    return;
+  }
+  if (frame.kind === "cancel_operation") {
+    send({
+      kind: "g3_result",
+      id: randomUUID(),
+      operationId: frame.operationId,
+      state: "cancelled",
+      errorCode: "cancelled",
+    });
+    return;
+  }
   if (frame.kind === "send_text") {
     if (frame.body === "Synthetic disconnect during dispatch") process.exit(0);
     send({

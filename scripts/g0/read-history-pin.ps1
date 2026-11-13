@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$Host.UI.RawUI.WindowTitle = 'UnifiedInbox G0 - Messenger secure storage PIN'
+$Host.UI.RawUI.WindowTitle = 'Hinbox G0 - Messenger secure storage PIN'
 Add-Type -AssemblyName System.Security
 $projectRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 Write-Host 'Enter your 6-digit Messenger secure storage PIN. It will not be displayed or sent into the chat.'

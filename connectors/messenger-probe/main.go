@@ -87,6 +87,22 @@ func main() {
 		probeFriendsWeb(ctx, client, table)
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "--g42-chat-targets" {
+		probeChatTargets(ctx, client, table)
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--g42-friends-reader" {
+		request, cancel := context.WithTimeout(ctx, 90*time.Second)
+		defer cancel()
+		rows, err := (&friendRequestReader{}).friends(request, client)
+		result := map[string]any{"event": "friends_reader", "rows": len(rows), "state": "ready"}
+		if err != nil {
+			result["state"] = "failed"
+			result["code"] = "request_failed"
+		}
+		emit(result)
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "--g42-request-reader" {
 		reader := &friendRequestReader{}
 		for _, direction := range []string{"incoming", "outgoing"} {

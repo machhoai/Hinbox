@@ -42,7 +42,6 @@ vi.mock("../rich-api", async (importOriginal) => ({
       cancelUpload: "queued_only",
       cancelDownload: true,
     }),
-    prepare: vi.fn().mockResolvedValue(0),
     read: vi.fn().mockResolvedValue(undefined),
   },
 }));

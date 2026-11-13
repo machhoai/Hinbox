@@ -1,0 +1,54 @@
+{
+  "date": "2026-11-10",
+  "scope": "Messenger readable friends directory; full G4.2 acceptance pending",
+  "schemaVersion": 13,
+  "source": {
+    "officialFacebookTotal": 417,
+    "sourcePages": 18,
+    "terminal": true,
+    "regularUsers": 340,
+    "restrictedUsersWithOpaqueIDs": 3,
+    "nullNodes": 0,
+    "duplicateIDs": 0,
+    "unexplainedDifferenceBeyondRestricted": 74,
+    "deactivatedQueryWithViewerID": "failed",
+    "lockedOrDeactivatedExplainsAllMissing": "unverified",
+    "productFriendsReader": {
+      "state": "ready",
+      "rows": 340
+    },
+    "freshReadInvitations": {
+      "incoming": 153,
+      "outgoing": 59
+    }
+  },
+  "native": {
+    "syncState": "ready",
+    "total": 340,
+    "localPagination": true,
+    "searchAcrossCache": true,
+    "incoming": 152,
+    "outgoing": 59,
+    "platformIsolation": true,
+    "offlineCache": true
+  },
+  "storage": {
+    "quickCheck": "ok",
+    "foreignKeyErrors": 0,
+    "outbox": 0,
+    "messengerFriends": 340
+  },
+  "nativeProfile": "isolated test profile; primary database not replaced",
+  "cachePolicy": "upsert only for Messenger; retain earlier rows absent from this source; may include stale profiles",
+  "messengerOpenChat": "not enabled; verification pending",
+  "checks": {
+    "pnpmCheck": "passed",
+    "uiTests": 109,
+    "rustLibraryPassed": 72,
+    "rustIgnored": 4,
+    "clippyWarningsDenied": "passed",
+    "goTestsBuild": "passed",
+    "lightDarkScreensReviewed": true
+  },
+  "fullG42Accepted": false
+}

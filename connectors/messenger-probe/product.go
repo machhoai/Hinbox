@@ -55,9 +55,11 @@ func productID() string {
 
 type productHost struct {
 	protocol            io.Writer
+	memberUpdates       bool
 	friendRequestReader friendRequestReader
 	catchup             chan struct{}
 	catchingUp          atomic.Bool
+	catchupScheduled    atomic.Bool
 	monthStarted        atomic.Bool
 	restoringHistory    atomic.Bool
 	archiveMutex        sync.Mutex
@@ -73,6 +75,9 @@ type productHost struct {
 	sentMutex           sync.Mutex
 	sentRefresh         map[string]*time.Timer
 	output              sync.Mutex
+	inventoryMutex      sync.Mutex
+	publishedThreads    map[string]productConversation
+	historyProgress     map[string]int64
 	checkpoint          sync.Mutex
 	revision            uint64
 	acks                sync.Map
@@ -89,6 +94,23 @@ func (h *productHost) write(v map[string]any) {
 		return
 	}
 	_ = json.NewEncoder(h.protocol).Encode(v)
+}
+
+func productTiming(stage string, started time.Time) {
+	fmt.Fprintf(os.Stderr, "hinbox_perf %s %d\n", stage, time.Since(started).Milliseconds())
+}
+
+func (h *productHost) startBootstrap(data *table.LSTable) <-chan struct{} {
+	// Publish routing metadata before starting either transport.
+	h.catalog.observe(data)
+	done := make(chan struct{})
+	go func() {
+		started := time.Now()
+		h.open(data, true)
+		productTiming("bootstrap_ingest", started)
+		close(done)
+	}()
+	return done
 }
 func (h *productHost) commit(kind string, v map[string]any) {
 	id := productID()
@@ -157,7 +179,7 @@ func (h *productHost) event(value any) {
 		h.checkpoint.Lock()
 		defer h.checkpoint.Unlock()
 		h.revision++
-		h.commit("checkpoint", map[string]any{"revision": h.revision, "payload": map[string]any{"cookies": v["cookies"], "deviceStore": v["deviceStore"], "historyDevice": v["historyDevice"]}})
+		h.commit("checkpoint", map[string]any{"revision": h.revision, "payload": map[string]any{"cookies": v["cookies"], "deviceStore": v["deviceStore"], "historyDevice": v["historyDevice"], "historyProgress": h.historyProgress}})
 	}
 }
 func (h *productHost) title(thread conversation) string {
@@ -189,12 +211,24 @@ func (h *productHost) open(data *table.LSTable, historical bool) {
 	}
 	h.catalog.observe(data)
 	h.avatarChanges(data)
+	if h.memberUpdates {
+		h.publishMembers(data)
+	}
 	if len(data.LSDeleteThenInsertThread)+len(data.LSUpdateOrInsertThread)+len(data.LSVerifyHybridThreadExists)+len(data.LSUpdateThreadAuthorityAndMappingWithOTIDFromJID)+len(data.LSDeleteThenInsertContact) > 0 {
 		h.inventory()
 	}
 	rows := append([]*table.LSInsertMessage{}, data.LSInsertMessage...)
 	for _, r := range data.LSUpsertMessage {
 		rows = append(rows, r.ToInsert())
+	}
+	batch := make([]map[string]any, 0, 20)
+	batchBytes := 0
+	flush := func() {
+		if len(batch) > 0 {
+			h.commit("rich_messages", map[string]any{"messages": batch})
+			batch = make([]map[string]any, 0, 20)
+			batchBytes = 0
+		}
 	}
 	for _, m := range rows {
 		h.catalog.mutex.Lock()
@@ -241,14 +275,45 @@ func (h *productHost) open(data *table.LSTable, historical bool) {
 				body = mediaLabel(content)
 			}
 		}
-		h.richMessage(fmt.Sprint(m.ThreadKey), m.MessageId, kind, name, body, content, m.TimestampMs, m.SenderId == h.catalog.selfID, historical || backfilling, sender, map[string]any{"sender": fmt.Sprint(m.SenderId), "self": m.SenderId == h.catalog.selfID, "stickerId": stickerID}, attachments, m.ReplySourceId)
+		row := h.richMessageRow(fmt.Sprint(m.ThreadKey), m.MessageId, kind, name, body, content, m.TimestampMs, m.SenderId == h.catalog.selfID, historical || backfilling, sender, map[string]any{"sender": fmt.Sprint(m.SenderId), "self": m.SenderId == h.catalog.selfID, "stickerId": stickerID}, attachments, m.ReplySourceId)
+		if row != nil {
+			encoded, err := json.Marshal(row)
+			if err != nil {
+				os.Exit(1)
+			}
+			// A valid single rich message can contain many large media descriptors.
+			// Bound batches by bytes as well as rows to stay below the host frame limit.
+			if batchBytes+len(encoded) > 512*1024 {
+				flush()
+			}
+			batch = append(batch, row)
+			batchBytes += len(encoded)
+			if len(batch) == cap(batch) {
+				flush()
+			}
+		}
 	}
+	flush()
 	h.openPatches(data)
 	h.openReceipts(data)
 }
+
+type productConversation struct {
+	ThreadID   string `json:"threadId"`
+	Kind       string `json:"kind"`
+	Title      string `json:"title"`
+	SourceTime int64  `json:"sourceTime"`
+	Preview    string `json:"preview"`
+}
+
 func (h *productHost) inventory() {
+	h.inventoryMutex.Lock()
+	defer h.inventoryMutex.Unlock()
+	if h.publishedThreads == nil {
+		h.publishedThreads = make(map[string]productConversation)
+	}
 	h.catalog.mutex.Lock()
-	rows := []map[string]any{}
+	rows := []productConversation{}
 	for _, thread := range h.catalog.threads {
 		kind := "group"
 		if thread.Type.IsOneToOne() {
@@ -268,7 +333,10 @@ func (h *productHost) inventory() {
 		if thread.Type != table.ONE_TO_ONE && thread.Type != table.GROUP_THREAD && !thread.Type.IsWhatsApp() {
 			continue
 		}
-		rows = append(rows, map[string]any{"threadId": id, "kind": kind, "title": h.title(thread), "sourceTime": thread.Activity, "preview": thread.Snippet})
+		row := productConversation{ThreadID: id, Kind: kind, Title: h.title(thread), SourceTime: thread.Activity, Preview: thread.Snippet}
+		if previous, ok := h.publishedThreads[id]; !ok || previous != row {
+			rows = append(rows, row)
+		}
 	}
 	h.catalog.mutex.Unlock()
 	for i := 0; i < len(rows); i += 100 {
@@ -277,6 +345,9 @@ func (h *productHost) inventory() {
 			end = len(rows)
 		}
 		h.commit("conversations", map[string]any{"conversations": rows[i:end]})
+		for _, row := range rows[i:end] {
+			h.publishedThreads[row.ThreadID] = row
+		}
 	}
 }
 func (h *productHost) message(thread, id, kind, title, body, content string, ts int64, self, historical bool, sender ...string) {
@@ -339,19 +410,22 @@ func runProduct() {
 		return
 	}
 	var start struct {
-		Version  int    `json:"version"`
-		Kind     string `json:"kind"`
-		Revision uint64 `json:"revision"`
-		Session  struct {
-			Cookies     map[cookies.MetaCookieName]string `json:"cookies"`
-			DeviceStore []byte                            `json:"deviceStore"`
-			History     *securehistory.Device             `json:"historyDevice"`
+		Version       int    `json:"version"`
+		Kind          string `json:"kind"`
+		Revision      uint64 `json:"revision"`
+		MemberUpdates bool   `json:"conversationMemberUpdates"`
+		Session       struct {
+			Cookies         map[cookies.MetaCookieName]string `json:"cookies"`
+			DeviceStore     []byte                            `json:"deviceStore"`
+			History         *securehistory.Device             `json:"historyDevice"`
+			HistoryProgress map[string]int64                  `json:"historyProgress"`
 		} `json:"session"`
 	}
 	if json.Unmarshal(scanner.Bytes(), &start) != nil || start.Version != 2 || start.Kind != "start" {
 		return
 	}
-	h := &productHost{protocol: protocol, ctx: ctx, revision: start.Revision, catalog: newCatalog(), catchup: make(chan struct{}, 1)}
+	h := &productHost{protocol: protocol, ctx: ctx, revision: start.Revision, catalog: newCatalog(), catchup: make(chan struct{}, 1), historyProgress: start.Session.HistoryProgress}
+	h.memberUpdates = start.MemberUpdates
 	productOutput = h.event
 	commands := make(chan productCommand, 8)
 	go func() {
@@ -399,7 +473,9 @@ func runProduct() {
 	client := messagix.NewClient(jar, zerolog.Nop(), &messagix.Config{ClientSettings: exhttp.SensibleClientSettings.WithDial(gate.DialContext)})
 	defer client.Disconnect()
 	authCtx, authCancel := context.WithTimeout(ctx, 60*time.Second)
+	authStarted := time.Now()
 	account, data, err := client.LoadMessagesPage(authCtx)
+	productTiming("bootstrap_load", authStarted)
 	authCancel()
 	if err != nil {
 		if sessionRejected(err) {
@@ -412,14 +488,23 @@ func runProduct() {
 		name = account.GetName()
 	}
 	h.catalog.selfID = jar.GetUserID()
+	checkpointStarted := time.Now()
 	h.checkpoint.Lock()
 	h.revision++
-	h.commit("checkpoint", map[string]any{"revision": h.revision, "payload": map[string]any{"cookies": jar.GetAll(), "deviceStore": start.Session.DeviceStore, "historyDevice": start.Session.History}})
+	h.commit("checkpoint", map[string]any{"revision": h.revision, "payload": map[string]any{"cookies": jar.GetAll(), "deviceStore": start.Session.DeviceStore, "historyDevice": start.Session.History, "historyProgress": h.historyProgress}})
 	h.checkpoint.Unlock()
+	productTiming("session_checkpoint", checkpointStarted)
 	h.commit("account", map[string]any{"sourceId": fmt.Sprint(jar.GetUserID()), "displayName": name})
-	h.open(data, true)
+	// Routing metadata is available before either transport starts receiving events.
+	// Persist the initial messages concurrently with E2EE registration/connection.
+	bootstrapDone := h.startBootstrap(data)
 	client.SetEventHandler(func(_ context.Context, evt any) {
 		if rows, ok := evt.(*table.LSTable); ok {
+			select {
+			case <-bootstrapDone:
+			case <-ctx.Done():
+				return
+			}
 			h.open(rows, false)
 		}
 	})
@@ -431,7 +516,9 @@ func runProduct() {
 			cancel()
 		}
 	}()
+	e2eeStarted := time.Now()
 	encrypted, err := startEncrypted(ctx, client, jar.GetUserID(), start.Session.DeviceStore, start.Session.History, gate)
+	productTiming("e2ee_init", e2eeStarted)
 	if err != nil {
 		return
 	}
@@ -450,13 +537,28 @@ func runProduct() {
 		history = "ready"
 		h.write(map[string]any{"kind": "status", "phase": "connected", "code": "history_restore_ready"})
 	}
-	h.write(map[string]any{"kind": "status", "phase": "connected", "code": "history_" + history})
+	h.write(map[string]any{"kind": "status", "phase": "connected", "code": "history_background_loading"})
+	var bootstrapReady <-chan struct{} = bootstrapDone
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-bootstrapReady:
+			bootstrapReady = nil
+			h.write(map[string]any{"kind": "status", "phase": "connected", "code": "history_" + history})
 		case <-h.catchup:
-			go h.catchUp(encrypted)
+			if h.catchupScheduled.CompareAndSwap(false, true) {
+				go func() {
+					defer h.catchupScheduled.Store(false)
+					select {
+					case <-bootstrapDone:
+						if waitBackground(ctx, 2*time.Second) {
+							h.catchUp(encrypted)
+						}
+					case <-ctx.Done():
+					}
+				}()
+			}
 		case cmd := <-commands:
 			if cmd.Kind == "network_test" {
 				gate.setOffline(true)
@@ -485,6 +587,8 @@ func runProduct() {
 				go h.avatar(ctx, client, encrypted, gate, cmd)
 			} else if cmd.Kind == "friend_requests_sync" {
 				go h.friendRequests(ctx, client, cmd)
+			} else if cmd.Kind == "contacts_sync" {
+				go h.contacts(ctx, client, cmd)
 			} else if cmd.Kind == "g3_operation" {
 				operationCtx, cancelOperation := context.WithTimeout(ctx, 140*time.Second)
 				h.operations.Store(cmd.ID, cancelOperation)
@@ -528,6 +632,8 @@ func (h *productHost) catchUp(p *encryptedProbe) {
 		return
 	}
 	defer h.catchupMutex.Unlock()
+	started := time.Now()
+	defer func() { productTiming("history_background", started) }()
 	p.historyMutex.Lock()
 	available := p.history != nil && p.history.ID != ""
 	p.historyMutex.Unlock()
@@ -572,6 +678,10 @@ func (h *productHost) catchUp(p *encryptedProbe) {
 			complete = false
 			return
 		}
+		if !waitBackground(p.ctx, 100*time.Millisecond) {
+			complete = false
+			return
+		}
 		server := waTypes.MessengerServer
 		if !thread.Type.IsOneToOne() {
 			server = waTypes.GroupServer
@@ -581,11 +691,56 @@ func (h *productHost) catchUp(p *encryptedProbe) {
 		if !thread.Type.IsWhatsApp() {
 			threadID = fmt.Sprint(thread.ID)
 		}
-		if !h.archive(p, productCommand{Thread: threadID, Since: since, Deadline: deadline}) {
+		threadSince := since
+		if month {
+			threadSince = h.backgroundSince(threadID, since, started.UnixMilli())
+		}
+		if !h.archive(p, productCommand{Thread: threadID, Since: threadSince, Deadline: deadline}) {
 			complete = false
+		} else if month {
+			h.checkpoint.Lock()
+			if h.historyProgress == nil {
+				h.historyProgress = make(map[string]int64)
+			}
+			h.historyProgress[threadID] = started.UnixMilli()
+			h.checkpoint.Unlock()
+			// Advance only after every message in this thread's range was acknowledged.
+			p.checkpoint()
 		}
 	}
 }
+
+func (h *productHost) backgroundSince(thread string, monthStart, now int64) int64 {
+	h.checkpoint.Lock()
+	defer h.checkpoint.Unlock()
+	through := h.historyProgress[thread]
+	// Replay an overlap for timestamp ties and late delivery. Old profiles start at the month boundary.
+	if through > monthStart+60000 && through <= now {
+		return through - 60000
+	}
+	return monthStart
+}
+
+func waitBackground(ctx context.Context, delay time.Duration) bool {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return ctx.Err() == nil
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// Let a foreground history request acquire the archive lane between background pages.
+// The caller keeps the existing lock/unlock discipline on every return path.
+func (h *productHost) yieldArchive(ctx context.Context) bool {
+	h.archiveMutex.Unlock()
+	ready := waitBackground(ctx, 100*time.Millisecond)
+	h.archiveMutex.Lock()
+	return ready
+}
+
 func (h *productHost) archive(p *encryptedProbe, cmd productCommand) bool {
 	h.archiveMutex.Lock()
 	defer h.archiveMutex.Unlock()
@@ -626,6 +781,9 @@ func (h *productHost) archive(p *encryptedProbe, cmd productCommand) bool {
 				}
 				if oldest > cmd.Since && oldest > 0 && (cmd.Before == 0 || oldest < cmd.Before) {
 					cmd.Before, cmd.BeforeID = oldest, oldestID
+					if !h.yieldArchive(p.ctx) {
+						return false
+					}
 					continue
 				}
 			}
@@ -708,6 +866,9 @@ func (h *productHost) archive(p *encryptedProbe, cmd productCommand) bool {
 		}
 		if next, more := nextMonthPage(page, before, cmd.Since); more {
 			cmd.Before = next
+			if !h.yieldArchive(p.ctx) {
+				return false
+			}
 			continue
 		}
 		if cmd.Since > 0 && page.Range != nil && page.Range.HasMoreBefore != nil && *page.Range.HasMoreBefore && (page.Range.Before <= 0 || page.Range.Before >= before) {

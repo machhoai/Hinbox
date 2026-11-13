@@ -26,18 +26,18 @@ pub fn read_conversation(
     Ok(())
 }
 #[tauri::command]
-pub fn g3_prepare_media(
+pub fn g3_visible_media(
     version: u8,
-    conversation_id: String,
-    message_ids: Vec<String>,
+    conversation_id: Option<String>,
+    attachment_ids: Vec<String>,
     state: tauri::State<'_, AppState>,
-) -> Result<usize, AppError> {
+) -> Result<(), AppError> {
     check_version(version)?;
     state
         .db
         .lock()
         .map_err(|_| CoreError::Storage)?
-        .prepare_media(&conversation_id, &message_ids)
+        .set_visible_media(conversation_id, attachment_ids)
         .map_err(Into::into)
 }
 #[tauri::command]
@@ -395,29 +395,47 @@ pub fn g3_stage_fixture(
 pub fn asset(
     context: tauri::UriSchemeContext<'_, tauri::Wry>,
     request: tauri::http::Request<Vec<u8>>,
-) -> tauri::http::Response<Vec<u8>> {
-    let id = request.uri().path().trim_start_matches('/');
-    if !crate::media_store::valid_id(id) || context.webview_label() != "main" {
-        return tauri::http::Response::builder()
-            .status(404)
-            .body(vec![])
-            .unwrap();
-    }
-    let state = context.app_handle().state::<AppState>();
-    let result = (|| {
-        let db = state.db.lock().map_err(|_| CoreError::Storage)?;
-        let store = db.media_store.as_ref().ok_or(CoreError::Storage)?;
-        store.response(
-            &db,
-            id,
-            request.headers().get("Range").and_then(|v| v.to_str().ok()),
-        )
-    })();
-    result.unwrap_or_else(|_| {
+    responder: tauri::UriSchemeResponder,
+) {
+    use crate::media_store::{MediaStore, valid_id};
+    fn not_found() -> tauri::http::Response<Vec<u8>> {
         tauri::http::Response::builder()
             .status(404)
             .header("Cache-Control", "no-store")
             .body(vec![])
             .unwrap()
-    })
+    }
+    let path = request.uri().path().trim_start_matches('/');
+    let (id, attachment) = match path.split_once("/thumbnail/") {
+        Some((id, attachment)) if valid_id(attachment) => (id, Some(attachment.to_owned())),
+        _ => (path, None),
+    };
+    if !valid_id(id) || context.webview_label() != "main" {
+        responder.respond(not_found());
+        return;
+    }
+    let id = id.to_owned();
+    let db = context.app_handle().state::<AppState>().db.clone();
+    tauri::async_runtime::spawn(async move {
+        static THUMBNAILS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+        let _permit = if attachment.is_some() {
+            Some(THUMBNAILS.acquire().await.expect("semaphore stays open"))
+        } else {
+            None
+        };
+        let result = tauri::async_runtime::spawn_blocking(move || {
+            if let Some(attachment) = attachment {
+                return MediaStore::thumbnail_response(&db, &id, &attachment);
+            }
+            let media = {
+                let db = db.lock().map_err(|_| CoreError::Storage)?;
+                let store = db.media_store.as_ref().ok_or(CoreError::Storage)?;
+                store.prepare_read(&db, &id)?
+            };
+            let range = request.headers().get("Range").and_then(|v| v.to_str().ok());
+            media.response(range)
+        })
+        .await;
+        responder.respond(result.ok().and_then(Result::ok).unwrap_or_else(not_found));
+    });
 }

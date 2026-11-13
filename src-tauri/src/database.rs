@@ -2,15 +2,28 @@ use crate::{domain::*, error::CoreError};
 use rusqlite::{Connection, params};
 use std::path::Path;
 
-const SCHEMA_VERSION: i64 = 13;
+pub(crate) const SCHEMA_VERSION: i64 = 17;
 
 pub struct Database {
     pub(crate) connection: Connection,
     pub media_store: Option<crate::media_store::MediaStore>,
     pub notification_sink: Option<tokio::sync::mpsc::Sender<String>>,
     notification_since: std::collections::HashMap<String, i64>,
+    pub(crate) visible_media: Option<crate::activity::VisibleMedia>,
 }
 impl Database {
+    // data_version catches commits from the separate importer connection;
+    // total_changes catches writes through this connection. Read-only polls
+    // leave both values unchanged. A token is scoped to this DB connection.
+    pub(crate) fn ui_revision(&self) -> Result<String, CoreError> {
+        let local: i64 = self
+            .connection
+            .query_row("SELECT total_changes()", [], |r| r.get(0))?;
+        let external: i64 = self
+            .connection
+            .pragma_query_value(None, "data_version", |r| r.get(0))?;
+        Ok(format!("{local}:{external}"))
+    }
     // A mobile import gets its own WAL connection. It must not hold the live
     // actor's mutex or run startup repair against in-flight sends.
     pub(crate) fn open_mobile_import(path: &Path) -> Result<Self, CoreError> {
@@ -32,6 +45,7 @@ impl Database {
             media_store: None,
             notification_sink: None,
             notification_since: Default::default(),
+            visible_media: None,
         })
     }
     pub fn notification_preview(&self, id: &str) -> Result<(String, String), CoreError> {
@@ -141,6 +155,27 @@ impl Database {
             tx.execute_batch(include_str!("../migrations/013_friend_requests.sql"))?;
             tx.commit()?;
         }
+        if version < 14 {
+            let tx = c.transaction()?;
+            tx.execute_batch(include_str!("../migrations/014_download_history_index.sql"))?;
+            tx.commit()?;
+        }
+        if version < 15 {
+            let tx = c.transaction()?;
+            tx.execute_batch(include_str!("../migrations/015_friend_actions.sql"))?;
+            tx.commit()?;
+        }
+        if version < 16 {
+            let tx = c.transaction()?;
+            tx.execute_batch(include_str!("../migrations/016_zalo_aliases.sql"))?;
+            tx.commit()?;
+        }
+        if version < 17 {
+            let tx = c.transaction()?;
+            tx.execute_batch(include_str!("../migrations/017_conversation_members.sql"))?;
+            tx.commit()?;
+        }
+        c.execute("UPDATE friend_actions SET state=CASE state WHEN 'sending' THEN 'unknown' ELSE 'not_dispatched' END,message='' WHERE state IN ('queued','sending')", [])?;
         c.execute(
             "UPDATE friend_request_sync SET state='failed' WHERE state IN ('queued','syncing')",
             [],
@@ -168,6 +203,7 @@ impl Database {
             connection: c,
             notification_sink: None,
             notification_since: Default::default(),
+            visible_media: None,
             media_store: None,
         })
     }
@@ -183,7 +219,13 @@ impl Database {
         if before.is_some_and(|c| c.id.is_empty() || c.id.len() > 128 || c.updated_at < 0) {
             return Err(CoreError::Invalid);
         }
-        let mut query=self.connection.prepare("SELECT c.id,a.platform,c.title,c.preview,c.updated_at,c.unread,c.kind,c.fixture,latest.sender_name,latest.self_sent FROM conversations c JOIN accounts a ON c.account_id=a.id LEFT JOIN messages latest ON latest.id=(SELECT m.id FROM messages m WHERE m.conversation_id=c.id AND m.source_time=c.updated_at AND m.body=c.preview ORDER BY m.id DESC LIMIT 1) WHERE (?1 IS NULL OR c.updated_at < ?1 OR (c.updated_at=?1 AND c.id>?2)) ORDER BY c.updated_at DESC,c.id LIMIT 201")?;
+        let mut query=self.connection.prepare("SELECT c.id,a.platform,coalesce(nullif(peer_member.nickname,''),peer.alias,c.title),c.preview,c.updated_at,c.unread,c.kind,c.fixture,coalesce(nullif(author_member.nickname,''),author.alias,latest.sender_name),latest.self_sent,c.title FROM conversations c JOIN accounts a ON c.account_id=a.id LEFT JOIN messages latest ON latest.id=(SELECT m.id FROM messages m WHERE m.conversation_id=c.id AND m.source_time=c.updated_at AND m.body=c.preview ORDER BY m.id DESC LIMIT 1) LEFT JOIN zalo_aliases peer ON c.kind='user' AND peer.account_id=c.account_id AND peer.source_id=c.source_id LEFT JOIN zalo_aliases author ON latest.self_sent=0 AND author.account_id=c.account_id AND author.source_id=latest.sender_source LEFT JOIN conversation_members peer_member ON a.platform='messenger' AND c.kind='user'
+                 AND peer_member.account_id=c.account_id AND peer_member.thread_id=c.source_id
+                 AND peer_member.kind=c.kind AND peer_member.source_id=CASE WHEN c.source_id LIKE '%@msgr' THEN substr(c.source_id,1,length(c.source_id)-5) ELSE c.source_id END
+             LEFT JOIN conversation_members author_member ON a.platform='messenger' AND latest.self_sent=0
+                 AND author_member.account_id=c.account_id AND author_member.thread_id=c.source_id
+                 AND author_member.kind=c.kind AND author_member.source_id=CASE WHEN c.source_id LIKE '%@%' AND latest.sender_source LIKE '%@msgr' THEN substr(latest.sender_source,1,length(latest.sender_source)-5) ELSE latest.sender_source END
+             WHERE (?1 IS NULL OR c.updated_at < ?1 OR (c.updated_at=?1 AND c.id>?2)) ORDER BY c.updated_at DESC,c.id LIMIT 201")?;
         let mut conversations = query
             .query_map(
                 params![before.map(|c| c.updated_at), before.map(|c| c.id.as_str())],
@@ -196,6 +238,10 @@ impl Database {
                             Platform::Zalo
                         },
                         title: r.get(2)?,
+                        original_title: {
+                            let original: String = r.get(10)?;
+                            (original != r.get::<_, String>(2)?).then_some(original)
+                        },
                         preview: r.get(3)?,
                         preview_sender_name: r.get(8)?,
                         preview_self_sent: r.get(9)?,
@@ -277,7 +323,26 @@ impl Database {
         if before.is_some_and(|cursor| cursor.len() > 128) {
             return Err(CoreError::Invalid);
         }
-        let mut query=self.connection.prepare("SELECT id,body,source_time,self_sent,content_type,fixture,sender_name,sender_source FROM (SELECT * FROM messages m WHERE conversation_id=?1 AND (?2 IS NULL OR (source_time,id)<(SELECT source_time,id FROM messages WHERE conversation_id=?1 AND id=?2)) AND (?3 IS NULL OR EXISTS(SELECT 1 FROM attachments a WHERE a.message_id=m.id AND a.kind=?3 AND a.state!='recalled')) ORDER BY source_time DESC,id DESC LIMIT 100) ORDER BY source_time,id")?;
+        let mut query = self.connection.prepare(
+            "SELECT page.id,page.body,page.source_time,page.self_sent,page.content_type,page.fixture,
+                    coalesce(nullif(author_member.nickname,''),author.alias,page.sender_name),page.sender_source
+             FROM (
+                 SELECT * FROM messages m WHERE conversation_id=?1
+                 AND (?2 IS NULL OR (source_time,id)<(
+                     SELECT source_time,id FROM messages WHERE conversation_id=?1 AND id=?2
+                 ))
+                 AND (?3 IS NULL OR EXISTS(
+                     SELECT 1 FROM attachments a WHERE a.message_id=m.id AND a.kind=?3 AND a.state!='recalled'
+                 ))
+                 ORDER BY source_time DESC,id DESC LIMIT 100
+             ) page JOIN conversations c ON c.id=page.conversation_id
+             LEFT JOIN zalo_aliases author ON page.self_sent=0
+                 AND author.account_id=c.account_id AND author.source_id=page.sender_source
+             LEFT JOIN conversation_members author_member ON page.self_sent=0
+                 AND author_member.account_id=c.account_id AND author_member.thread_id=c.source_id
+                 AND author_member.kind=c.kind AND author_member.source_id=CASE WHEN c.source_id LIKE '%@%' AND page.sender_source LIKE '%@msgr' THEN substr(page.sender_source,1,length(page.sender_source)-5) ELSE page.sender_source END
+             ORDER BY page.source_time,page.id",
+        )?;
         let mut rows = query
             .query_map(params![id, before, kind], |r| {
                 Ok(Message {
@@ -375,6 +440,153 @@ impl Database {
 mod tests {
     use super::*;
     #[test]
+    fn ui_revision_detects_own_and_importer_writes_but_not_reads() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("revision.sqlite3");
+        let db = Database::open(&path).unwrap();
+        let first = db.ui_revision().unwrap();
+        db.snapshot().unwrap();
+        assert_eq!(first, db.ui_revision().unwrap());
+        db.connection
+            .execute(
+                "INSERT INTO app_settings(key,value) VALUES('revision-test','one')",
+                [],
+            )
+            .unwrap();
+        let local = db.ui_revision().unwrap();
+        assert_ne!(first, local);
+        let importer = Database::open_mobile_import(&path).unwrap();
+        importer
+            .connection
+            .execute(
+                "UPDATE app_settings SET value='two' WHERE key='revision-test'",
+                [],
+            )
+            .unwrap();
+        assert_ne!(local, db.ui_revision().unwrap());
+        let external = db.ui_revision().unwrap();
+        db.snapshot().unwrap();
+        assert_eq!(external, db.ui_revision().unwrap());
+    }
+    #[test]
+    fn download_index_migrates_v13_without_changing_rows_and_serves_latest_result() {
+        fn snapshot(db: &Database, table: &str) -> Vec<Vec<rusqlite::types::Value>> {
+            let mut q = db
+                .connection
+                .prepare(&format!("SELECT * FROM {table} ORDER BY rowid"))
+                .unwrap();
+            let columns = q.column_count();
+            q.query_map([], |row| {
+                (0..columns).map(|column| row.get(column)).collect()
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("index.sqlite3");
+        let mut db = Database::open(&path).unwrap();
+        db.seed_fixture().unwrap();
+        db.save_draft(DraftInput {
+            version: 1,
+            conversation_id: "fixture-m-user".into(),
+            body: "Keep draft".into(),
+        })
+        .unwrap();
+        db.connection.execute("INSERT INTO attachments(id,message_id,kind,filename,state) VALUES('attachment','fixture-m-user-message','image','photo.jpg','failed')", []).unwrap();
+        for (id, operation, target, at, error) in [
+            ("old", "download", "attachment", 10, Some("download_failed")),
+            ("tie-a", "download", "attachment", 20, Some("interrupted")),
+            ("tie-z", "download", "attachment", 20, None),
+            (
+                "newer-read",
+                "read",
+                "attachment",
+                30,
+                Some("context_missing"),
+            ),
+            (
+                "other-target",
+                "download",
+                "other",
+                40,
+                Some("download_failed"),
+            ),
+        ] {
+            db.connection.execute("INSERT INTO operations(id,client_id,conversation_id,operation,target_id,state,error_code,created_at) VALUES(?1,?1,'fixture-m-user',?2,?3,'failed',?4,?5)", params![id,operation,target,error,at]).unwrap();
+        }
+        db.connection
+            .execute(
+                "UPDATE operations SET state='accepted' WHERE id='tie-z'",
+                [],
+            )
+            .unwrap();
+        db.connection
+            .execute_batch("DROP TABLE conversation_members; DROP TABLE zalo_aliases; DROP TABLE friend_actions; DROP INDEX download_history_latest; PRAGMA user_version=13;")
+            .unwrap();
+        let tables = [
+            "accounts",
+            "conversations",
+            "messages",
+            "attachments",
+            "operations",
+            "drafts",
+            "outbox",
+        ];
+        let before = tables.iter().map(|t| snapshot(&db, t)).collect::<Vec<_>>();
+        drop(db);
+        let db = Database::open(&path).unwrap();
+        assert_eq!(db.stored_version().unwrap(), SCHEMA_VERSION);
+        for (table, expected) in tables.iter().zip(&before) {
+            assert_eq!(&snapshot(&db, table), expected, "migration changed {table}");
+        }
+        // A successful/latest retry clears an older failure, including timestamp ties.
+        assert_eq!(
+            db.rich_view("fixture-m-user-message").unwrap().attachments[0].error_code,
+            None
+        );
+        for sql in [
+            "SELECT error_code FROM operations WHERE operation='download' AND target_id=?1 ORDER BY created_at DESC,id DESC LIMIT 1",
+            "SELECT (SELECT error_code FROM operations WHERE target_id=attachments.id AND operation='download' ORDER BY created_at DESC,id DESC LIMIT 1) FROM attachments WHERE id=?1",
+        ] {
+            let result: Option<String> = db
+                .connection
+                .query_row(sql, ["attachment"], |r| r.get(0))
+                .unwrap();
+            assert_eq!(result, None);
+            let mut q = db
+                .connection
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .unwrap();
+            let plan = q
+                .query_map(["attachment"], |r| r.get::<_, String>(3))
+                .unwrap()
+                .collect::<Result<Vec<_>, _>>()
+                .unwrap()
+                .join("\n");
+            assert!(
+                plan.contains("USING INDEX download_history_latest"),
+                "{plan}"
+            );
+            assert!(!plan.contains("SCAN operations"), "{plan}");
+            assert!(!plan.contains("TEMP B-TREE"), "{plan}");
+        }
+        assert_eq!(
+            db.connection
+                .query_row("SELECT count(*) FROM pragma_foreign_key_check", [], |r| r
+                    .get::<_, i64>(
+                    0
+                ))
+                .unwrap(),
+            0
+        );
+        drop(db);
+        let db = Database::open(&path).unwrap();
+        assert_eq!(snapshot(&db, "operations"), before[4]);
+        // Import connections require the current schema and continue accepting WAL.
+        assert!(Database::open_mobile_import(&path).is_ok());
+    }
+    #[test]
     fn migration_removes_only_flagged_demo_and_keeps_real_chats_with_similar_text() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("inbox.sqlite3");
@@ -421,7 +633,7 @@ mod tests {
         })
         .unwrap();
         db.connection
-            .execute_batch("DROP TABLE friend_requests; DROP TABLE friend_request_sync; DROP TABLE contact_staging; DROP TABLE contact_sync; DROP TABLE contacts; ALTER TABLE avatar_cache DROP COLUMN error_code; PRAGMA user_version=9")
+            .execute_batch("DROP TABLE conversation_members; DROP TABLE zalo_aliases; DROP TABLE friend_actions; DROP TABLE friend_requests; DROP TABLE friend_request_sync; DROP TABLE contact_staging; DROP TABLE contact_sync; DROP TABLE contacts; ALTER TABLE avatar_cache DROP COLUMN error_code; PRAGMA user_version=9")
             .unwrap();
         drop(db);
         let db = Database::open(&path).unwrap();

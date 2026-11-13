@@ -86,6 +86,7 @@ export function Avatar({
     messageId,
     senderKey,
     contactId,
+    lookupId,
 }: {
     name: string;
     platform?: "messenger" | "zalo";
@@ -94,13 +95,14 @@ export function Avatar({
     messageId?: string;
     senderKey?: string;
     contactId?: string;
+    lookupId?: string;
 }) {
     const {
         ref: avatarRef,
         fileId: avatarFile,
         onError: avatarError,
         hint: avatarHint,
-    } = useAvatar(conversationId, messageId, senderKey, true, contactId);
+    } = useAvatar(conversationId, messageId, senderKey, true, contactId, lookupId);
     const initials = name
         .split(" ")
         .filter(Boolean)

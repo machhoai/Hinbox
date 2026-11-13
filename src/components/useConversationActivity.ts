@@ -76,28 +76,6 @@ export function useConversationActivity({
       document.removeEventListener("visibilitychange", read);
     };
   }, [enabled, ready, conversationId, latest, onError]);
-  const pending = messages
-    .filter((m) =>
-      m.rich?.attachments.some(
-        (a) =>
-          (["image", "video", "audio", "sticker"].includes(a.kind) ||
-            (a.kind === "file" && /\.bin$/i.test(a.name))) &&
-          a.state === "pending",
-      ),
-    )
-    .map((m) => m.id)
-    .slice(-1000)
-    .join(",");
-  useEffect(() => {
-    if (!enabled || !ready || !pending) return;
-    let active = true;
-    void richApi.prepare(conversationId, pending.split(",")).catch((e) => {
-      if (active) onError(errorText(e));
-    });
-    return () => {
-      active = false;
-    };
-  }, [enabled, ready, pending, conversationId, onError]);
   const setTimeline = useCallback((node: HTMLDivElement | null) => {
     timeline.current = node;
   }, []);

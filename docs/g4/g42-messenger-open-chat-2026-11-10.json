@@ -1,0 +1,97 @@
+{
+  "date": "2026-11-10",
+  "scope": "Messenger open existing ordinary/E2EE chats and create local peer destinations from friends and incoming/outgoing invitations",
+  "nativeProfile": "isolated G4.2 profile; primary database not modified",
+  "schemaVersion": 13,
+  "source": {
+    "upstreamCommit": "a43d6ac3f831940a50a0810075756b7c9dd34831",
+    "auditedFiles": 50,
+    "readOnlyProbe": {
+      "ordinary": {
+        "candidates": 1,
+        "profileIDMatched": true,
+        "profileNameMatched": true,
+        "jidMatched": true
+      },
+      "encrypted": {
+        "candidates": 1,
+        "profileIDMatched": true,
+        "profileNameMatched": true,
+        "jidMatched": true
+      },
+      "unlistedInBootstrap": {
+        "candidates": 1,
+        "profileIDMatched": true,
+        "profileNameMatched": true,
+        "jidMatched": true
+      }
+    },
+    "ordinaryAddress": "positive Facebook peer ID",
+    "encryptedAddress": "positive Facebook peer ID followed by @msgr"
+  },
+  "resolution": {
+    "accountAndUserKindScoped": true,
+    "byDisplayName": false,
+    "existingPreference": ["E2EE", "ordinary"],
+    "newDestination": "local E2EE peer address",
+    "remoteThreadCreatedOnOpen": false,
+    "threadBumpOnOpen": false,
+    "historiesMerged": false,
+    "sendToNewRecipientVerified": false
+  },
+  "native": {
+    "liveSessionConnected": true,
+    "ipc": {
+      "ordinaryReused": true,
+      "encryptedReused": true,
+      "newLocalPeer": true,
+      "incomingPeer": true,
+      "outgoingPeer": true,
+      "repeatedOpenStable": true,
+      "newDestinations": 1,
+      "existingStateUnchanged": true,
+      "noMessagesOrOperationsCreated": true
+    },
+    "ui": {
+      "ordinary": true,
+      "encrypted": true,
+      "new": true,
+      "incoming": true,
+      "outgoing": true,
+      "offline": true,
+      "onlineNewDestination": true
+    }
+  },
+  "storage": {
+    "quickCheck": "ok",
+    "foreignKeyErrors": 0,
+    "outbox": 0
+  },
+  "checks": {
+    "pnpmCheck": "passed with 109 UI tests before additional retry test",
+    "finalContactsPaneTests": 10,
+    "finalTargetedTypescriptLint": "passed",
+    "rustLibraryPassed": 73,
+    "rustIgnoredByDefault": 5,
+    "recipientLiveProbe": "passed separately",
+    "goTestsBuild": "passed",
+    "g4Check": "passed",
+    "clippyWarningsDenied": "passed",
+    "nativeScreensReviewed": true
+  },
+  "ipcOpenPreserves": [
+    "conversation ID",
+    "draft",
+    "preview",
+    "updated_at",
+    "unread"
+  ],
+  "uiReadPolicy": "normal read policy applies after actual messages are displayed; IPC open does not mark read",
+  "remainingG42": [
+    "source completeness: Messenger 340 vs 417",
+    "Zalo incoming API 5 vs official 24",
+    "Zalo outgoing nonempty/error112",
+    "primary SQLite recovery"
+  ],
+  "fullG42Accepted": false
+}

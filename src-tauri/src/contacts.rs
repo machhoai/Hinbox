@@ -35,7 +35,7 @@ pub struct ContactView {
 #[serde(rename_all = "camelCase")]
 pub struct ContactPage {
     contacts: Vec<ContactView>,
-    total: i64,
+    pub(crate) total: i64,
     next: Option<i64>,
     last_success: Option<i64>,
     sync_state: String,
@@ -70,18 +70,7 @@ impl Database {
         ))
     }
     pub(crate) fn contact_account(&self, account: &str) -> Result<bool, CoreError> {
-        if uuid::Uuid::parse_str(account).is_err() {
-            return Err(CoreError::Invalid);
-        }
-        let valid: bool = self.connection.query_row(
-            "SELECT EXISTS(SELECT 1 FROM accounts WHERE id=?1 AND platform='zalo' AND fixture=0)",
-            [account],
-            |r| r.get(0),
-        )?;
-        if !valid {
-            return Err(CoreError::Invalid);
-        }
-        Ok(self.connection.query_row("SELECT EXISTS(SELECT 1 FROM session_references WHERE account_id=?1 AND vault_key='zalo-primary')",[account],|r|r.get(0))?)
+        Ok(self.directory_account(account)?.1)
     }
     pub fn contact_accounts(&self) -> Result<Vec<ContactAccount>, CoreError> {
         let mut q=self.connection.prepare("SELECT a.id,a.display_name,EXISTS(SELECT 1 FROM session_references s WHERE s.account_id=a.id AND s.vault_key=a.platform||'-primary'),a.platform FROM accounts a WHERE a.platform IN ('zalo','messenger') AND a.fixture=0 ORDER BY a.platform,a.display_name,a.id")?;
@@ -124,8 +113,8 @@ impl Database {
         tx.commit()?;
         Ok(())
     }
-    fn expire_contacts(&self, account: &str) -> Result<(), CoreError> {
-        self.connection.execute("UPDATE contact_sync SET state='failed',error_code='interrupted' WHERE account_id=?1 AND state IN ('queued','syncing') AND updated_at<?2",params![account,unix_seconds()-60])?;
+    pub(crate) fn expire_contacts(&self, account: &str) -> Result<(), CoreError> {
+        self.connection.execute("UPDATE contact_sync SET state='failed',error_code='interrupted' WHERE account_id=?1 AND state IN ('queued','syncing') AND updated_at<?2",params![account,unix_seconds()-120])?;
         Ok(())
     }
     pub fn interrupt_contacts(&self, account: &str) -> Result<(), CoreError> {
@@ -139,7 +128,8 @@ impl Database {
         let run: Option<String> = self
             .connection
             .query_row(
-                "SELECT request_id FROM contact_sync WHERE account_id=?1 AND state='queued'",
+                "SELECT request_id FROM contact_sync WHERE account_id=?1 AND state='queued'
+                 AND NOT EXISTS(SELECT 1 FROM friend_request_sync WHERE account_id=?1 AND state='syncing')",
                 [account],
                 |r| r.get(0),
             )
@@ -162,6 +152,7 @@ impl Database {
         done: bool,
         error: Option<&str>,
     ) -> Result<(), CoreError> {
+        let platform = self.directory_account(account)?.0;
         if uuid::Uuid::parse_str(request).is_err()
             || rows.len() > 200
             || page == 0
@@ -214,10 +205,14 @@ impl Database {
                 })?
                 .collect::<Result<Vec<_>, _>>()?
             };
-            tx.execute(
-                "UPDATE contacts SET present=0 WHERE account_id=?1",
-                [account],
-            )?;
+            // Messenger's source omits inaccessible profiles. Its completed
+            // fetch can add/update known friends but cannot prove removals.
+            if platform == Platform::Zalo {
+                tx.execute(
+                    "UPDATE contacts SET present=0 WHERE account_id=?1",
+                    [account],
+                )?;
+            }
             for (source, display, profile) in staged {
                 let search = format!("{display} {profile}").to_lowercase();
                 tx.execute("INSERT INTO contacts(id,account_id,source_id,display_name,profile_name,search_name,present)VALUES(?1,?2,?3,?4,?5,?6,1) ON CONFLICT(account_id,source_id) DO UPDATE SET display_name=excluded.display_name,profile_name=excluded.profile_name,search_name=excluded.search_name,present=1",params![uuid::Uuid::new_v4().to_string(),account,source,display,profile,search])?;
@@ -235,14 +230,35 @@ impl Database {
         query: &str,
         offset: i64,
     ) -> Result<ContactPage, CoreError> {
-        self.contact_account(account)?;
+        let platform = self.directory_account(account)?.0;
         if query.len() > 1024 || !(0..=100000).contains(&offset) {
             return Err(CoreError::Invalid);
         }
         self.expire_contacts(account)?;
         let query = query.trim().to_lowercase();
-        let total:i64=self.connection.query_row("SELECT count(*) FROM contacts WHERE account_id=?1 AND present=1 AND instr(search_name,?2)>0",params![account,query],|r|r.get(0))?;
-        let mut q=self.connection.prepare("SELECT id,display_name,profile_name FROM contacts WHERE account_id=?1 AND present=1 AND instr(search_name,?2)>0 ORDER BY display_name,id LIMIT 50 OFFSET ?3")?;
+        let total: i64 = self.connection.query_row(
+            "SELECT count(*) FROM contacts c LEFT JOIN zalo_aliases a USING(account_id,source_id)
+             LEFT JOIN conversation_members m ON m.account_id=c.account_id
+               AND m.source_id=c.source_id AND m.kind='user'
+               AND m.thread_id=CASE WHEN EXISTS(
+                   SELECT 1 FROM conversation_members encrypted WHERE encrypted.account_id=c.account_id
+                     AND encrypted.thread_id=c.source_id||'@msgr' AND encrypted.kind='user'
+                     AND encrypted.source_id=c.source_id AND encrypted.nickname IS NOT NULL
+               ) THEN c.source_id||'@msgr' ELSE c.source_id END
+             WHERE c.account_id=?1 AND c.present=1 AND (instr(c.search_name,?2)>0 OR instr(a.search_alias,?2)>0 OR instr(m.search_nickname,?2)>0)",
+            params![account, query], |row| row.get(0),
+        )?;
+        let mut q=self.connection.prepare("SELECT c.id,coalesce(a.alias,nullif(m.nickname,''),c.display_name) AS name,c.profile_name
+            FROM contacts c LEFT JOIN zalo_aliases a USING(account_id,source_id)
+             LEFT JOIN conversation_members m ON m.account_id=c.account_id
+               AND m.source_id=c.source_id AND m.kind='user'
+               AND m.thread_id=CASE WHEN EXISTS(
+                   SELECT 1 FROM conversation_members encrypted WHERE encrypted.account_id=c.account_id
+                     AND encrypted.thread_id=c.source_id||'@msgr' AND encrypted.kind='user'
+                     AND encrypted.source_id=c.source_id AND encrypted.nickname IS NOT NULL
+               ) THEN c.source_id||'@msgr' ELSE c.source_id END
+            WHERE c.account_id=?1 AND c.present=1 AND (instr(c.search_name,?2)>0 OR instr(a.search_alias,?2)>0 OR instr(m.search_nickname,?2)>0)
+            ORDER BY name,c.id LIMIT 50 OFFSET ?3")?;
         let contacts = q
             .query_map(params![account, query, offset], |r| {
                 let name: String = r.get(1)?;
@@ -251,7 +267,12 @@ impl Database {
                     id: r.get(0)?,
                     name: if name.is_empty() {
                         if profile.is_empty() {
-                            "Người dùng Zalo".into()
+                            if platform == Platform::Zalo {
+                                "Người dùng Zalo"
+                            } else {
+                                "Người dùng Messenger"
+                            }
+                            .into()
                         } else {
                             profile.clone()
                         }
@@ -295,10 +316,33 @@ impl Database {
              FROM contacts c JOIN friend_requests f ON f.contact_id=c.id
              WHERE c.id=?1 AND c.present=0 ORDER BY 3,4 LIMIT 1",
             [contact],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
-        let active = self.contact_account(&account)?;
+        self.open_peer(&account, source, name, profile)
+    }
+    pub(crate) fn open_peer(
+        &mut self,
+        account: &str,
+        source: String,
+        name: String,
+        profile: String,
+    ) -> Result<OpenContact, CoreError> {
+        let (platform, active) = self.directory_account(account)?;
+        // A Messenger peer is a positive Facebook int64, never a name, group
+        // key or opaque RestrictedUser ID. Transport addresses stay account-scoped.
+        if platform == Platform::Messenger
+            && (source.starts_with('0')
+                || !source.bytes().all(|b| b.is_ascii_digit())
+                || source.parse::<i64>().ok().is_none_or(|id| id <= 0))
+        {
+            return Err(CoreError::Invalid);
+        }
         let title = if name.is_empty() {
             if profile.is_empty() {
-                "Người dùng Zalo".into()
+                if platform == Platform::Zalo {
+                    "Người dùng Zalo"
+                } else {
+                    "Người dùng Messenger"
+                }
+                .into()
             } else {
                 profile
             }
@@ -306,8 +350,19 @@ impl Database {
             name
         };
         let tx = self.connection.transaction()?;
-        tx.execute("INSERT INTO conversations(id,account_id,source_id,kind,title,fixture)VALUES(?1,?2,?3,'user',?4,0) ON CONFLICT(account_id,source_id,kind)DO NOTHING",params![uuid::Uuid::new_v4().to_string(),account,source,title])?;
-        let conversation=tx.query_row("SELECT id,title,preview,updated_at,unread FROM conversations WHERE account_id=?1 AND source_id=?2 AND kind='user'",params![account,source],|r|Ok(Conversation{id:r.get(0)?,platform:Platform::Zalo,title:r.get(1)?,preview:r.get(2)?,preview_sender_name:None,preview_self_sent:None,updated_at:r.get(3)?,unread:r.get(4)?,kind:"user".into(),fixture:false}))?;
+        let target = if platform == Platform::Messenger {
+            let encrypted = format!("{source}@msgr");
+            // Reuse the encrypted destination first when both transports exist.
+            // Never merge histories or infer identity from a matching title.
+            tx.query_row("SELECT source_id FROM conversations WHERE account_id=?1 AND kind='user' AND fixture=0 AND source_id IN (?2,?3) ORDER BY CASE WHEN source_id=?3 THEN 0 ELSE 1 END LIMIT 1",
+                params![account,source,encrypted], |r|r.get::<_,String>(0)).optional()?.unwrap_or(encrypted)
+        } else {
+            source.clone()
+        };
+        // This creates only a local destination. Opening must not execute
+        // CreateThreadTask/CreateWhatsAppThreadTask, send, bump or mark read.
+        tx.execute("INSERT INTO conversations(id,account_id,source_id,kind,title,fixture)VALUES(?1,?2,?3,'user',?4,0) ON CONFLICT(account_id,source_id,kind)DO NOTHING",params![uuid::Uuid::new_v4().to_string(),account,target,title])?;
+        let conversation=tx.query_row("SELECT c.id,coalesce(a.alias,nullif(m.nickname,''),c.title),c.preview,c.updated_at,c.unread,c.title FROM conversations c LEFT JOIN zalo_aliases a USING(account_id,source_id) LEFT JOIN conversation_members m ON m.account_id=c.account_id AND m.thread_id=c.source_id AND m.source_id=?3 AND m.kind=c.kind WHERE c.account_id=?1 AND c.source_id=?2 AND c.kind='user' AND fixture=0",params![account,target,source],|r|Ok(Conversation{id:r.get(0)?,platform:platform.clone(),title:r.get(1)?,original_title:{let original:String=r.get(5)?;(original!=r.get::<_,String>(1)?).then_some(original)},preview:r.get(2)?,preview_sender_name:None,preview_self_sent:None,updated_at:r.get(3)?,unread:r.get(4)?,kind:"user".into(),fixture:false}))?;
         tx.commit()?;
         Ok(OpenContact {
             conversation,
@@ -369,7 +424,18 @@ pub fn refresh_contacts(
     state: tauri::State<'_, AppState>,
 ) -> Result<(), AppError> {
     check_version(version)?;
-    if state.live.status(&state.vault)?.phase != "connected" {
+    let platform = state
+        .db
+        .lock()
+        .map_err(|_| CoreError::Storage)?
+        .directory_account(&account_id)?
+        .0;
+    let connector = if platform == Platform::Zalo {
+        &state.live
+    } else {
+        &state.messenger
+    };
+    if connector.status(&state.vault)?.phase != "connected" {
         return Err(CoreError::Connector.into());
     }
     state
@@ -438,6 +504,149 @@ mod tests {
         let run = begin(db, account);
         db.ingest_contacts(account, &run, 1, &rows(ids), true, None)
             .unwrap();
+    }
+    #[test]
+    fn messenger_partial_coverage_preserves_cache_search_and_account_isolation() {
+        let (_temp, mut db, zalo) = setup();
+        let messenger = db
+            .provider_account("messenger", "200", "Messenger")
+            .unwrap();
+        sync(&mut db, &messenger, &(1..=60).collect::<Vec<_>>());
+        let old = db.contact_page(&messenger, "", 0).unwrap();
+        assert_eq!(old.total, 60);
+        assert_eq!(old.next, Some(50));
+        assert_eq!(
+            db.contact_page(&messenger, "", 50).unwrap().contacts.len(),
+            10
+        );
+        let run = begin(&db, &messenger);
+        let mut updated = rows(&[1]);
+        updated[0].display_name = "ĐẶNG ÁNH".into();
+        db.ingest_contacts(&messenger, &run, 1, &updated, true, None)
+            .unwrap();
+        assert_eq!(db.contact_page(&messenger, "", 0).unwrap().total, 60);
+        assert_eq!(db.contact_page(&messenger, "đặng", 0).unwrap().total, 1);
+        assert_eq!(db.contact_page(&zalo, "", 0).unwrap().total, 0);
+        let run = begin(&db, &messenger);
+        db.ingest_contacts(&messenger, &run, 1, &[], true, Some("request_failed"))
+            .unwrap();
+        let failed = db.contact_page(&messenger, "", 0).unwrap();
+        assert_eq!(failed.total, 60);
+        assert_eq!(failed.sync_state, "failed");
+        assert_eq!(
+            db.connection
+                .query_row("SELECT count(*) FROM conversations", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert_eq!(
+            db.connection
+                .query_row("SELECT count(*) FROM outbox", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+    #[test]
+    fn messenger_open_reuses_exact_transports_and_creates_only_local_peer_targets() {
+        let (_temp, mut db, _) = setup();
+        let account = db
+            .provider_account("messenger", "100", "Messenger")
+            .unwrap();
+        sync(&mut db, &account, &[1, 2, 3, 4, 5]);
+        let ids: Vec<String> = (1..=5)
+            .map(|peer| {
+                db.connection
+                    .query_row(
+                        "SELECT id FROM contacts WHERE account_id=?1 AND source_id=?2",
+                        params![account, peer.to_string()],
+                        |r| r.get(0),
+                    )
+                    .unwrap()
+            })
+            .collect();
+        for (id, source, kind) in [
+            ("ordinary", "1", "user"),
+            ("encrypted", "2@msgr", "user"),
+            ("group", "3@msgr", "group"),
+            ("both-open", "4", "user"),
+            ("both-encrypted", "4@msgr", "user"),
+            ("same-name", "999@msgr", "user"),
+        ] {
+            db.connection.execute("INSERT INTO conversations(id,account_id,source_id,kind,title,preview,updated_at,unread,fixture) VALUES(?1,?2,?3,?4,'Same name','Keep preview',123,4,0)",params![id,account,source,kind]).unwrap();
+        }
+        db.save_draft(crate::domain::DraftInput {
+            version: 1,
+            conversation_id: "encrypted".into(),
+            body: "Keep draft".into(),
+        })
+        .unwrap();
+        let other = db.provider_account("messenger", "200", "Other").unwrap();
+        db.connection.execute("INSERT INTO conversations(id,account_id,source_id,kind,title,fixture) VALUES('other',?1,'3@msgr','user','Same name',0)",[&other]).unwrap();
+        let before: i64 = db
+            .connection
+            .query_row("SELECT count(*) FROM conversations", [], |r| r.get(0))
+            .unwrap();
+        for (index, expected) in [(0, "ordinary"), (1, "encrypted"), (3, "both-encrypted")] {
+            let opened = db.open_contact(&ids[index]).unwrap();
+            assert_eq!(opened.conversation.id, expected);
+            assert_eq!(opened.conversation.platform, Platform::Messenger);
+            assert_eq!(
+                (opened.conversation.updated_at, opened.conversation.unread),
+                (123, 4)
+            );
+            assert_eq!(opened.conversation.preview, "Keep preview");
+            assert!(!opened.account_active);
+        }
+        let new = db.open_contact(&ids[2]).unwrap();
+        assert_ne!(new.conversation.id, "other");
+        assert_ne!(new.conversation.id, "group");
+        assert_eq!(new.conversation.kind, "user");
+        assert_eq!(
+            (new.conversation.updated_at, new.conversation.unread),
+            (0, 0)
+        );
+        assert!(new.conversation.preview.is_empty());
+        assert_eq!(
+            db.open_contact(&ids[2]).unwrap().conversation.id,
+            new.conversation.id
+        );
+        let source: String = db
+            .connection
+            .query_row(
+                "SELECT source_id FROM conversations WHERE id=?1",
+                [&new.conversation.id],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(source, "3@msgr");
+        assert_eq!(db.draft("encrypted").unwrap(), "Keep draft");
+        assert_eq!(
+            db.connection
+                .query_row("SELECT count(*) FROM conversations", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            before + 1
+        );
+        for table in ["messages", "outbox", "operations", "conversation_reads"] {
+            let count = db
+                .connection
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| {
+                    r.get::<_, i64>(0)
+                })
+                .unwrap();
+            assert_eq!(count, 0);
+        }
+        for invalid in ["9223372036854775808", "0", "01", "3@msgr", "opaque"] {
+            db.connection
+                .execute(
+                    "UPDATE contacts SET source_id=?2 WHERE id=?1",
+                    params![ids[4], invalid],
+                )
+                .unwrap();
+            assert!(db.open_contact(&ids[4]).is_err());
+        }
+        assert!(db.open_contact("unknown").is_err());
     }
     #[test]
     fn full_snapshot_deduplicates_and_reconciles_only_after_success() {
@@ -577,6 +786,28 @@ mod tests {
         );
     }
     #[test]
+    fn opening_a_zalo_peer_outside_contacts_is_local_and_idempotent() {
+        let (_temp, mut db, account) = setup();
+        let chat = db
+            .open_peer(&account, "123456".into(), "Lookup".into(), String::new())
+            .unwrap()
+            .conversation;
+        let same = db
+            .open_peer(&account, "123456".into(), "New title".into(), String::new())
+            .unwrap()
+            .conversation;
+        assert_eq!(same.id, chat.id);
+        assert_eq!(same.title, "Lookup");
+        assert_eq!(same.updated_at, 0);
+        for table in ["contacts", "messages", "outbox", "operations"] {
+            let count: i64 = db
+                .connection
+                .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(count, 0, "{table}");
+        }
+    }
+    #[test]
     fn invalid_or_out_of_order_pages_roll_back_and_stale_frames_do_not_cross_accounts() {
         let (_temp, mut db, account) = setup();
         sync(&mut db, &account, &[1]);
@@ -664,10 +895,13 @@ mod tests {
             body: "Giữ bản nháp".into(),
         })
         .unwrap();
-        db.connection.execute_batch("DROP TABLE friend_requests; DROP TABLE friend_request_sync; DROP TABLE contact_staging; DROP TABLE contact_sync; DROP TABLE contacts; PRAGMA user_version=11;").unwrap();
+        db.connection.execute_batch("DROP TABLE conversation_members; DROP TABLE zalo_aliases; DROP TABLE friend_actions; DROP TABLE friend_requests; DROP TABLE friend_request_sync; DROP TABLE contact_staging; DROP TABLE contact_sync; DROP TABLE contacts; PRAGMA user_version=11;").unwrap();
         drop(db);
         let db = Database::open(&temp.path().join("db.sqlite3")).unwrap();
-        assert_eq!(db.stored_version().unwrap(), 13);
+        assert_eq!(
+            db.stored_version().unwrap(),
+            crate::database::SCHEMA_VERSION
+        );
         assert_eq!(db.draft(&chat.id).unwrap(), "Giữ bản nháp");
         assert_eq!(
             db.connection

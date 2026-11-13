@@ -67,7 +67,7 @@ fn register_shortcut() -> windows::core::Result<()> {
         let path = SHGetKnownFolderPath(&FOLDERID_Programs, KF_FLAG_DEFAULT, None)?;
         let directory = path.to_string();
         CoTaskMemFree(Some(path.0.cast()));
-        let path = std::path::PathBuf::from(directory?).join("UnifiedInbox.lnk");
+        let path = std::path::PathBuf::from(directory?).join("Hinbox.lnk");
         let executable = std::env::current_exe().map_err(|_| {
             windows::core::Error::from_hresult(windows::core::HRESULT(0x80004005u32 as i32))
         })?;
@@ -80,7 +80,7 @@ fn register_shortcut() -> windows::core::Result<()> {
                 .to_string_lossy()
                 .as_ref(),
         ))?;
-        link.SetDescription(windows::core::w!("UnifiedInbox"))?;
+        link.SetDescription(windows::core::w!("Hinbox"))?;
         let properties: IPropertyStore = link.cast()?;
         properties.SetValue(&PKEY_AppUserModel_ID, &PROPVARIANT::from(APP_ID))?;
         properties.Commit()?;
@@ -96,7 +96,7 @@ fn register_identity() -> Result<(), CoreError> {
     let (key, _) = root
         .create_subkey(format!("Software\\Classes\\AppUserModelId\\{APP_ID}"))
         .map_err(|_| CoreError::Storage)?;
-    key.set_value("DisplayName", &"UnifiedInbox")
+    key.set_value("DisplayName", &"Hinbox")
         .map_err(|_| CoreError::Storage)?;
     let icon = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("icons/icon.ico");
     if cfg!(debug_assertions) && icon.is_file() {
@@ -185,10 +185,10 @@ pub fn start(
                     db.lock()
                         .ok()
                         .and_then(|db| db.notification_preview(&id).ok())
-                        .unwrap_or_else(|| ("UnifiedInbox".into(), "Bạn có tin nhắn mới.".into()))
+                        .unwrap_or_else(|| ("Hinbox".into(), "Bạn có tin nhắn mới.".into()))
                 } else {
                     (
-                        "UnifiedInbox".into(),
+                        "Hinbox".into(),
                         "Bạn có tin nhắn mới. Bấm để mở hội thoại.".into(),
                     )
                 };

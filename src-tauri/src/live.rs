@@ -1,6 +1,8 @@
 use crate::{
     database::{Database, LiveMessage},
     error::CoreError,
+    phone_lookup::PhoneLookupResult,
+    rich::OperationLane,
     vault::Vault,
 };
 use serde::{Deserialize, Serialize};
@@ -18,6 +20,27 @@ use tokio::{
 };
 const KEY: &str = "zalo-primary";
 const MAX_FRAME: u64 = 8 * 1024 * 1024;
+
+struct DownloadSlot {
+    id: String,
+    started: tokio::time::Instant,
+    converting: bool,
+    timed_out: bool,
+}
+
+impl DownloadSlot {
+    fn new(command: &Value) -> Result<Self, CoreError> {
+        Ok(Self {
+            id: command["id"]
+                .as_str()
+                .ok_or(CoreError::Protocol)?
+                .to_owned(),
+            started: tokio::time::Instant::now(),
+            converting: false,
+            timed_out: false,
+        })
+    }
+}
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionView {
@@ -58,9 +81,17 @@ impl Default for ConnectionView {
     }
 }
 struct Handle {
-    commands: tokio::sync::mpsc::Sender<Value>,
+    commands: tokio::sync::mpsc::Sender<WorkerCommand>,
     stop: oneshot::Sender<()>,
     task: tokio::task::JoinHandle<()>,
+}
+enum WorkerCommand {
+    Frame(Value),
+    PhoneLookup {
+        account: String,
+        phone: String,
+        reply: oneshot::Sender<PhoneLookupResult>,
+    },
 }
 #[derive(Clone)]
 pub struct LiveManager {
@@ -89,8 +120,45 @@ impl LiveManager {
             .ok_or(CoreError::Connector)?;
         handle
             .commands
-            .try_send(value)
+            .try_send(WorkerCommand::Frame(value))
             .map_err(|_| CoreError::Connector)
+    }
+    pub(crate) async fn lookup_phone(&self, account: String, phone: String) -> PhoneLookupResult {
+        use PhoneLookupResult::*;
+        let (reply, response) = oneshot::channel();
+        {
+            let control = self.control.lock().await;
+            let phase = self
+                .view
+                .lock()
+                .map(|view| view.phase.clone())
+                .unwrap_or_default();
+            if matches!(phase.as_str(), "auth_required" | "expired") {
+                return SessionExpired;
+            }
+            let Some(handle) = control
+                .as_ref()
+                .filter(|h| !h.task.is_finished() && phase == "connected")
+            else {
+                return Offline;
+            };
+            if handle
+                .commands
+                .try_send(WorkerCommand::PhoneLookup {
+                    account,
+                    phone,
+                    reply,
+                })
+                .is_err()
+            {
+                return Busy;
+            }
+        }
+        match timeout(Duration::from_secs(15), response).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Offline,
+            Err(_) => Timeout,
+        }
     }
     pub fn new(platform: &'static str) -> Self {
         let key = if platform == "messenger" {
@@ -178,8 +246,9 @@ impl LiveManager {
             return Ok(view.clone());
         }
         let (revision, session) = saved.unwrap_or((0, Value::Null));
+        let path = crate::storage_paths::canonical(path).map_err(|_| CoreError::Connector)?;
         let mut cmd = tokio::process::Command::new("node");
-        cmd.arg(path)
+        cmd.arg(&path)
             .current_dir(
                 path.parent()
                     .and_then(Path::parent)
@@ -195,13 +264,13 @@ impl LiveManager {
         let mut child = cmd.spawn().map_err(|_| CoreError::Connector)?;
         let mut input = child.stdin.take().ok_or(CoreError::Connector)?;
         let output = child.stdout.take().ok_or(CoreError::Connector)?;
-        if write(
-            &mut input,
-            json!({"version":2,"kind":"start","revision":revision,"session":session}),
-        )
-        .await
-        .is_err()
-        {
+        let mut start = json!({"version":2,"kind":"start","revision":revision,"session":session});
+        start["conversationMemberUpdates"] = json!(true);
+        if self.key == KEY {
+            start["friendDirectoryEvents"] = json!(true);
+            start["zaloAliasSnapshots"] = json!(true);
+        }
+        if write(&mut input, start).await.is_err() {
             let _ = child.kill().await;
             return Err(CoreError::Connector);
         }
@@ -217,7 +286,7 @@ impl LiveManager {
         let state = self.view.clone();
         let key = self.key;
         let (stop, mut rx) = oneshot::channel();
-        let (commands, mut command_rx) = tokio::sync::mpsc::channel::<Value>(8);
+        let (commands, mut command_rx) = tokio::sync::mpsc::channel::<WorkerCommand>(8);
         let task = tokio::spawn(async move {
             let (frames_tx, mut frames_rx) = tokio::sync::mpsc::channel(8);
             let reader_task = tokio::spawn(async move {
@@ -234,12 +303,39 @@ impl LiveManager {
                 }
             });
             let mut account = None;
+            let mut directory_refresh: Option<bool> = None;
+            let mut phone_lookup: Option<(String, oneshot::Sender<PhoneLookupResult>)> = None;
             let mut tick = tokio::time::interval(Duration::from_millis(500));
             let mut inflight: Option<(String, tokio::time::Instant, bool)> = None;
+            // Two automatic downloads let the next visible image advance while
+            // a slow one is in flight. Reserve a separate slot for manual requests.
+            let mut downloads: [Option<DownloadSlot>; 3] = [None, None, None];
+            let mut conversions = tokio::task::JoinSet::new();
             let outcome:Result<(),CoreError>=async{
     loop{
      tokio::select!{
-      Some(command)=command_rx.recv()=>{if matches!(command.get("kind").and_then(|v|v.as_str()),Some("history"|"restore_history"|"sync_history")){state.lock().map_err(|_|CoreError::Storage)?.history_state="loading".into();}write(&mut input,command).await?;}
+      Some(command)=command_rx.recv()=>match command {
+        WorkerCommand::Frame(command)=>{
+            if matches!(command.get("kind").and_then(|v|v.as_str()),Some("history"|"restore_history"|"sync_history")){
+                state.lock().map_err(|_|CoreError::Storage)?.history_state="loading".into();
+            }
+            write(&mut input,command).await?;
+        }
+        WorkerCommand::PhoneLookup {account: requested, phone, reply}=>{
+            if reply.is_closed() {continue;}
+            if key != KEY || account.as_deref() != Some(requested.as_str()) {
+                let _=reply.send(PhoneLookupResult::Unavailable);
+            } else if state.lock().map_err(|_|CoreError::Storage)?.phase!="connected" {
+                let _=reply.send(PhoneLookupResult::Offline);
+            } else if phone_lookup.as_ref().is_some_and(|(_, pending)| !pending.is_closed()) {
+                let _=reply.send(PhoneLookupResult::Busy);
+            } else {
+                let id=uuid::Uuid::new_v4().to_string();
+                write(&mut input,json!({"version":2,"kind":"phone_lookup","requestId":id,"phone":phone})).await?;
+                phone_lookup=Some((id,reply));
+            }
+        }
+      },
       _=tick.tick()=>{
        if let Some(account_id)=account.as_deref() {
         if let Some((id,started,g3))=&inflight {
@@ -253,12 +349,19 @@ impl LiveManager {
         }
         let ready={let view=state.lock().map_err(|_|CoreError::Storage)?;view.phase=="connected" && (view.history_state!="loading" || view.history_background)};
         if state.lock().map_err(|_|CoreError::Storage)?.phase=="connected" {
+            if key==KEY {
+                let action=db.lock().map_err(|_|CoreError::Storage)?.claim_friend_action(account_id)?;
+                if let Some(command)=action {write(&mut input,command).await?;}
+            }
+            if let Some(refresh_contacts)=directory_refresh
+                && db.lock().map_err(|_|CoreError::Storage)?.queue_zalo_directory_refresh(account_id,refresh_contacts)?
+            {
+                directory_refresh=None;
+            }
             let avatar=db.lock().map_err(|_|CoreError::Storage)?.claim_avatar(account_id)?;
             if let Some(command)=avatar {write(&mut input,command).await?;}
-            if key=="zalo-primary" {
-                let contacts=db.lock().map_err(|_|CoreError::Storage)?.claim_contacts(account_id)?;
-                if let Some(command)=contacts {write(&mut input,command).await?;}
-            }
+            let contacts=db.lock().map_err(|_|CoreError::Storage)?.claim_contacts(account_id)?;
+            if let Some(command)=contacts {write(&mut input,command).await?;}
             let requests=db.lock().map_err(|_|CoreError::Storage)?.claim_friend_requests(account_id)?;
             if let Some(command)=requests {write(&mut input,command).await?;}
         }
@@ -268,18 +371,90 @@ impl LiveManager {
           inflight=Some((item.id.clone(),tokio::time::Instant::now(),false));
           write(&mut input,json!({"version":2,"kind":"send_text","id":item.id,"threadId":item.thread,"threadKind":item.kind,"body":item.body})).await?;
          } else {
-          let command=db.lock().map_err(|_|CoreError::Storage)?.claim_operation(account_id,&*vault.lock().map_err(|_|CoreError::Vault)?)?;
+          let command=db.lock().map_err(|_|CoreError::Storage)?.claim_operation(account_id,&*vault.lock().map_err(|_|CoreError::Vault)?,OperationLane::Mutation)?;
           if let Some(command)=command {
             let id=command["id"].as_str().ok_or(CoreError::Protocol)?.to_string();
             inflight=Some((id,tokio::time::Instant::now(),true));write(&mut input,command).await?;
           }
          }
         }
+        for slot in downloads.iter_mut().flatten() {
+            if !slot.converting && !slot.timed_out && slot.started.elapsed() > Duration::from_secs(150) {
+                db.lock().map_err(|_| CoreError::Storage)?.settle_operation(account_id,&slot.id,"failed",None,Some("interrupted"))?;
+                slot.timed_out = true;
+                // Keep the slot until the worker acknowledges termination.
+                write(&mut input,json!({"version":2,"kind":"cancel_operation","operationId":slot.id})).await?;
+            }
+        }
+        if ready {
+            for (index, slot) in downloads.iter_mut().enumerate() {
+                if slot.is_some() { continue; }
+                let command = {
+                    let mut db = db.lock().map_err(|_| CoreError::Storage)?;
+                    let visible_id = if index != 0 {
+                        let Some(id) = db.queue_visible_download(account_id)? else { continue; };
+                        Some(id)
+                    } else {
+                        None
+                    };
+                    let lane = visible_id.as_deref().map_or(OperationLane::Download, OperationLane::VisibleDownload);
+                    let vault = vault.lock().map_err(|_| CoreError::Vault)?;
+                    db.claim_operation(account_id, &vault, lane)?
+                };
+                if let Some(command) = command {
+                    *slot = Some(DownloadSlot::new(&command)?);
+                    write(&mut input, command).await?;
+                }
+            }
+        }
        }
       }
       _=&mut rx=>{let _=write(&mut input,json!({"version":2,"kind":"stop"})).await;return Ok(());}
-      next=frames_rx.recv()=>{
-       let frame=next.ok_or(CoreError::Connector)??;
+      next=next_frame(&mut frames_rx,&mut conversions)=>{
+       let (frame, converted)=next?;
+       if let Frame::FriendDirectoryChanged { refresh_contacts, .. }=frame {
+           if key!=KEY || account.is_none() {return Err(CoreError::Protocol);}
+           directory_refresh=Some(directory_refresh.unwrap_or(false)||refresh_contacts);
+           continue;
+       }
+       if let Frame::PhoneLookupResult { request_id, result, .. }=frame {
+           if key!=KEY || uuid::Uuid::parse_str(&request_id).is_err() {return Err(CoreError::Protocol);}
+           if phone_lookup.as_ref().is_some_and(|(id,_)| *id==request_id)
+               && let Some((_,reply))=phone_lookup.take()
+           {
+               let result=if result.validate().is_ok() {result} else {PhoneLookupResult::Unavailable};
+               let _=reply.send(result);
+           }
+           continue;
+       }
+       let account_changed=matches!(&frame, Frame::Account { .. });
+       let disconnected=matches!(&frame, Frame::Status { phase, .. } if phase!="connected");
+       if account_changed || disconnected {
+           phone_lookup=None;
+           if account_changed {directory_refresh=None;}
+           if key==KEY && let Some(account_id)=account.as_deref() {
+               db.lock().map_err(|_|CoreError::Storage)?.interrupt_friend_actions(account_id)?;
+           }
+       }
+       let friend_action_result=matches!(&frame, Frame::FriendActionResult { .. });
+       let download_id = match &frame {
+           Frame::G3Result { operation_id, .. } => Some(operation_id.clone()),
+           _ => None,
+       };
+       if !converted
+           && let Frame::G3Result { id, operation_id, state, .. } = &frame
+           && state == "accepted"
+           && let Some(slot) = downloads.iter_mut().flatten().find(|slot| &slot.id == operation_id)
+       {
+           if slot.converting || uuid::Uuid::parse_str(id).is_err() { return Err(CoreError::Protocol); }
+           let account_id = account.as_deref().ok_or(CoreError::Protocol)?;
+           let path = db.lock().map_err(|_| CoreError::Storage)?.download_image_path(account_id, &slot.id)?;
+           if let Some(path) = path {
+               slot.converting = true;
+               conversions.spawn_blocking(move || normalize_download(frame, &path));
+               continue;
+           }
+       }
        #[cfg(debug_assertions)]
        let frame_kind=match &frame {Frame::RichMessages{..}=>"rich_messages",Frame::Patches{..}=>"patches",Frame::G3Result{..}=>"g3_result",_=>"base"};
        let applied=apply_frame(frame,&mut input,&db,&vault,&state,&mut account,key).await;
@@ -289,6 +464,14 @@ impl LiveManager {
          let _=std::fs::write(path,serde_json::json!({"connector":key,"frame":frame_kind,"category":format!("{error:?}")}).to_string());
        }
        applied?;
+       if friend_action_result {
+           directory_refresh=Some(true);
+       }
+       if let Some(id) = download_id {
+           for slot in &mut downloads {
+               if slot.as_ref().is_some_and(|slot| slot.id == id) { *slot = None; }
+           }
+       }
       }
      }
     }
@@ -313,6 +496,7 @@ impl LiveManager {
                 let _ = db.interrupt_operations(account);
                 let _ = db.interrupt_contacts(account);
                 let _ = db.interrupt_friend_requests(account);
+                let _ = db.interrupt_friend_actions(account);
             }
             if let Ok(mut view) = state.lock() {
                 view.qr = None;
@@ -472,6 +656,40 @@ pub fn supervise(
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Frame {
+    ZaloMemberSnapshot {
+        version: u8,
+        id: String,
+        snapshot: crate::aliases::ZaloMemberSnapshot,
+    },
+    ConversationMemberUpdates {
+        version: u8,
+        id: String,
+        members: Vec<crate::aliases::MemberUpdate>,
+    },
+    ZaloAliases {
+        version: u8,
+        id: String,
+        aliases: Vec<crate::aliases::ZaloAlias>,
+    },
+    FriendActionResult {
+        version: u8,
+        id: String,
+        #[serde(rename = "actionId")]
+        action_id: String,
+        outcome: crate::friend_actions::FriendOutcome,
+        flags: Option<crate::friend_actions::RelationshipFlags>,
+    },
+    FriendDirectoryChanged {
+        version: u8,
+        #[serde(rename = "refreshContacts")]
+        refresh_contacts: bool,
+    },
+    PhoneLookupResult {
+        version: u8,
+        #[serde(rename = "requestId")]
+        request_id: String,
+        result: PhoneLookupResult,
+    },
     FriendRequestsResult {
         version: u8,
         id: String,
@@ -586,7 +804,13 @@ enum Frame {
 impl Frame {
     fn version(&self) -> u8 {
         match self {
-            Self::ContactsPage { version, .. }
+            Self::ZaloMemberSnapshot { version, .. }
+            | Self::ConversationMemberUpdates { version, .. }
+            | Self::ZaloAliases { version, .. }
+            | Self::FriendActionResult { version, .. }
+            | Self::FriendDirectoryChanged { version, .. }
+            | Self::PhoneLookupResult { version, .. }
+            | Self::ContactsPage { version, .. }
             | Self::FriendRequestsResult { version, .. }
             | Self::AvatarResult { version, .. }
             | Self::AvatarChanged { version, .. }
@@ -626,7 +850,7 @@ async fn read(reader: &mut BufReader<ChildStdout>) -> Result<Frame, CoreError> {
     if size == 0 || size as u64 > MAX_FRAME || bytes.last() != Some(&b'\n') {
         return Err(CoreError::Protocol);
     }
-    let frame: Frame = serde_json::from_slice(&bytes).map_err(|error| {
+    let frame: Frame = serde_json::from_slice(&bytes).map_err(|_error| {
         #[cfg(debug_assertions)]
         {
             fn shape(value:&serde_json::Value)->serde_json::Value {
@@ -634,7 +858,7 @@ async fn read(reader: &mut BufReader<ChildStdout>) -> Result<Frame, CoreError> {
                 match value {Value::Object(map)=>Value::Object(map.iter().map(|(k,v)|(k.clone(),shape(v))).collect()),Value::Array(a)=>json!({"arrayLength":a.len(),"first":a.first().map(shape)}),Value::String(s)=>json!({"stringBytes":s.len()}),Value::Null=>Value::Null,Value::Bool(_)=>json!("boolean"),Value::Number(_)=>json!("number")}
             }
             if let Ok(value)=serde_json::from_slice::<serde_json::Value>(&bytes){
-                let report=serde_json::json!({"line":error.line(),"column":error.column(),"class":format!("{:?}",error.classify()),"shape":shape(&value)});
+                let report=serde_json::json!({"line":_error.line(),"column":_error.column(),"class":format!("{:?}",_error.classify()),"shape":shape(&value)});
                 let path=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.g2/protocol-rejected-shape.json");
                 let _=std::fs::write(path,report.to_string());
             }
@@ -646,6 +870,37 @@ async fn read(reader: &mut BufReader<ChildStdout>) -> Result<Frame, CoreError> {
     }
     Ok(frame)
 }
+async fn next_frame(
+    frames: &mut tokio::sync::mpsc::Receiver<Result<Frame, CoreError>>,
+    conversions: &mut tokio::task::JoinSet<Frame>,
+) -> Result<(Frame, bool), CoreError> {
+    tokio::select! {
+        incoming = frames.recv() => Ok((incoming.ok_or(CoreError::Connector)??, false)),
+        converted = conversions.join_next(), if !conversions.is_empty() => {
+            Ok((converted.ok_or(CoreError::Connector)?.map_err(|_| CoreError::Storage)?, true))
+        }
+    }
+}
+
+fn normalize_download(mut frame: Frame, path: &Path) -> Frame {
+    if let Frame::G3Result {
+        state, error_code, ..
+    } = &mut frame
+        && let Err(error) = crate::image_decode::normalize_file(path)
+    {
+        *state = "failed".into();
+        *error_code = Some(
+            if matches!(error, CoreError::DiskFull) {
+                "disk_full"
+            } else {
+                "invalid_media"
+            }
+            .into(),
+        );
+    }
+    frame
+}
+
 async fn apply_frame(
     frame: Frame,
     input: &mut ChildStdin,
@@ -657,6 +912,10 @@ async fn apply_frame(
 ) -> Result<(), CoreError> {
     match &frame {
         Frame::ContactsPage { id, .. }
+        | Frame::ZaloMemberSnapshot { id, .. }
+        | Frame::ConversationMemberUpdates { id, .. }
+        | Frame::ZaloAliases { id, .. }
+        | Frame::FriendActionResult { id, .. }
         | Frame::FriendRequestsResult { id, .. }
         | Frame::Receipts { id, .. }
         | Frame::RichMessages { id, .. }
@@ -673,6 +932,65 @@ async fn apply_frame(
         _ => {}
     }
     let ack = match frame {
+        Frame::ZaloMemberSnapshot { id, snapshot, .. } => {
+            if key != KEY {
+                return Err(CoreError::Protocol);
+            }
+            db.lock()
+                .map_err(|_| CoreError::Storage)?
+                .ingest_zalo_member_snapshot(
+                    account.as_deref().ok_or(CoreError::Protocol)?,
+                    &snapshot,
+                )?;
+            Some(id)
+        }
+        Frame::ConversationMemberUpdates { id, members, .. } => {
+            let platform = if key == KEY {
+                crate::domain::Platform::Zalo
+            } else {
+                crate::domain::Platform::Messenger
+            };
+            db.lock()
+                .map_err(|_| CoreError::Storage)?
+                .ingest_member_updates(
+                    account.as_deref().ok_or(CoreError::Protocol)?,
+                    platform,
+                    &members,
+                )?;
+            Some(id)
+        }
+        Frame::ZaloAliases { id, aliases, .. } => {
+            if key != KEY {
+                return Err(CoreError::Protocol);
+            }
+            db.lock()
+                .map_err(|_| CoreError::Storage)?
+                .replace_zalo_aliases(account.as_deref().ok_or(CoreError::Protocol)?, &aliases)?;
+            Some(id)
+        }
+        Frame::FriendActionResult {
+            id,
+            action_id,
+            outcome,
+            flags,
+            ..
+        } => {
+            if key != KEY || uuid::Uuid::parse_str(&action_id).is_err() {
+                return Err(CoreError::Protocol);
+            }
+            db.lock()
+                .map_err(|_| CoreError::Storage)?
+                .settle_friend_action(
+                    account.as_deref().ok_or(CoreError::Protocol)?,
+                    &action_id,
+                    outcome,
+                    flags,
+                )?;
+            Some(id)
+        }
+        Frame::PhoneLookupResult { .. } | Frame::FriendDirectoryChanged { .. } => {
+            return Err(CoreError::Protocol);
+        }
         Frame::FriendRequestsResult {
             id,
             request_id,
@@ -702,7 +1020,7 @@ async fn apply_frame(
             error_code,
             ..
         } => {
-            if key != "zalo-primary" {
+            if !["zalo-primary", "messenger-primary"].contains(&key) {
                 return Err(CoreError::Protocol);
             }
             db.lock().map_err(|_| CoreError::Storage)?.ingest_contacts(
@@ -767,24 +1085,41 @@ async fn apply_frame(
                 diagnostic("rich_validation");
             }
             crate::rich::RichMessage::validate_batch(&messages)?;
-            let account = account.as_deref().ok_or(CoreError::Protocol)?;
-            let bases = messages
-                .iter()
-                .map(|m| m.message.clone())
-                .collect::<Vec<_>>();
-            let mut db = db.lock().map_err(|_| CoreError::Storage)?;
-            let added = db.ingest_live(account, &id, &bases).inspect_err(|_| {
-                #[cfg(debug_assertions)]
-                diagnostic("base");
-            })?;
-            db.ingest_rich_metadata(
-                account,
-                &messages,
-                &mut *vault.lock().map_err(|_| CoreError::Vault)?,
-            )
+            let account = account.as_deref().ok_or(CoreError::Protocol)?.to_owned();
+            let db = db.clone();
+            let vault = vault.clone();
+            let batch_id = id.clone();
+            let added = tokio::task::spawn_blocking(move || {
+                let bases = messages
+                    .iter()
+                    .map(|m| m.message.clone())
+                    .collect::<Vec<_>>();
+                let (added, prepared) = {
+                    let mut db = db.lock().map_err(|_| CoreError::Storage)?;
+                    let added = db.ingest_live(&account, &batch_id, &bases)?;
+                    (added, db.prepare_rich_metadata(&account, &messages)?)
+                };
+                // Encryption, fsync and checkpoint replacement run without the SQLite mutex.
+                {
+                    let mut vault = vault.lock().map_err(|_| CoreError::Vault)?;
+                    for (row, plan) in messages.iter().zip(&prepared) {
+                        plan.checkpoint(row, &mut vault)?;
+                    }
+                }
+                db.lock()
+                    .map_err(|_| CoreError::Storage)?
+                    .apply_rich_metadata(&account, &messages, &prepared)?;
+                Ok::<_, CoreError>(added)
+            })
+            .await
+            .map_err(|_| CoreError::Storage)?
             .inspect_err(|_| {
                 #[cfg(debug_assertions)]
-                diagnostic("metadata");
+                let _ = std::fs::write(
+                    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../.g2/history-frame-rejected.json"),
+                    json!({"stage":"ingest"}).to_string(),
+                );
             })?;
             state.lock().map_err(|_| CoreError::Storage)?.received += added;
             Some(id)
@@ -804,31 +1139,6 @@ async fn apply_frame(
             ..
         } => {
             let account = account.as_deref().ok_or(CoreError::Protocol)?;
-            let path = if result == "accepted" {
-                db.lock()
-                    .map_err(|_| CoreError::Storage)?
-                    .download_image_path(account, &operation_id)?
-            } else {
-                None
-            };
-            let mut result = result;
-            let mut error_code = error_code;
-            if let Some(path) = path {
-                let converted =
-                    tokio::task::spawn_blocking(move || crate::image_decode::normalize_file(&path))
-                        .await;
-                if !matches!(converted, Ok(Ok(()))) {
-                    result = "failed".into();
-                    error_code = Some(
-                        if matches!(converted, Ok(Err(CoreError::DiskFull))) {
-                            "disk_full"
-                        } else {
-                            "invalid_media"
-                        }
-                        .into(),
-                    );
-                }
-            }
             db.lock()
                 .map_err(|_| CoreError::Storage)?
                 .settle_operation(
@@ -955,10 +1265,16 @@ async fn apply_frame(
             payload,
             ..
         } => {
-            vault
-                .lock()
-                .map_err(|_| CoreError::Vault)?
-                .checkpoint(key, revision, payload)?;
+            let vault = vault.clone();
+            let key = key.to_owned();
+            tokio::task::spawn_blocking(move || {
+                vault
+                    .lock()
+                    .map_err(|_| CoreError::Vault)?
+                    .checkpoint(&key, revision, payload)
+            })
+            .await
+            .map_err(|_| CoreError::Vault)??;
             let mut view = state.lock().map_err(|_| CoreError::Storage)?;
             view.qr = None;
             view.has_session = true;
@@ -1048,6 +1364,316 @@ mod tests {
 #[cfg(all(test, windows))]
 mod actor_tests {
     use super::*;
+    #[tokio::test]
+    async fn phone_lookup_is_account_scoped_and_ignores_an_unmatched_reply() {
+        let temp = tempfile::tempdir().unwrap();
+        let db = Arc::new(Mutex::new(
+            Database::open(&temp.path().join("db.sqlite3")).unwrap(),
+        ));
+        let vault = Arc::new(Mutex::new(
+            Vault::new(temp.path().join("sessions")).unwrap(),
+        ));
+        let manager = LiveManager::new("zalo");
+        let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/g2/fixture-worker.mjs");
+        manager
+            .start(&script, db.clone(), vault.clone())
+            .await
+            .unwrap();
+        connected(&manager, &vault).await;
+        let account: String = db
+            .lock()
+            .unwrap()
+            .connection
+            .query_row(
+                "SELECT account_id FROM session_references WHERE vault_key='zalo-primary'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let phone = "84912345678".to_owned();
+        assert!(matches!(
+            manager
+                .lookup_phone(uuid::Uuid::new_v4().to_string(), phone.clone())
+                .await,
+            PhoneLookupResult::Unavailable
+        ));
+        let (first, second) = tokio::join!(
+            manager.lookup_phone(account.clone(), phone.clone()),
+            manager.lookup_phone(account, phone),
+        );
+        assert!(matches!(first, PhoneLookupResult::Found { source_id, .. } if source_id == "123"));
+        assert!(matches!(second, PhoneLookupResult::Busy));
+        manager.stop(false, &vault).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn rich_checkpoint_wait_releases_database_and_ack_follows_persistence() {
+        let temp = tempfile::tempdir().unwrap();
+        let database = Database::open(&temp.path().join("db.sqlite3")).unwrap();
+        let account = database
+            .provider_account("messenger", "self", "Synthetic")
+            .unwrap();
+        let db = Arc::new(Mutex::new(database));
+        let vault = Arc::new(Mutex::new(
+            Vault::new(temp.path().join("sessions")).unwrap(),
+        ));
+        let state = Arc::new(Mutex::new(ConnectionView::default()));
+        let batch = uuid::Uuid::new_v4().to_string();
+        let frame = serde_json::from_value(json!({
+            "version":2,"kind":"rich_messages","id":batch,
+            "messages":[{
+                "message":{"threadId":"123","sourceId":"bootstrap","kind":"user","title":"Synthetic","body":"Synthetic","contentType":"image","sourceTime":200,"selfSent":false,"historical":true},
+                "context":{"sender":"1"},
+                "attachments":[{"sourceKey":"image","kind":"image","name":"image.png","mime":"image/png","size":100,"descriptor":{"type":"fixture"}}],
+                "replySource":null
+            }]
+        })).unwrap();
+        let mut command = tokio::process::Command::new("node");
+        command
+            .args(["-e", "process.stdin.pipe(process.stdout)"])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .creation_flags(0x08000000)
+            .kill_on_drop(true);
+        let mut child = command.spawn().unwrap();
+        let mut input = child.stdin.take().unwrap();
+        let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
+        let (locked_send, locked_receive) = std::sync::mpsc::channel();
+        let (release_send, release_receive) = std::sync::mpsc::channel();
+        let busy_vault = vault.clone();
+        let blocker = std::thread::spawn(move || {
+            let _guard = busy_vault.lock().unwrap();
+            locked_send.send(()).unwrap();
+            release_receive.recv().unwrap();
+        });
+        locked_receive.recv().unwrap();
+        let task_db = db.clone();
+        let task_vault = vault.clone();
+        let task = tokio::spawn(async move {
+            apply_frame(
+                frame,
+                &mut input,
+                &task_db,
+                &task_vault,
+                &state,
+                &mut Some(account),
+                "messenger-primary",
+            )
+            .await
+        });
+        let database_available = timeout(Duration::from_secs(2), async {
+            loop {
+                let inserted = db.try_lock().ok().is_some_and(|db| {
+                    let found: bool = db
+                        .connection
+                        .query_row(
+                            "SELECT EXISTS(SELECT 1 FROM messages WHERE source_id='bootstrap')",
+                            [],
+                            |r| r.get(0),
+                        )
+                        .unwrap();
+                    if found {
+                        db.connection
+                            .execute(
+                                "INSERT INTO app_settings VALUES('foreground-write','ok')",
+                                [],
+                            )
+                            .unwrap();
+                    }
+                    found
+                });
+                if inserted {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .is_ok();
+        let early_ack = timeout(Duration::from_millis(20), output.next_line())
+            .await
+            .is_ok();
+        release_send.send(()).unwrap();
+        blocker.join().unwrap();
+        task.await.unwrap().unwrap();
+        assert!(database_available, "checkpoint wait held the SQLite mutex");
+        assert!(!early_ack, "ack preceded the durable checkpoint");
+        let ack: Value = serde_json::from_str(
+            &timeout(Duration::from_secs(2), output.next_line())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(ack["id"], batch);
+        let key: String = db
+            .lock()
+            .unwrap()
+            .connection
+            .query_row(
+                "SELECT private_key FROM attachments WHERE source_key='image'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            vault.lock().unwrap().restore(&key).unwrap().unwrap().1["type"],
+            "fixture"
+        );
+        child.kill().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn stalled_visible_download_keeps_manual_download_and_message_lanes_available() {
+        for platform in ["zalo", "messenger"] {
+            let temp = tempfile::tempdir().unwrap();
+            let db = Arc::new(Mutex::new(
+                Database::open(&temp.path().join("db.sqlite3")).unwrap(),
+            ));
+            let vault = Arc::new(Mutex::new(
+                Vault::new(temp.path().join("sessions")).unwrap(),
+            ));
+            let manager = LiveManager::new(platform);
+            let script =
+                Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/g2/fixture-worker.mjs");
+            manager
+                .start(&script, db.clone(), vault.clone())
+                .await
+                .unwrap();
+            connected(&manager, &vault).await;
+
+            let (cid, mid, visible, second, manual) = {
+                let mut db = db.lock().unwrap();
+                let (account, cid, mid): (String, String, String) = db.connection.query_row(
+                    "SELECT c.account_id,c.id,m.id FROM conversations c JOIN messages m ON m.conversation_id=c.id WHERE m.source_id='new'",
+                    [], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                ).unwrap();
+                let row = serde_json::from_value(json!({
+                    "message":{"threadId":"123","sourceId":"new","kind":"user","title":"Synthetic thread","body":"Synthetic text","contentType":"text","sourceTime":200,"selfSent":false,"historical":false},
+                    "context":{"sender":"1"},
+                    "attachments":[
+                        {"sourceKey":"visible","kind":"image","name":"visible.png","mime":"image/png","size":100,"descriptor":{"type":"url","url":"https://example.invalid/visible"}},
+                        {"sourceKey":"second","kind":"image","name":"second.png","mime":"image/png","size":100,"descriptor":{"type":"url","url":"https://example.invalid/second"}},
+                        {"sourceKey":"manual","kind":"image","name":"manual.png","mime":"image/png","size":100,"descriptor":{"type":"url","url":"https://example.invalid/manual"}}
+                    ]
+                })).unwrap();
+                db.ingest_rich_metadata(&account, &[row], &mut vault.lock().unwrap())
+                    .unwrap();
+                let attachment = |key: &str| {
+                    db.connection
+                        .query_row(
+                            "SELECT id FROM attachments WHERE message_id=?1 AND source_key=?2",
+                            rusqlite::params![mid, key],
+                            |row| row.get::<_, String>(0),
+                        )
+                        .unwrap()
+                };
+                let (visible, second, manual) = (
+                    attachment("visible"),
+                    attachment("second"),
+                    attachment("manual"),
+                );
+                db.set_visible_media(
+                    Some(cid.clone()),
+                    vec![visible.clone(), second.clone(), manual.clone()],
+                )
+                .unwrap();
+                (cid, mid, visible, second, manual)
+            };
+            let visible_op = timeout(Duration::from_secs(5), async {
+                loop {
+                    let ops = db.lock().unwrap().operations(&cid).unwrap();
+                    let first = ops.iter().find(|op| {
+                        op.target_id.as_ref() == Some(&visible) && op.state == "sending"
+                    });
+                    let next_started = ops
+                        .iter()
+                        .any(|op| op.target_id.as_ref() == Some(&second) && op.state == "sending");
+                    if let Some(op) = first
+                        && next_started
+                    {
+                        break op.id.clone();
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            })
+            .await
+            .unwrap();
+            let (manual_op, send_id, read_id) = {
+                let mut db = db.lock().unwrap();
+                assert_eq!(db.operations(&cid).unwrap().len(), 2);
+                db.set_visible_media(None, vec![]).unwrap();
+                let manual_op = db
+                    .queue_operation(&crate::rich::OperationInput {
+                        version: 1,
+                        conversation_id: cid.clone(),
+                        client_id: uuid::Uuid::new_v4().to_string(),
+                        operation: "download".into(),
+                        target_id: Some(manual),
+                        body: String::new(),
+                        file_id: None,
+                        files: vec![],
+                        thumbnail_id: None,
+                        width: 0,
+                        height: 0,
+                        seconds: 0.0,
+                    })
+                    .unwrap();
+                let send_id = db
+                    .queue_text(
+                        crate::domain::DraftInput {
+                            version: 1,
+                            conversation_id: cid.clone(),
+                            body: "Synthetic message while downloading".into(),
+                        },
+                        &uuid::Uuid::new_v4().to_string(),
+                    )
+                    .unwrap();
+                let read_id = db.read_through(&cid, &mid).unwrap().unwrap();
+                (manual_op, send_id, read_id)
+            };
+            timeout(Duration::from_secs(5), async {
+                loop {
+                    let complete = {
+                        let db = db.lock().unwrap();
+                        let ops = db.operations(&cid).unwrap();
+                        ops.iter()
+                            .any(|op| op.id == manual_op && op.state == "sending")
+                            && ops
+                                .iter()
+                                .any(|op| op.id == read_id && op.state == "accepted")
+                            && db
+                                .outbox(&cid)
+                                .unwrap()
+                                .iter()
+                                .any(|item| item.id == send_id && item.state == "accepted")
+                    };
+                    if complete {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert!(db.lock().unwrap().operation_pending(&visible_op).unwrap());
+            manager
+                .submit(json!({"version":2,"kind":"cancel_operation","operationId":visible_op}))
+                .await
+                .unwrap();
+            timeout(Duration::from_secs(5), async {
+                while db.lock().unwrap().operation_pending(&visible_op).unwrap() {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert!(db.lock().unwrap().operation_pending(&manual_op).unwrap());
+            manager.stop(false, &vault).await.unwrap();
+            assert!(!db.lock().unwrap().operation_pending(&manual_op).unwrap());
+        }
+    }
     #[tokio::test]
     async fn startup_restores_both_accounts_but_respects_manual_disconnect() {
         let temp = tempfile::tempdir().unwrap();

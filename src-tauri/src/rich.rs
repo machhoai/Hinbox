@@ -18,6 +18,19 @@ pub struct RichMessage {
     pub attachments: Vec<IncomingAttachment>,
     pub reply_source: Option<String>,
 }
+pub(crate) struct RichMetadataPlan {
+    message_id: String,
+    attachment_ids: Vec<String>,
+}
+impl RichMetadataPlan {
+    pub(crate) fn checkpoint(&self, row: &RichMessage, vault: &mut Vault) -> Result<(), CoreError> {
+        vault.checkpoint_if_changed(&format!("message-{}", self.message_id), &row.context)?;
+        for (attachment, id) in row.attachments.iter().zip(&self.attachment_ids) {
+            vault.checkpoint_if_changed(&format!("attachment-{id}"), &attachment.descriptor)?;
+        }
+        Ok(())
+    }
+}
 impl RichMessage {
     pub fn validate_batch(rows: &[Self]) -> Result<(), CoreError> {
         if rows.len() > 100 {
@@ -287,14 +300,26 @@ mod tests {
         let mut conflict = command.clone();
         conflict.operation = "reply".into();
         assert!(db.queue_operation(&conflict).is_err());
-        assert!(db.claim_operation(&account, &vault).unwrap().is_some());
+        assert!(
+            db.claim_operation(&account, &vault, OperationLane::Mutation)
+                .unwrap()
+                .is_some()
+        );
         drop(db);
         let mut db = Database::open(&path).unwrap();
         assert_eq!(db.operations(&cid).unwrap()[0].state, "unknown");
-        assert!(db.claim_operation(&account, &vault).unwrap().is_none());
+        assert!(
+            db.claim_operation(&account, &vault, OperationLane::Mutation)
+                .unwrap()
+                .is_none()
+        );
         let id = db.queue_operation(&input(&cid, &mid, "recall")).unwrap();
         assert!(!db.cancel_operation(&id).unwrap());
-        assert!(db.claim_operation(&account, &vault).unwrap().is_none());
+        assert!(
+            db.claim_operation(&account, &vault, OperationLane::Mutation)
+                .unwrap()
+                .is_none()
+        );
         let mut foreign = input(&uuid::Uuid::new_v4().to_string(), &mid, "edit");
         assert!(db.queue_operation(&foreign).is_err());
         foreign.conversation_id = cid;
@@ -429,6 +454,12 @@ pub struct OperationInput {
     #[serde(default)]
     pub seconds: f64,
 }
+
+pub(crate) enum OperationLane<'a> {
+    Mutation,
+    Download,
+    VisibleDownload(&'a str),
+}
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OperationView {
@@ -553,22 +584,57 @@ impl Database {
             cancel_download: true,
         })
     }
+    #[cfg(test)]
     pub fn ingest_rich_metadata(
         &mut self,
         account: &str,
         rows: &[RichMessage],
         vault: &mut Vault,
     ) -> Result<(), CoreError> {
+        let prepared = self.prepare_rich_metadata(account, rows)?;
+        for (row, plan) in rows.iter().zip(&prepared) {
+            plan.checkpoint(row, vault)?;
+        }
+        self.apply_rich_metadata(account, rows, &prepared)
+    }
+    pub(crate) fn prepare_rich_metadata(
+        &self,
+        account: &str,
+        rows: &[RichMessage],
+    ) -> Result<Vec<RichMetadataPlan>, CoreError> {
         RichMessage::validate_batch(rows)?;
+        let mut prepared = Vec::with_capacity(rows.len());
         for row in rows {
             let m = &row.message;
-            if row.attachments.len() > 20
-                || row.context.to_string().len() > 65536
-                || row.reply_source.as_ref().is_some_and(|s| !bounded(s, 128))
-            {
-                return Err(CoreError::Protocol);
-            }
             let mid:String=self.connection.query_row("SELECT m.id FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.account_id=?1 AND c.source_id=?2 AND c.kind=?3 AND m.source_id=?4",params![account,m.thread_id,m.kind,m.source_id],|r|r.get(0))?;
+            let mut attachment_ids = Vec::with_capacity(row.attachments.len());
+            for attachment in &row.attachments {
+                let existing: Option<String> = self
+                    .connection
+                    .query_row(
+                        "SELECT id FROM attachments WHERE message_id=?1 AND source_key=?2",
+                        params![mid, attachment.source_key],
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                attachment_ids.push(existing.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()));
+            }
+            prepared.push(RichMetadataPlan {
+                message_id: mid,
+                attachment_ids,
+            });
+        }
+        Ok(prepared)
+    }
+    pub(crate) fn apply_rich_metadata(
+        &mut self,
+        account: &str,
+        rows: &[RichMessage],
+        prepared: &[RichMetadataPlan],
+    ) -> Result<(), CoreError> {
+        for (row, plan) in rows.iter().zip(prepared) {
+            let m = &row.message;
+            let mid = &plan.message_id;
             if let Some(sender) = row.context["sender"]
                 .as_str()
                 .filter(|s| !s.is_empty() && s.len() <= 128 && !s.contains('\0'))
@@ -588,35 +654,9 @@ impl Database {
             }
             self.connection.execute("UPDATE messages SET content_type=CASE WHEN ?2='unsupported' AND content_type!='unsupported' THEN content_type ELSE ?2 END,body=CASE WHEN content_type='unsupported' AND recalled=0 AND edited=0 AND body IN ('[Nội dung chưa hỗ trợ]','[Nội dung lịch sử chưa hỗ trợ]') AND ?3 NOT IN ('[Nội dung chưa hỗ trợ]','[Nội dung lịch sử chưa hỗ trợ]') THEN ?3 ELSE body END WHERE id=?1",params![mid,m.content_type,m.body])?;
             let key = format!("message-{mid}");
-            let revision = vault.revision(&key)?.unwrap_or(0) + 1;
-            vault.checkpoint(&key, revision, row.context.clone())?;
             self.connection.execute("INSERT INTO message_contexts(message_id,vault_key,reply_source) VALUES(?1,?2,?3) ON CONFLICT(message_id) DO UPDATE SET vault_key=excluded.vault_key,reply_source=excluded.reply_source",params![mid,key,row.reply_source])?;
-            for a in &row.attachments {
-                if a.size.is_some_and(|s| s < 0)
-                    || a.source_key.is_empty()
-                    || !bounded(&a.source_key, 128)
-                    || !bounded(&a.name, 1024)
-                    || !["image", "video", "file", "audio", "sticker"].contains(&a.kind.as_str())
-                    || a.mime.as_ref().is_some_and(|s| !bounded(s, 100))
-                    || a.descriptor.to_string().len() > 65536
-                {
-                    return Err(CoreError::Protocol);
-                }
-                let existing: Option<String> = self
-                    .connection
-                    .query_row(
-                        "SELECT id FROM attachments WHERE message_id=?1 AND source_key=?2",
-                        params![mid, a.source_key],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                let id = existing.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+            for (a, id) in row.attachments.iter().zip(&plan.attachment_ids) {
                 let key = format!("attachment-{id}");
-                vault.checkpoint(
-                    &key,
-                    vault.revision(&key)?.unwrap_or(0) + 1,
-                    a.descriptor.clone(),
-                )?;
                 self.connection.execute("INSERT INTO attachments(id,message_id,kind,mime,size,state,source_key,filename,private_key,updated_at) VALUES(?1,?2,?3,?4,?5,'pending',?6,?7,?8,unixepoch()) ON CONFLICT(message_id,source_key) DO UPDATE SET mime=CASE WHEN attachments.state='ready' THEN attachments.mime ELSE coalesce(excluded.mime,attachments.mime) END,size=CASE WHEN attachments.state='ready' THEN attachments.size ELSE coalesce(excluded.size,attachments.size) END,filename=CASE WHEN attachments.state='ready' THEN attachments.filename ELSE excluded.filename END,private_key=excluded.private_key,updated_at=excluded.updated_at",params![id,mid,a.kind,a.mime,a.size,a.source_key,crate::media_store::safe_name(&a.name),key])?;
             }
             self.apply_stored_patches(account, &m.thread_id, &m.kind, &m.source_id)?;
@@ -832,12 +872,18 @@ impl Database {
         self.connection.execute("UPDATE attachments SET state='failed' WHERE state='downloading' AND message_id IN (SELECT m.id FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE c.account_id=?1)",[account])?;
         Ok(())
     }
-    pub fn claim_operation(
+    pub(crate) fn claim_operation(
         &mut self,
         account: &str,
         vault: &Vault,
+        lane: OperationLane<'_>,
     ) -> Result<Option<Value>, CoreError> {
-        let row:Option<(String,String,String,Option<String>,String,String)>=self.connection.query_row("SELECT o.id,o.conversation_id,o.operation,o.target_id,o.body,o.payload FROM operations o JOIN conversations c ON c.id=o.conversation_id WHERE c.account_id=?1 AND o.state='queued' ORDER BY o.created_at,o.id LIMIT 1",[account],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).optional()?;
+        let (download, only) = match lane {
+            OperationLane::Mutation => (false, None),
+            OperationLane::Download => (true, None),
+            OperationLane::VisibleDownload(id) => (true, Some(id)),
+        };
+        let row:Option<(String,String,String,Option<String>,String,String)>=self.connection.query_row("SELECT o.id,o.conversation_id,o.operation,o.target_id,o.body,o.payload FROM operations o JOIN conversations c ON c.id=o.conversation_id WHERE c.account_id=?1 AND o.state='queued' AND (o.operation='download')=?2 AND (?3 IS NULL OR o.id=?3) ORDER BY o.created_at,o.id LIMIT 1",params![account,download,only],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?))).optional()?;
         let Some((id, cid, operation, target, body, payload)) = row else {
             return Ok(None);
         };

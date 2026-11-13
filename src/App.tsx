@@ -7,7 +7,9 @@ import { MediaCacheSettings } from "./components/MediaCacheSettings";
 import { RecoveryCheck } from "./components/RecoveryCheck";
 import { listen } from "@tauri-apps/api/event";
 import type { Connection } from "./contracts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { watchDatabase } from "./database-updates";
+import { retainData, retainSnapshot } from "./poll-data";
 import { MessageCircle, Search, X, Options, ChatBubbles, Users } from "./icons";
 import { PlatformFilters } from "./components/PlatformFilters";
 import { WindowTitleBar } from "./components/WindowTitleBar";
@@ -19,524 +21,538 @@ import type { OpenContact } from "./contacts-api";
 import { useThemePreference, setThemePreference } from "./theme";
 import { useUI } from "./store";
 import { api, errorText } from "./api";
+import type { Conversation } from "./contracts";
 import type { Snapshot } from "./contracts";
 export default function App() {
-  const theme = useThemePreference();
-  const [showContacts, setShowContacts] = useState(false);
-  const [openedContact, setOpenedContact] = useState<OpenContact | null>(null);
-  const inboxLoadLock = useRef(false);
-  const searchPageRequest = useRef("");
-  const [inboxPages, setInboxPages] = useState(1);
-  const [loadingInbox, setLoadingInbox] = useState(false);
-  const [unreadOnly, setUnreadOnly] = useState(false);
-  const [connection, setConnection] = useState<Connection | null>(null);
-  const [messenger, setMessenger] = useState<Connection | null>(null);
-  const messengerChanged = useCallback(
-    (value: Connection) => setMessenger(value),
-    [],
-  );
-  const [snapshot, setSnapshot] = useState<Snapshot | null>(null),
-    [error, setError] = useState(""),
-    [showSystem, setShowSystem] = useState(false),
-    [infoOpen, setInfoOpen] = useState(() => window.innerWidth >= 1180);
-  const { selected, select, filter, setFilter, query, setQuery } = useUI();
-  const [pinned, setPinned] = useState<string[]>(() => {
-    try {
-      const value: unknown = JSON.parse(
-        localStorage.getItem("unified-inbox.pinned.v1") ?? "[]",
-      );
-      const clean = Array.isArray(value)
-        ? value.filter(
-            (item): item is string =>
-              typeof item === "string" &&
-              !item.startsWith("preview-") &&
-              !item.startsWith("fixture-"),
-          )
-        : [];
-      if (Array.isArray(value) && clean.length !== value.length)
-        localStorage.setItem("unified-inbox.pinned.v1", JSON.stringify(clean));
-      return clean;
-    } catch {
-      return [];
-    }
-  });
-  function togglePin(id: string) {
-    const next = pinned.includes(id)
-      ? pinned.filter((value) => value !== id)
-      : [...pinned, id];
-    setPinned(next);
-    try {
-      localStorage.setItem("unified-inbox.pinned.v1", JSON.stringify(next));
-    } catch {
-      /* Pinning remains usable for this session. */
-    }
-  }
-  const onError = useCallback((message: string) => setError(message), []);
-  useEffect(() => {
-    const read = (event: Event) => {
-      const id = (event as CustomEvent<string>).detail;
-      setSnapshot((current) =>
-        current
-          ? {
-              ...current,
-              conversations: current.conversations.map((c) =>
-                c.id === id ? { ...c, unread: 0 } : c,
-              ),
-            }
-          : current,
-      );
-    };
-    window.addEventListener("inbox-read", read);
-    return () => window.removeEventListener("inbox-read", read);
-  }, []);
-  useEffect(() => {
-    if (!isTauri()) return;
-    let active = true;
-    const pending = listen<string>("open-conversation", (event) => {
-      if (!active) return;
-      setShowSystem(false);
-      setShowContacts(false);
-      useUI.getState().setFilter("all");
-      useUI.getState().setQuery("");
-      useUI.getState().select(event.payload);
-    });
-    return () => {
-      active = false;
-      void pending.then((unlisten) => unlisten()).catch(() => {});
-    };
-  }, []);
-  useEffect(() => {
-    let active = true;
-    api
-      .snapshot(inboxPages)
-      .then((value) => {
-        if (active) setSnapshot(value);
-      })
-      .catch((e) => {
-        if (active) setError(errorText(e));
-      });
-    return () => {
-      active = false;
-    };
-  }, [inboxPages]);
-  useEffect(() => {
-    if (!isTauri()) return;
-    let active = true;
-    let timer: ReturnType<typeof setTimeout>;
-    async function refresh() {
-      try {
-        const [value, snapshot, messengerValue] = await Promise.allSettled([
-          api.connection(),
-          api.snapshot(inboxPages),
-          api.messengerConnection(),
-        ]);
-        if (active) {
-          if (value.status === "fulfilled") setConnection(value.value);
-          if (snapshot.status === "fulfilled") setSnapshot(snapshot.value);
-          if (messengerValue.status === "fulfilled")
-            setMessenger(messengerValue.value);
-        }
-      } catch {
-        /* Explicit connect actions show errors; a transient polling failure does not erase cached data. */
-      } finally {
-        if (active) timer = setTimeout(() => void refresh(), 2000);
-      }
-    }
-    void refresh();
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [inboxPages]);
-  const loadMoreInbox = useCallback(async () => {
-    if (inboxLoadLock.current) return;
-    inboxLoadLock.current = true;
-    setLoadingInbox(true);
-    try {
-      const next = await api.snapshot(inboxPages + 1);
-      setInboxPages((n) => n + 1);
-      setSnapshot(next);
-    } catch (e) {
-      onError(errorText(e));
-    } finally {
-      inboxLoadLock.current = false;
-      setLoadingInbox(false);
-    }
-  }, [inboxPages, onError]);
-  useEffect(() => {
-    if (!query) {
-      searchPageRequest.current = "";
-      return;
-    }
-    if (!snapshot?.conversationNext) return;
-    const key = `${query}\0${snapshot.conversationNext.updatedAt}\0${snapshot.conversationNext.id}`;
-    if (searchPageRequest.current === key) return;
-    searchPageRequest.current = key;
-    void loadMoreInbox();
-  }, [query, snapshot?.conversationNext, loadMoreInbox]);
-  function connectionChanged(value: Connection) {
-    setConnection(value);
-    if (value.phase === "connecting") {
-      setFilter("all");
-      setQuery("");
-      select(null);
-      setOpenedContact(null);
-    }
-  }
-  const conversations = (snapshot?.conversations ?? []).filter(
-    (c) => !c.fixture,
-  );
-  const list = conversations
-    .filter(
-      (c) =>
-        (filter === "all" || filter === c.platform) &&
-        (!unreadOnly || c.unread > 0) &&
-        c.title.toLocaleLowerCase("vi").includes(query.toLocaleLowerCase("vi")),
-    )
-    .sort(
-      (a, b) =>
-        Number(pinned.includes(b.id)) - Number(pinned.includes(a.id)) ||
-        b.updatedAt - a.updatedAt,
+    const theme = useThemePreference();
+    const [showContacts, setShowContacts] = useState(false);
+    const [openedContact, setOpenedContact] = useState<OpenContact | null>(null);
+    const inboxLoadLock = useRef(false);
+    const searchPageRequest = useRef("");
+    const [inboxPages, setInboxPages] = useState(1);
+    const [loadingInbox, setLoadingInbox] = useState(false);
+    const [unreadOnly, setUnreadOnly] = useState(false);
+    const [connection, setConnection] = useState<Connection | null>(null);
+    const [messenger, setMessenger] = useState<Connection | null>(null);
+    const messengerChanged = useCallback(
+        (value: Connection) => setMessenger(current => retainData(current, value)),
+        [],
     );
-  const current =
-    list.find((c) => c.id === selected) ??
-    (openedContact?.conversation.id === selected
-      ? openedContact.conversation
-      : list[0]);
-  useEffect(() => {
-    if (current && selected === null) select(current.id);
-  }, [current, selected, select]);
-  return (
-    <main className="flex h-dvh min-h-[640px] flex-col overflow-hidden bg-[var(--surface)] text-[var(--ink)]">
-      <WindowTitleBar onError={onError} />
-      <div className="relative flex min-h-0 flex-1 gap-2 bg-[var(--glass-rail)] pb-1 pr-1">
-        <nav
-          aria-label="Điều hướng chính"
-          className="flex w-[84px] shrink-0 flex-col items-center bg-[var(--glass-rail)] px-2 pr-0 text-white/70"
-        >
-          {/* <img src={appIcon} alt="UnifiedInbox" className="mb-2 size-10" /> */}
-          <button
-            type="button"
-            aria-label="Tin nhắn"
-            aria-pressed={!showSystem && !showContacts}
-            onClick={() => {
-              setShowSystem(false);
-              setShowContacts(false);
-            }}
-            className={`flex w-full aspect-square flex-col items-center justify-center gap-2 rounded-2xl text-[10px] transition-colors hover:bg-white/10 ${!showSystem && !showContacts ? "bg-white/15 text-white" : ""}`}
-          >
-            <ChatBubbles size={23} />
-            <span>Tin nhắn</span>
-          </button>
-          <button
-            type="button"
-            aria-label="Danh bạ"
-            aria-pressed={showContacts}
-            onClick={() => {
-              setShowContacts(true);
-              setShowSystem(false);
-            }}
-            className={`mt-2 flex min-h-16 w-full flex-col items-center justify-center gap-2 rounded-2xl text-[10px] hover:bg-white/10 ${showContacts ? "bg-white/15 text-white" : ""}`}
-          >
-            <Users size={23} aria-hidden="true" />
-            <span>Danh bạ</span>
-          </button>
-          <div className="mt-auto flex w-full flex-col items-center">
-            <button
-              aria-label="Hệ thống"
-              aria-pressed={showSystem}
-              onClick={() => {
-                setShowSystem(!showSystem);
-                setShowContacts(false);
-              }}
-              className={`flex w-full flex-col items-center gap-2 rounded-2xl py-3 text-[10px] hover:bg-white/10 ${showSystem ? "bg-white/15 text-white" : ""}`}
-            >
-              <Options size={23} />
-              Hệ thống
-            </button>
-            <ThemeSwitcher value={theme} onChange={setThemePreference} />
-          </div>
-        </nav>
-        <div className="flex min-w-0 flex-1 overflow-hidden rounded-xl bg-[var(--surface)]">
-          <section
-            aria-label="Danh sách hội thoại"
-            className="flex w-[320px] shrink-0 flex-col bg-[var(--surface)] p-3 max-[1250px]:w-[280px] max-[1100px]:w-[250px]"
-          >
-            <div className="sr-only">
-              <h2 className="text-base font-bold tracking-[-0.5px]">
-                Tin nhắn
-              </h2>
-              <span className="rounded-full bg-[var(--selected)] px-2 py-1 text-[9px] text-[var(--ink-muted)]">
-                {connection?.phase === "connected"
-                  ? "Zalo đã kết nối"
-                  : "Chưa kết nối"}
-              </span>
-            </div>
-            <label className="mb-1 flex items-center gap-2 rounded-xl bg-[var(--selected)] px-3 py-3">
-              <Search size={17} className="text-[var(--ink-muted)]" />
-              <input
-                aria-label="Tìm hội thoại"
-                placeholder="Tìm hội thoại…"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                className="w-full min-w-0 bg-transparent text-[11px] outline-none placeholder:text-[var(--ink-muted)]"
-              />
-            </label>
-            <PlatformFilters
-              value={filter}
-              onChange={(value) => {
-                setFilter(value);
-                setShowSystem(false);
-                setShowContacts(false);
-              }}
-            />
-            <button
-              type="button"
-              aria-pressed={unreadOnly}
-              onClick={() => setUnreadOnly(!unreadOnly)}
-              className="mb-2 rounded-xl bg-[var(--selected)] px-3 py-2 text-left text-sm text-[var(--ink)]"
-            >
-              {unreadOnly ? "Đang lọc: chưa đọc" : "Chỉ hiện chưa đọc"}
-            </button>
-            <div
-              data-inbox-scroll
-              className="min-h-0 flex-1 space-y-1 overflow-y-auto"
-              onScroll={(event) => {
-                const node = event.currentTarget;
-                if (
-                  snapshot?.conversationNext &&
-                  node.scrollHeight - node.scrollTop - node.clientHeight < 160
+    const [snapshot, setSnapshot] = useState<Snapshot | null>(null),
+        [error, setError] = useState(""),
+        [showSystem, setShowSystem] = useState(false),
+        [infoOpen, setInfoOpen] = useState(() => window.innerWidth >= 1180);
+    const { selected, select, filter, setFilter, query, setQuery } = useUI();
+    const [pinned, setPinned] = useState<string[]>(() => {
+        try {
+            const value: unknown = JSON.parse(
+                localStorage.getItem("unified-inbox.pinned.v1") ?? "[]",
+            );
+            const clean = Array.isArray(value)
+                ? value.filter(
+                    (item): item is string =>
+                        typeof item === "string" &&
+                        !item.startsWith("preview-") &&
+                        !item.startsWith("fixture-"),
                 )
-                  void loadMoreInbox();
-              }}
-            >
-              {list.map((c) => (
-                <ConversationRow
-                  key={c.id}
-                  conversation={c}
-                  selected={current?.id === c.id}
-                  pinned={pinned.includes(c.id)}
-                  onPin={() => togglePin(c.id)}
-                  onSelect={() => {
-                    select(c.id);
-                    setShowSystem(false);
-                    setShowContacts(false);
-                    setOpenedContact((value) =>
-                      value?.conversation.id === c.id ? value : null,
-                    );
-                  }}
-                />
-              ))}
-              {snapshot?.conversationNext ? (
-                <div className="px-2 py-3">
-                  <button
-                    aria-busy={loadingInbox}
-                    disabled={loadingInbox}
-                    onClick={() => void loadMoreInbox()}
-                    className="min-h-11 w-full rounded-xl bg-[var(--selected)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
-                  >
-                    {loadingInbox
-                      ? "Đang tải hội thoại…"
-                      : "Tải thêm hội thoại"}
-                  </button>
-                </div>
-              ) : null}
-              {!list.length ? (
-                <p className="px-3 py-8 text-center text-xs leading-6 text-[var(--ink-muted)]">
-                  {query
-                    ? "Không tìm thấy hội thoại."
-                    : "Hội thoại của bạn sẽ xuất hiện ở đây sau khi kết nối."}
-                </p>
-              ) : null}
-            </div>
-          </section>
-          <div className="relative flex min-w-0 flex-1 flex-col">
-            {error ? (
-              <div
-                role="alert"
-                className="flex items-center gap-2 bg-[var(--danger-surface)] px-4 py-2 text-xs text-[var(--danger)]"
-              >
-                <span className="flex-1">{error}</span>
-                <button
-                  aria-label="Đóng thông báo lỗi"
-                  onClick={() => setError("")}
-                >
-                  <X size={15} />
-                </button>
-              </div>
-            ) : null}
-            {!showSystem &&
-            isTauri() &&
-            [connection, messenger].some(
-              (account) => account?.phase === "auth_required",
-            ) ? (
-              <div
-                role="status"
-                className="flex items-center gap-3 bg-[var(--surface)] px-4 py-3 text-sm"
-              >
-                <span className="flex-1 text-[var(--ink-muted)]">
-                  Đăng nhập{" "}
-                  {[
-                    connection?.phase === "auth_required" ? "Zalo" : null,
-                    messenger?.phase === "auth_required" ? "Messenger" : null,
-                  ]
-                    .filter(Boolean)
-                    .join(" và ")}{" "}
-                  để nhận tin nhắn.
-                </span>
-                <button
-                  className="min-h-11 rounded-xl px-4 font-semibold text-[var(--brand)] hover:bg-[var(--surface-hover)]"
-                  onClick={() => {
-                    setShowSystem(true);
-                    setShowContacts(false);
-                  }}
-                >
-                  Đăng nhập
-                </button>
-              </div>
-            ) : null}
-            {showContacts ? (
-              <ContactsPane
-                connected={connection?.phase === "connected"}
-                messengerConnected={messenger?.phase === "connected"}
-                onOpen={(value) => {
-                  setOpenedContact(value);
-                  setFilter("all");
-                  setQuery("");
-                  setUnreadOnly(false);
-                  select(value.conversation.id);
-                  setShowContacts(false);
-                  setShowSystem(false);
-                  void api
-                    .snapshot(inboxPages)
-                    .then(setSnapshot)
-                    .catch(() => {});
-                }}
-              />
-            ) : showSystem ? (
-              <section className="min-h-0 flex-1 overflow-auto p-2">
-                <span className="flex gap-2 mt-2">
-                  <Options size={30} className="mb-5 text-[var(--brand)]" />
-                  <h1 className="text-2xl font-semibold">Hệ thống</h1>
-                </span>
-                <section aria-label="Kết nối tài khoản" className="">
-                  <h2 className="text-lg font-bold">Kết nối tài khoản</h2>
-                  <p className="mt-1 text-sm text-[var(--ink-muted)]">
-                    Quản lý các tài khoản của bạn trong một hộp thư.
-                  </p>
-                  <div className="mt-5 grid grid-cols-[repeat(auto-fit,minmax(min(100%,260px),1fr))] items-stretch gap-4">
-                    <ConnectionPanel
-                      connection={connection}
-                      onChange={connectionChanged}
-                      onError={onError}
-                    />
-                    <MessengerPanel
-                      connection={messenger}
-                      onChange={messengerChanged}
-                      onError={onError}
-                    />
-                    <UpcomingPlatforms />
-                  </div>
-                </section>
-                <NotificationSettings onError={onError} />
-                <MediaCacheSettings onError={onError} />
-                <details className="mt-6 rounded-2xl border border-[var(--divider)] p-5">
-                  <summary className="text-sm font-semibold">
-                    Kiểm tra hệ thống
-                  </summary>
-                  <RecoveryCheck
-                    messenger={messenger}
-                    zalo={connection}
-                    ready={
-                      connection?.phase === "connected" &&
-                      messenger?.phase === "connected"
-                    }
-                    onError={onError}
-                  />
-                </details>
-              </section>
-            ) : current ? (
-              <ConversationPane
-                key={current.id}
-                conversation={current}
-                canSend={
-                  !current.fixture &&
-                  (openedContact?.conversation.id !== current.id ||
-                    openedContact.accountActive) &&
-                  (current.platform === "zalo"
-                    ? connection?.phase === "connected"
-                    : messenger?.phase === "connected")
+                : [];
+            if (Array.isArray(value) && clean.length !== value.length)
+                localStorage.setItem("unified-inbox.pinned.v1", JSON.stringify(clean));
+            return clean;
+        } catch {
+            return [];
+        }
+    });
+    const togglePin = useCallback((id: string) => {
+        const next = pinned.includes(id)
+            ? pinned.filter((value) => value !== id)
+            : [...pinned, id];
+        setPinned(next);
+        try {
+            localStorage.setItem("unified-inbox.pinned.v1", JSON.stringify(next));
+        } catch {
+            /* Pinning remains usable for this session. */
+        }
+    }, [pinned]);
+    const selectConversation = useCallback((id: string) => {
+        select(id);
+        setShowSystem(false);
+        setShowContacts(false);
+        setOpenedContact(value => value?.conversation.id === id ? value : null);
+    }, [select]);
+    const toggleInfo = useCallback(() => setInfoOpen(value => !value), []);
+    const closeInfo = useCallback(() => setInfoOpen(false), []);
+    const onError = useCallback((message: string) => setError(message), []);
+    useEffect(() => {
+        const read = (event: Event) => {
+            const id = (event as CustomEvent<string>).detail;
+            setSnapshot((current) =>
+                current
+                    ? retainSnapshot(current, {
+                        ...current,
+                        conversations: current.conversations.map((c) =>
+                            c.id === id && c.unread !== 0 ? { ...c, unread: 0 } : c,
+                        ),
+                    })
+                    : current,
+            );
+        };
+        window.addEventListener("inbox-read", read);
+        return () => window.removeEventListener("inbox-read", read);
+    }, []);
+    useEffect(() => {
+        if (!isTauri()) return;
+        let active = true;
+        const pending = listen<string>("open-conversation", (event) => {
+            if (!active) return;
+            setShowSystem(false);
+            setShowContacts(false);
+            useUI.getState().setFilter("all");
+            useUI.getState().setQuery("");
+            useUI.getState().select(event.payload);
+        });
+        return () => {
+            active = false;
+            void pending.then((unlisten) => unlisten()).catch(() => { });
+        };
+    }, []);
+    useEffect(() => {
+        let active = true;
+        const stop = watchDatabase(async () => {
+            try {
+                const value = await api.snapshot(inboxPages);
+                if (active) setSnapshot(current => retainSnapshot(current, value));
+            } catch (e) {
+                if (active) setError(errorText(e));
+                throw e;
+            }
+        });
+        return () => { active = false; stop(); };
+    }, [inboxPages]);
+    useEffect(() => {
+        if (!isTauri()) return;
+        let active = true;
+        let timer: ReturnType<typeof setTimeout>;
+        async function refresh() {
+            try {
+                const [value, messengerValue] = await Promise.allSettled([
+                    api.connection(),
+                    api.messengerConnection(),
+                ]);
+                if (active) {
+                    if (value.status === "fulfilled") setConnection(current => retainData(current, value.value));
+                    if (messengerValue.status === "fulfilled")
+                        setMessenger(current => retainData(current, messengerValue.value));
                 }
-                onError={onError}
-                infoOpen={infoOpen}
-                onToggleInfo={() => setInfoOpen(!infoOpen)}
-              />
-            ) : query || filter !== "all" ? (
-              <section className="flex min-w-0 flex-1 flex-col items-center justify-center px-10 text-center">
-                <Search size={32} className="mb-5 text-[var(--ink-subtle)]" />
-                <h1 className="text-xl font-semibold">
-                  Không có hội thoại phù hợp
-                </h1>
-                <p className="mt-3 max-w-xs text-xs leading-6 text-[var(--ink-muted)]">
-                  Thử đổi từ khóa hoặc nền tảng để tìm cuộc trò chuyện của bạn.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setFilter("all");
-                    setQuery("");
-                  }}
-                  className="mt-5 rounded-[12px] bg-[var(--brand-soft)] px-4 py-3 text-xs font-semibold text-[var(--brand)]"
+            } catch {
+                /* Explicit connect actions show errors; a transient polling failure does not erase cached data. */
+            } finally {
+                if (active) timer = setTimeout(() => void refresh(), 2000);
+            }
+        }
+        void refresh();
+        return () => {
+            active = false;
+            clearTimeout(timer);
+        };
+    }, []);
+    const loadMoreInbox = useCallback(async () => {
+        if (inboxLoadLock.current) return;
+        inboxLoadLock.current = true;
+        setLoadingInbox(true);
+        try {
+            const next = await api.snapshot(inboxPages + 1);
+            setInboxPages((n) => n + 1);
+            setSnapshot(current => retainSnapshot(current, next));
+        } catch (e) {
+            onError(errorText(e));
+        } finally {
+            inboxLoadLock.current = false;
+            setLoadingInbox(false);
+        }
+    }, [inboxPages, onError]);
+    useEffect(() => {
+        if (!query) {
+            searchPageRequest.current = "";
+            return;
+        }
+        if (!snapshot?.conversationNext) return;
+        const key = `${query}\0${snapshot.conversationNext.updatedAt}\0${snapshot.conversationNext.id}`;
+        if (searchPageRequest.current === key) return;
+        searchPageRequest.current = key;
+        void loadMoreInbox();
+    }, [query, snapshot?.conversationNext, loadMoreInbox]);
+    function connectionChanged(value: Connection) {
+        setConnection(current => retainData(current, value));
+        if (value.phase === "connecting") {
+            setFilter("all");
+            setQuery("");
+            select(null);
+            setOpenedContact(null);
+        }
+    }
+    const conversations = (snapshot?.conversations ?? []).filter(
+        (c) => !c.fixture,
+    );
+    const list = conversations
+        .filter(
+            (c) =>
+                (filter === "all" || filter === c.platform) &&
+                (!unreadOnly || c.unread > 0) &&
+                [c.title, c.originalTitle].some(name =>
+                    name?.toLocaleLowerCase("vi").includes(query.toLocaleLowerCase("vi")),
+                ),
+        )
+        .sort(
+            (a, b) =>
+                Number(pinned.includes(b.id)) - Number(pinned.includes(a.id)) ||
+                b.updatedAt - a.updatedAt,
+        );
+    const current =
+        list.find((c) => c.id === selected) ??
+        (openedContact?.conversation.id === selected
+            ? openedContact.conversation
+            : list[0]);
+    useEffect(() => {
+        if (current && selected === null) select(current.id);
+    }, [current, selected, select]);
+    return (
+        <main className="flex h-dvh min-h-[640px] flex-col overflow-hidden bg-[var(--surface)] text-[var(--ink)]">
+            <WindowTitleBar onError={onError} />
+            <div className="relative flex min-h-0 flex-1 gap-2 bg-[var(--glass-rail)] pb-1 pr-1">
+                <nav
+                    aria-label="Điều hướng chính"
+                    className="flex w-[84px] shrink-0 flex-col items-center bg-[var(--glass-rail)] px-2 pr-0 text-white/70"
                 >
-                  Xóa bộ lọc
-                </button>
-              </section>
-            ) : (
-              <section className="flex flex-1 flex-col items-center justify-center px-12 text-center">
-                <div className="mb-6 grid size-20 place-items-center rounded-[28px] bg-[var(--selected)] text-[var(--brand)]">
-                  <MessageCircle size={36} />
+                    <button
+                        type="button"
+                        aria-label="Tin nhắn"
+                        aria-pressed={!showSystem && !showContacts}
+                        onClick={() => {
+                            setShowSystem(false);
+                            setShowContacts(false);
+                        }}
+                        className={`flex w-full aspect-square flex-col items-center justify-center gap-2 rounded-2xl text-[10px] transition-colors hover:bg-white/10 ${!showSystem && !showContacts ? "bg-white/15 text-white" : ""}`}
+                    >
+                        <ChatBubbles size={23} />
+                        <span>Tin nhắn</span>
+                    </button>
+                    <button
+                        type="button"
+                        aria-label="Danh bạ"
+                        aria-pressed={showContacts}
+                        onClick={() => {
+                            setShowContacts(true);
+                            setShowSystem(false);
+                        }}
+                        className={`mt-2 flex min-h-16 w-full flex-col items-center justify-center gap-2 rounded-2xl text-[10px] hover:bg-white/10 ${showContacts ? "bg-white/15 text-white" : ""}`}
+                    >
+                        <Users size={23} aria-hidden="true" />
+                        <span>Danh bạ</span>
+                    </button>
+                    <div className="mt-auto flex w-full flex-col items-center">
+                        <button
+                            aria-label="Hệ thống"
+                            aria-pressed={showSystem}
+                            onClick={() => {
+                                setShowSystem(!showSystem);
+                                setShowContacts(false);
+                            }}
+                            className={`flex w-full flex-col items-center gap-2 rounded-2xl py-3 text-[10px] hover:bg-white/10 ${showSystem ? "bg-white/15 text-white" : ""}`}
+                        >
+                            <Options size={23} />
+                            Hệ thống
+                        </button>
+                        <ThemeSwitcher value={theme} onChange={setThemePreference} />
+                    </div>
+                </nav>
+                <div className="flex min-w-0 flex-1 overflow-hidden rounded-xl bg-[var(--surface)]">
+                    <section
+                        aria-label="Danh sách hội thoại"
+                        className="flex w-[320px] shrink-0 flex-col bg-[var(--surface)] p-3 max-[1250px]:w-[280px] max-[1100px]:w-[250px]"
+                    >
+                        <div className="sr-only">
+                            <h2 className="text-base font-bold tracking-[-0.5px]">
+                                Tin nhắn
+                            </h2>
+                            <span className="rounded-full bg-[var(--selected)] px-2 py-1 text-[9px] text-[var(--ink-muted)]">
+                                {connection?.phase === "connected"
+                                    ? "Zalo đã kết nối"
+                                    : "Chưa kết nối"}
+                            </span>
+                        </div>
+                        <label className="mb-1 flex items-center gap-2 rounded-xl bg-[var(--selected)] px-3 py-3">
+                            <Search size={17} className="text-[var(--ink-muted)]" />
+                            <input
+                                aria-label="Tìm hội thoại"
+                                placeholder="Tìm hội thoại…"
+                                value={query}
+                                onChange={(e) => setQuery(e.target.value)}
+                                className="w-full min-w-0 bg-transparent text-[11px] outline-none placeholder:text-[var(--ink-muted)]"
+                            />
+                        </label>
+                        <PlatformFilters
+                            value={filter}
+                            onChange={(value) => {
+                                setFilter(value);
+                                setShowSystem(false);
+                                setShowContacts(false);
+                            }}
+                        />
+                        <button
+                            type="button"
+                            aria-pressed={unreadOnly}
+                            onClick={() => setUnreadOnly(!unreadOnly)}
+                            className="mb-2 rounded-xl bg-[var(--selected)] px-3 py-2 text-left text-sm text-[var(--ink)]"
+                        >
+                            {unreadOnly ? "Đang lọc: chưa đọc" : "Chỉ hiện chưa đọc"}
+                        </button>
+                        <div
+                            data-inbox-scroll
+                            className="min-h-0 flex-1 space-y-1 overflow-y-auto"
+                            onScroll={(event) => {
+                                const node = event.currentTarget;
+                                if (
+                                    snapshot?.conversationNext &&
+                                    node.scrollHeight - node.scrollTop - node.clientHeight < 160
+                                )
+                                    void loadMoreInbox();
+                            }}
+                        >
+                            {list.map((c) => (
+                                <InboxRow
+                                    key={c.id}
+                                    conversation={c}
+                                    selected={current?.id === c.id}
+                                    pinned={pinned.includes(c.id)}
+                                    onPin={togglePin}
+                                    onSelect={selectConversation}
+                                />
+                            ))}
+                            {snapshot?.conversationNext ? (
+                                <div className="px-2 py-3">
+                                    <button
+                                        aria-busy={loadingInbox}
+                                        disabled={loadingInbox}
+                                        onClick={() => void loadMoreInbox()}
+                                        className="min-h-11 w-full rounded-xl bg-[var(--selected)] px-3 py-2 text-sm text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
+                                    >
+                                        {loadingInbox
+                                            ? "Đang tải hội thoại…"
+                                            : "Tải thêm hội thoại"}
+                                    </button>
+                                </div>
+                            ) : null}
+                            {!list.length ? (
+                                <p className="px-3 py-8 text-center text-xs leading-6 text-[var(--ink-muted)]">
+                                    {query
+                                        ? "Không tìm thấy hội thoại."
+                                        : "Hội thoại của bạn sẽ xuất hiện ở đây sau khi kết nối."}
+                                </p>
+                            ) : null}
+                        </div>
+                    </section>
+                    <div className="relative flex min-w-0 flex-1 flex-col">
+                        {error ? (
+                            <div
+                                role="alert"
+                                className="flex items-center gap-2 bg-[var(--danger-surface)] px-4 py-2 text-xs text-[var(--danger)]"
+                            >
+                                <span className="flex-1">{error}</span>
+                                <button
+                                    aria-label="Đóng thông báo lỗi"
+                                    onClick={() => setError("")}
+                                >
+                                    <X size={15} />
+                                </button>
+                            </div>
+                        ) : null}
+                        {!showSystem &&
+                            isTauri() &&
+                            [connection, messenger].some(
+                                (account) => account?.phase === "auth_required",
+                            ) ? (
+                            <div
+                                role="status"
+                                className="flex items-center gap-3 bg-[var(--surface)] px-4 py-1 text-sm"
+                            >
+                                <span className="flex-1 text-[var(--ink-muted)]">
+                                    Đăng nhập{" "}
+                                    {[
+                                        connection?.phase === "auth_required" ? "Zalo" : null,
+                                        messenger?.phase === "auth_required" ? "Messenger" : null,
+                                    ]
+                                        .filter(Boolean)
+                                        .join(" và ")}{" "}
+                                    để nhận tin nhắn.
+                                </span>
+                                <button
+                                    className="min-h-11 rounded-xl px-4 font-semibold text-[var(--brand)] hover:bg-[var(--surface-hover)]"
+                                    onClick={() => {
+                                        setShowSystem(true);
+                                        setShowContacts(false);
+                                    }}
+                                >
+                                    Đăng nhập
+                                </button>
+                            </div>
+                        ) : null}
+                        {showContacts ? (
+                            <ContactsPane
+                                connected={connection?.phase === "connected"}
+                                messengerConnected={messenger?.phase === "connected"}
+                                onOpen={(value) => {
+                                    setOpenedContact(value);
+                                    setFilter("all");
+                                    setQuery("");
+                                    setUnreadOnly(false);
+                                    select(value.conversation.id);
+                                    setShowContacts(false);
+                                    setShowSystem(false);
+                                    void api
+                                        .snapshot(inboxPages)
+                                        .then(value => setSnapshot(current => retainSnapshot(current, value)))
+                                        .catch(() => { });
+                                }}
+                            />
+                        ) : showSystem ? (
+                            <section className="min-h-0 flex-1 overflow-auto p-2">
+                                <span className="flex gap-2 mt-2">
+                                    <Options size={30} className="mb-5 text-[var(--brand)]" />
+                                    <h1 className="text-2xl font-semibold">Hệ thống</h1>
+                                </span>
+                                <section aria-label="Kết nối tài khoản" className="">
+                                    <h2 className="text-lg font-bold">Kết nối tài khoản</h2>
+                                    <p className="mt-1 text-sm text-[var(--ink-muted)]">
+                                        Quản lý các tài khoản của bạn trong một hộp thư.
+                                    </p>
+                                    <div className="mt-5 grid grid-cols-[repeat(auto-fit,minmax(min(100%,260px),1fr))] items-stretch gap-4">
+                                        <ConnectionPanel
+                                            connection={connection}
+                                            onChange={connectionChanged}
+                                            onError={onError}
+                                        />
+                                        <MessengerPanel
+                                            connection={messenger}
+                                            onChange={messengerChanged}
+                                            onError={onError}
+                                        />
+                                        <UpcomingPlatforms />
+                                    </div>
+                                </section>
+                                <NotificationSettings onError={onError} />
+                                <MediaCacheSettings onError={onError} />
+                                <details className="mt-6 rounded-2xl border border-[var(--divider)] p-5">
+                                    <summary className="text-sm font-semibold">
+                                        Kiểm tra hệ thống
+                                    </summary>
+                                    <RecoveryCheck
+                                        messenger={messenger}
+                                        zalo={connection}
+                                        ready={
+                                            connection?.phase === "connected" &&
+                                            messenger?.phase === "connected"
+                                        }
+                                        onError={onError}
+                                    />
+                                </details>
+                            </section>
+                        ) : current ? (
+                            <ConversationPane
+                                key={current.id}
+                                conversation={current}
+                                canSend={
+                                    !current.fixture &&
+                                    (openedContact?.conversation.id !== current.id ||
+                                        openedContact.accountActive) &&
+                                    (current.platform === "zalo"
+                                        ? connection?.phase === "connected"
+                                        : messenger?.phase === "connected")
+                                }
+                                onError={onError}
+                                infoOpen={infoOpen}
+                                onToggleInfo={toggleInfo}
+                            />
+                        ) : query || filter !== "all" ? (
+                            <section className="flex min-w-0 flex-1 flex-col items-center justify-center px-10 text-center">
+                                <Search size={32} className="mb-5 text-[var(--ink-subtle)]" />
+                                <h1 className="text-xl font-semibold">
+                                    Không có hội thoại phù hợp
+                                </h1>
+                                <p className="mt-3 max-w-xs text-xs leading-6 text-[var(--ink-muted)]">
+                                    Thử đổi từ khóa hoặc nền tảng để tìm cuộc trò chuyện của bạn.
+                                </p>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setFilter("all");
+                                        setQuery("");
+                                    }}
+                                    className="mt-5 rounded-[12px] bg-[var(--brand-soft)] px-4 py-3 text-xs font-semibold text-[var(--brand)]"
+                                >
+                                    Xóa bộ lọc
+                                </button>
+                            </section>
+                        ) : (
+                            <section className="flex flex-1 flex-col items-center justify-center px-12 text-center">
+                                <div className="mb-6 grid size-20 place-items-center rounded-[28px] bg-[var(--selected)] text-[var(--brand)]">
+                                    <MessageCircle size={36} />
+                                </div>
+                                <h1 className="text-2xl font-semibold tracking-tight">
+                                    Mọi cuộc trò chuyện,
+                                    <br />
+                                    một không gian.
+                                </h1>
+                                <p className="mt-4 max-w-xs text-xs leading-6 text-[var(--ink-muted)]">
+                                    Đăng nhập Messenger hoặc Zalo để nhận và trả lời tin nhắn của
+                                    bạn.
+                                </p>
+                                <button
+                                    onClick={() => {
+                                        setShowSystem(true);
+                                        setFilter("all");
+                                        setQuery("");
+                                    }}
+                                    className="mt-6 rounded-[12px] bg-[var(--brand)] px-5 py-3 text-xs font-bold text-[var(--on-brand)]"
+                                >
+                                    Đăng nhập tài khoản
+                                </button>
+                            </section>
+                        )}
+                    </div>
                 </div>
-                <h1 className="text-2xl font-semibold tracking-tight">
-                  Mọi cuộc trò chuyện,
-                  <br />
-                  một không gian.
-                </h1>
-                <p className="mt-4 max-w-xs text-xs leading-6 text-[var(--ink-muted)]">
-                  Đăng nhập Messenger hoặc Zalo để nhận và trả lời tin nhắn của
-                  bạn.
-                </p>
-                <button
-                  onClick={() => {
-                    setShowSystem(true);
-                    setFilter("all");
-                    setQuery("");
-                  }}
-                  className="mt-6 rounded-[12px] bg-[var(--brand)] px-5 py-3 text-xs font-bold text-[var(--on-brand)]"
-                >
-                  Đăng nhập tài khoản
-                </button>
-              </section>
-            )}
-          </div>
-        </div>
-        {current && !showSystem && !showContacts && infoOpen ? (
-          <>
-            <div className="hidden min-[1180px]:flex">
-              <ConversationInfo
-                conversation={current}
-                onClose={() => setInfoOpen(false)}
-              />
+                {current && !showSystem && !showContacts && infoOpen ? (
+                    <ConversationInfo
+                        key={current.id}
+                        conversation={current}
+                        onClose={closeInfo}
+                    />
+                ) : null}
             </div>
-            <div className="min-[1180px]:hidden">
-              <ConversationInfo
-                overlay
-                conversation={current}
-                onClose={() => setInfoOpen(false)}
-              />
-            </div>
-          </>
-        ) : null}
-      </div>
-    </main>
-  );
+        </main>
+    );
 }
+
+const InboxRow = memo(function InboxRow({
+    conversation,
+    selected,
+    pinned,
+    onPin,
+    onSelect,
+}: {
+    conversation: Conversation;
+    selected: boolean;
+    pinned: boolean;
+    onPin: (id: string) => void;
+    onSelect: (id: string) => void;
+}) {
+    return (
+        <ConversationRow
+            conversation={conversation}
+            selected={selected}
+            pinned={pinned}
+            onPin={() => onPin(conversation.id)}
+            onSelect={() => onSelect(conversation.id)}
+        />
+    );
+});

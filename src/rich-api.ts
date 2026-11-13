@@ -88,12 +88,17 @@ export type Action =
   | "recall"
   | "sticker";
 export const mediaURL = (id: string) => convertFileSrc(id, "uim");
+export const mediaThumbnailURL = (id: string, attachmentId: string) =>
+  `${mediaURL(id)}/thumbnail/${encodeURIComponent(attachmentId)}`;
 export const richApi = {
-  prepare: async (conversationId: string, messageIds: string[]) => {
-    await invoke("g3_prepare_media", {
+  visibleMedia: async (
+    conversationId: string | null,
+    attachmentIds: string[],
+  ) => {
+    await invoke("g3_visible_media", {
       version: 1,
       conversationId,
-      messageIds,
+      attachmentIds,
     });
   },
   retention: async (days: number) => {

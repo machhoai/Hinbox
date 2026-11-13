@@ -10,12 +10,14 @@ import type { Message } from "../contracts";
 import { SharedMediaGroup } from "./SharedMediaGroup";
 const calls = vi.hoisted(() => ({
   page: vi.fn(),
-  prepare: vi.fn().mockResolvedValue(undefined),
+  visibleMedia: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("../api", () => ({ api: { sharedMediaPage: calls.page } }));
 vi.mock("../rich-api", () => ({
   mediaURL: (id: string) => `uim://${id}`,
-  richApi: { prepare: calls.prepare },
+  mediaThumbnailURL: (id: string, attachment: string) =>
+    `uim://${id}/thumbnail/${attachment}`,
+  richApi: { visibleMedia: calls.visibleMedia },
 }));
 afterEach(() => {
   cleanup();
@@ -59,12 +61,19 @@ it("loads the next media page on scroll without showing totals or repeating medi
   );
   render(<SharedMediaGroup conversationId="chat" kind="image" />);
   const list = await screen.findByRole("list", { name: "Ảnh" });
+  const newest = await screen.findByRole("button", { name: "photo-100.png" });
+  expect(newest.querySelector("img")).toHaveAttribute(
+    "src",
+    "uim://f-100/thumbnail/a-100",
+  );
+  expect(screen.queryByAltText("photo-100.png")).not.toBeInTheDocument();
+  // A list without a layout box must wait for a real scroll before paging.
+  expect(calls.page).toHaveBeenCalledTimes(1);
   Object.defineProperties(list, {
     scrollHeight: { value: 1000, configurable: true },
     clientHeight: { value: 200, configurable: true },
     scrollTop: { value: 790, writable: true, configurable: true },
   });
-  await screen.findByRole("button", { name: "photo-100.png" });
   fireEvent.scroll(list);
   await screen.findByRole("button", { name: "photo-0.png" });
   expect(calls.page).toHaveBeenCalledWith("chat", "image", "m-1");
@@ -87,6 +96,8 @@ it("loads the next media page on scroll without showing totals or repeating medi
     "src",
     "uim://f-100",
   );
+  fireEvent(screen.getByRole("dialog"), new Event("close"));
+  expect(screen.queryByAltText("photo-100.png")).not.toBeInTheDocument();
 });
 it("waits for a section to open and retries a failed page", async () => {
   calls.page.mockRejectedValueOnce(new Error("offline")).mockResolvedValue([]);
@@ -99,5 +110,5 @@ it("waits for a section to open and retries a failed page", async () => {
     await screen.findByRole("button", { name: "Chưa tải được. Thử lại" }),
   );
   await waitFor(() => expect(calls.page).toHaveBeenCalledTimes(2));
-  expect(calls.prepare).not.toHaveBeenCalled();
+  expect(calls.visibleMedia).not.toHaveBeenCalled();
 });

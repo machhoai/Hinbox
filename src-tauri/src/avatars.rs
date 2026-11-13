@@ -379,11 +379,14 @@ mod tests {
             .query_row("SELECT count(*) FROM messages", [], |r| r.get(0))
             .unwrap();
         db.connection
-            .execute_batch("DROP TABLE friend_requests; DROP TABLE friend_request_sync; DROP TABLE contact_staging; DROP TABLE contact_sync; DROP TABLE contacts; DROP TABLE avatar_cache; PRAGMA user_version=8;")
+            .execute_batch("DROP TABLE conversation_members; DROP TABLE zalo_aliases; DROP TABLE friend_actions; DROP TABLE friend_requests; DROP TABLE friend_request_sync; DROP TABLE contact_staging; DROP TABLE contact_sync; DROP TABLE contacts; DROP TABLE avatar_cache; PRAGMA user_version=8;")
             .unwrap();
         drop(db);
         let db = Database::open(&temp.path().join("inbox.sqlite3")).unwrap();
-        assert_eq!(db.stored_version().unwrap(), 13);
+        assert_eq!(
+            db.stored_version().unwrap(),
+            crate::database::SCHEMA_VERSION
+        );
         assert_eq!(
             db.connection
                 .query_row("SELECT count(*) FROM messages", [], |r| r.get::<_, i64>(0))
@@ -496,7 +499,15 @@ mod tests {
         assert_eq!(cached.state, "ready");
         let file = cached.file_id.unwrap();
         let store = db.media_store.clone().unwrap();
-        assert_eq!(store.response(&db, &file, None).unwrap().status(), 200);
+        assert_eq!(
+            store
+                .prepare_read(&db, &file)
+                .unwrap()
+                .response(None)
+                .unwrap()
+                .status(),
+            200
+        );
         assert!(db.claim_avatar(&account).unwrap().is_none());
         drop(db);
         let mut db = Database::open(&temp.path().join("inbox.sqlite3")).unwrap();

@@ -1,4 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { Profiler } from "react";
 import {
   act,
   cleanup,
@@ -17,6 +18,30 @@ vi.mock("./rich-api", () => ({
 }));
 const id = "f7a53580-0014-4b88-a207-551fe5887701";
 const photo = "f7a53580-0014-4b88-a207-551fe5887702";
+
+it("does not commit a render every two seconds for an unchanged cached avatar", async () => {
+  vi.useFakeTimers();
+  try {
+    calls.invoke.mockResolvedValue({ id, fileId: photo, state: "ready" });
+    const rendered = vi.fn();
+    render(
+      <Profiler id="avatar" onRender={rendered}>
+        <Avatar name="Cached" conversationId="idle-noop-avatar" />
+      </Profiler>,
+    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    const initial = rendered.mock.calls.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(6000);
+    });
+    expect(calls.invoke).toHaveBeenCalledTimes(1);
+    expect(rendered).toHaveBeenCalledTimes(initial);
+  } finally {
+    vi.useRealTimers();
+  }
+});
 afterEach(() => {
   cleanup();
   calls.invoke.mockReset();

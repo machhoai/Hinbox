@@ -1,11 +1,9 @@
 use crate::error::CoreError;
-#[cfg(any(test, not(windows)))]
 use std::path::Path;
 use std::path::PathBuf;
 
 // Resolve Windows packaged-app redirection before handing a path to a child
 // process. Python/Node may otherwise see a different DB at the logical path.
-#[cfg(any(test, not(windows)))]
 pub(crate) fn canonical(path: &Path) -> Result<PathBuf, CoreError> {
     let resolved = std::fs::canonicalize(path)?;
     #[cfg(windows)]

@@ -104,6 +104,9 @@ func (c *threadCatalog) observe(data *table.LSTable) {
 		}
 		c.participants[member.ThreadKey][member.ContactId] = true
 	}
+	for _, member := range data.LSRemoveParticipantFromThread {
+		delete(c.participants[member.ThreadKey], member.ParticipantId)
+	}
 }
 
 func foldName(name string) string {

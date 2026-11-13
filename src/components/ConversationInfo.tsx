@@ -1,23 +1,24 @@
-import { useState } from "react";
+import { memo, useEffect, useState } from "react";
 import { X, Users } from "../icons";
 import type { Conversation } from "../contracts";
 import { Avatar } from "./DesignSystem";
 import { EmojiText } from "./Emoji";
 import { SharedMediaGroup } from "./SharedMediaGroup";
-export function ConversationInfo({
+import { api } from "../api";
+import { watchDatabase } from "../database-updates";
+import { retainData } from "../poll-data";
+export const ConversationInfo = memo(function ConversationInfo({
   conversation,
   onClose,
-  overlay = false,
 }: {
   conversation: Conversation;
   onClose: () => void;
-  overlay?: boolean;
 }) {
   const [membersOpen, setMembersOpen] = useState(true);
   return (
     <aside
       aria-label="Thông tin hội thoại"
-      className={`flex min-h-0 flex-col gap-2 overflow-y-auto ${overlay ? "absolute inset-y-1 right-1 z-30 w-[280px] rounded-[28px] bg-[var(--glass-rail)] p-1 shadow-2xl" : "w-[280px]"}`}
+      className="flex min-h-0 w-[280px] shrink-0 flex-col gap-2 overflow-y-auto max-[1179px]:absolute max-[1179px]:inset-y-1 max-[1179px]:right-1 max-[1179px]:z-30 max-[1179px]:rounded-[28px] max-[1179px]:bg-[var(--glass-rail)] max-[1179px]:p-1 max-[1179px]:shadow-2xl"
     >
       <section className="shrink-0 rounded-[28px] bg-[var(--surface-raised)] px-5 pb-4 pt-5 text-[var(--ink)]">
         <header className="mb-4 flex items-center justify-between gap-2">
@@ -73,10 +74,10 @@ export function ConversationInfo({
           </button>
         </div>
         {membersOpen ? (
-          <p className="text-[12px] leading-6 text-[var(--ink-muted)]">
-            Danh sách thành viên sẽ xuất hiện khi connector đồng bộ dữ liệu hội
-            thoại.
-          </p>
+          <ConversationMembers
+            key={conversation.id}
+            conversationId={conversation.id}
+          />
         ) : (
           <p className="text-xs text-[var(--ink-muted)]">
             Danh sách đang thu gọn.
@@ -84,5 +85,80 @@ export function ConversationInfo({
         )}
       </section>
     </aside>
+  );
+});
+
+function ConversationMembers({ conversationId }: { conversationId: string }) {
+  const [members, setMembers] = useState<Awaited<
+    ReturnType<typeof api.conversationMembers>
+  > | null>(null);
+  const [query, setQuery] = useState("");
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let active = true;
+    const stop = watchDatabase(async () => {
+      try {
+        const rows = await api.conversationMembers(conversationId);
+        if (active) {
+          setMembers((current) => retainData(current, rows));
+          setFailed(false);
+        }
+      } catch {
+        if (active) setFailed(true);
+        return true;
+      }
+    });
+    return () => {
+      active = false;
+      stop();
+    };
+  }, [conversationId]);
+  const term = query.trim().toLocaleLowerCase("vi");
+  const matches = members?.filter((member) =>
+    [member.name, member.profileName].some((name) =>
+      name.toLocaleLowerCase("vi").includes(term),
+    ),
+  );
+  return (
+    <div className="space-y-2 text-sm">
+      {!!members?.length && (
+        <label className="block text-[var(--ink-muted)]">
+          Tìm thành viên
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            className="mt-1 min-h-11 w-full rounded-xl bg-[var(--surface)] px-3 text-[var(--ink)] focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
+          />
+        </label>
+      )}
+      {matches?.length ? (
+        <ul
+          aria-label="Thành viên đã đồng bộ"
+          className="max-h-64 space-y-1 overflow-auto"
+        >
+          {matches.map((member) => (
+            <li key={member.sourceId} className="break-words px-1 py-1">
+              <EmojiText text={member.name} />
+              {member.profileName && member.profileName !== member.name && (
+                <p className="text-xs text-[var(--ink-muted)]">
+                  <EmojiText text={member.profileName} />
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p role="status" className="text-[var(--ink-muted)]">
+          {failed
+            ? "Chưa đọc được thành viên đã lưu."
+            : members === null
+              ? "Đang đọc thành viên…"
+              : members.length
+                ? "Không có thành viên khớp tên."
+                : "Chưa có thành viên được đồng bộ."}
+        </p>
+      )}
+    </div>
   );
 }

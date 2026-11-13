@@ -1,6 +1,17 @@
 use crate::{database::Database, error::CoreError, rich::OperationInput, vault::Vault};
 use rusqlite::{OptionalExtension, params};
 use serde::Deserialize;
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
+
+pub(crate) struct VisibleMedia {
+    conversation: String,
+    account: String,
+    attachments: VecDeque<String>,
+    updated: Instant,
+}
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct ReceiptUpdate {
@@ -152,47 +163,75 @@ impl Database {
         })
         .map(Some)
     }
-    pub fn prepare_media(&mut self, cid: &str, message_ids: &[String]) -> Result<usize, CoreError> {
-        if message_ids.len() > 1000
-            || message_ids
+    pub(crate) fn set_visible_media(
+        &mut self,
+        conversation: Option<String>,
+        attachments: Vec<String>,
+    ) -> Result<(), CoreError> {
+        if attachments.len() > 64
+            || attachments
                 .iter()
                 .any(|id| !crate::media_store::valid_id(id))
         {
             return Err(CoreError::Invalid);
         }
-        if self.operation_scope(cid).is_err() {
-            return Ok(0);
+        self.visible_media = match conversation.filter(|_| !attachments.is_empty()) {
+            Some(conversation) => {
+                self.operation_scope(&conversation)
+                    .ok()
+                    .map(|(account, _, _, _)| VisibleMedia {
+                        conversation,
+                        account,
+                        attachments: attachments.into(),
+                        updated: Instant::now(),
+                    })
+            }
+            None => None,
+        };
+        Ok(())
+    }
+
+    // Materialize one automatic download only when a slot can dispatch it.
+    // Scrolling replaces candidates without leaving queued work in SQLite.
+    pub(crate) fn queue_visible_download(
+        &mut self,
+        account: &str,
+    ) -> Result<Option<String>, CoreError> {
+        let Some(view) = &mut self.visible_media else {
+            return Ok(None);
+        };
+        if view.account != account || view.updated.elapsed() > Duration::from_secs(30) {
+            return Ok(None);
         }
-        let mut query=self.connection.prepare("SELECT a.id FROM attachments a JOIN messages m ON m.id=a.message_id WHERE m.conversation_id=?1 AND m.id IN (SELECT value FROM json_each(?2)) AND (a.kind IN ('image','video','audio','sticker') OR (a.kind='file' AND lower(a.filename) LIKE '%.bin')) AND a.state='pending' AND m.recalled=0 ORDER BY m.source_time DESC,m.id DESC LIMIT 1000")?;
-        let ids = query
-            .query_map(
-                params![
-                    cid,
-                    serde_json::to_string(message_ids).map_err(|_| CoreError::Invalid)?
-                ],
-                |r| r.get::<_, String>(0),
-            )?
-            .collect::<Result<Vec<_>, _>>()?;
-        drop(query);
-        let mut count = 0;
-        for id in ids {
-            self.queue_operation(&OperationInput {
-                version: 1,
-                conversation_id: cid.into(),
-                client_id: uuid::Uuid::new_v4().to_string(),
-                operation: "download".into(),
-                target_id: Some(id),
-                body: String::new(),
-                file_id: None,
-                files: vec![],
-                thumbnail_id: None,
-                width: 0,
-                height: 0,
-                seconds: 0.0,
-            })?;
-            count += 1;
+        let conversation = view.conversation.clone();
+        while let Some(id) = view.attachments.pop_front() {
+            let pending: bool = self.connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM attachments a JOIN messages m ON m.id=a.message_id
+                 WHERE a.id=?1 AND m.conversation_id=?2 AND m.recalled=0 AND a.state='pending'
+                 AND (a.kind IN ('image','video','audio','sticker') OR (a.kind='file' AND lower(a.filename) LIKE '%.bin'))
+                 AND NOT EXISTS(SELECT 1 FROM operations o WHERE o.target_id=a.id AND o.operation='download' AND o.state IN ('queued','sending')))",
+                params![id, conversation], |row| row.get(0),
+            )?;
+            if pending {
+                return self
+                    .queue_operation(&OperationInput {
+                        version: 1,
+                        conversation_id: conversation,
+                        client_id: uuid::Uuid::new_v4().to_string(),
+                        operation: "download".into(),
+                        target_id: Some(id),
+                        body: String::new(),
+                        file_id: None,
+                        files: vec![],
+                        thumbnail_id: None,
+                        width: 0,
+                        height: 0,
+                        seconds: 0.0,
+                    })
+                    .map(Some);
+            }
         }
-        Ok(count)
+        Ok(None)
     }
     pub fn repair_zalo_own_messages(&mut self, vault: &Vault) -> Result<(), CoreError> {
         let done: bool = self.connection.query_row(

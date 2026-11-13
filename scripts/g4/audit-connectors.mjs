@@ -68,6 +68,8 @@ const files = [
   "research/upstream/mautrix-meta/pkg/messagix/table/enums.go",
   "research/upstream/mautrix-meta/pkg/messagix/table/sync_groups.go",
   "research/upstream/mautrix-meta/pkg/connector/startchat.go",
+  "research/upstream/mautrix-meta/pkg/connector/ids.go",
+  "research/upstream/mautrix-meta/pkg/metaid/ids.go",
 ];
 const sources = {};
 for (const file of files) {

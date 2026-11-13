@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from "react";
+import { useVisibleMedia } from "../visible-media";
+import { watchDatabase } from "../database-updates";
+import { retainRows } from "../poll-data";
 import { api } from "../api";
 import type { Message } from "../contracts";
-import { mediaURL, richApi } from "../rich-api";
+import { mediaThumbnailURL, mediaURL, richApi } from "../rich-api";
 import { Image, Video, Files, Music, Sticker, ChevronDown, X } from "../icons";
 import { EmojiText } from "./Emoji";
+import { AttachmentThumbnail } from "./AttachmentThumbnail";
 
 const kinds = {
   image: { label: "Ảnh", Icon: Image },
@@ -58,8 +62,11 @@ export function SharedMediaGroup({
       setRows((current) => {
         const merged = new Map(current.map((m) => [m.id, m]));
         for (const message of page) merged.set(message.id, message);
-        return [...merged.values()].sort(
-          (a, b) => b.sourceTime - a.sourceTime || b.id.localeCompare(a.id),
+        return retainRows(
+          current,
+          [...merged.values()].sort(
+            (a, b) => b.sourceTime - a.sourceTime || b.id.localeCompare(a.id),
+          ),
         );
       });
       if (older || cursor.current === null) {
@@ -69,15 +76,6 @@ export function SharedMediaGroup({
         // An ongoing history sync can add older media after a previous end page.
         ended.current = false;
       }
-      const pending = page
-        .filter((m) =>
-          m.rich?.attachments.some(
-            (a) => a.kind === kind && a.state === "pending",
-          ),
-        )
-        .map((m) => m.id);
-      if (kind !== "file" && pending.length)
-        await richApi.prepare(conversationId, pending);
       // Older loaded pages also need their thumbnails refreshed after a download.
       if (!older) {
         const pageIds = new Set(page.map((m) => m.id));
@@ -119,8 +117,10 @@ export function SharedMediaGroup({
           );
       }
       if (token === generation.current) setError(false);
+      return true;
     } catch {
       if (token === generation.current) setError(true);
+      return false;
     } finally {
       if (token === generation.current) {
         loading.current = false;
@@ -135,9 +135,10 @@ export function SharedMediaGroup({
   });
   useEffect(() => {
     if (!open) return;
-    void loadRef.current(false);
-    const timer = setInterval(() => void loadRef.current(false), 4000);
-    return () => clearInterval(timer);
+    return watchDatabase(async () => {
+      // Retry a refresh skipped while the user loads an older page.
+      return loading.current || (await loadRef.current(false)) === false;
+    });
   }, [open]);
   useEffect(
     () => () => {
@@ -153,6 +154,7 @@ export function SharedMediaGroup({
       !busy &&
       !error &&
       node &&
+      node.clientHeight > 0 &&
       node.scrollHeight <= node.clientHeight + 1 &&
       !ended.current
     )
@@ -191,7 +193,12 @@ export function SharedMediaGroup({
           className={`max-h-56 overflow-y-auto pb-3 pt-1 ${kind === "file" ? "space-y-2" : "grid grid-cols-3 gap-2"}`}
         >
           {items.map(({ file, messageId }) => (
-            <li key={file.id}>
+            <MediaTile
+              key={file.id}
+              conversationId={conversationId}
+              attachmentId={file.id}
+              pending={open && kind !== "file" && file.state === "pending"}
+            >
               <button
                 aria-label={file.name}
                 onClick={() => {
@@ -212,28 +219,10 @@ export function SharedMediaGroup({
                 {(kind === "image" || kind === "sticker") &&
                 file.state === "ready" &&
                 file.fileId ? (
-                  <img
+                  <AttachmentThumbnail
                     className={`size-full ${kind === "sticker" ? "object-contain p-1" : "object-cover"}`}
-                    src={mediaURL(file.fileId)}
-                    alt=""
-                    loading="lazy"
+                    src={mediaThumbnailURL(file.fileId, file.id)}
                   />
-                ) : kind === "video" &&
-                  file.state === "ready" &&
-                  file.fileId ? (
-                  <>
-                    <video
-                      className="pointer-events-none size-full object-cover"
-                      src={mediaURL(file.fileId)}
-                      preload="metadata"
-                      muted
-                      playsInline
-                      aria-hidden="true"
-                    />
-                    <span className="pointer-events-none absolute inset-0 grid place-items-center bg-black/10 text-white">
-                      <Video size={22} />
-                    </span>
-                  </>
                 ) : (
                   <Icon
                     size={26}
@@ -246,7 +235,7 @@ export function SharedMediaGroup({
                   </span>
                 ) : null}
               </button>
-            </li>
+            </MediaTile>
           ))}
           {busy ? (
             <li
@@ -290,7 +279,7 @@ export function SharedMediaGroup({
             <video
               src={mediaURL(preview.fileId)}
               controls
-              preload="metadata"
+              preload="none"
               aria-label={preview.name}
               className="max-h-[75vh] max-w-full"
             >
@@ -300,7 +289,7 @@ export function SharedMediaGroup({
             <audio
               src={mediaURL(preview.fileId)}
               controls
-              preload="metadata"
+              preload="none"
               aria-label={preview.name}
             />
           ) : (
@@ -314,4 +303,19 @@ export function SharedMediaGroup({
       </dialog>
     </>
   );
+}
+
+function MediaTile({
+  conversationId,
+  attachmentId,
+  pending,
+  children,
+}: {
+  conversationId: string;
+  attachmentId: string;
+  pending: boolean;
+  children: React.ReactNode;
+}) {
+  const ref = useVisibleMedia(conversationId, attachmentId, pending);
+  return <li ref={ref}>{children}</li>;
 }

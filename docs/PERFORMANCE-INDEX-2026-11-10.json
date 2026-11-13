@@ -1,0 +1,153 @@
+{
+  "date": "2026-11-10",
+  "scope": "Index for latest attachment download result only; N+1 batching and other performance issues remain",
+  "schemaVersion": 14,
+  "migration": "src-tauri/migrations/014_download_history_index.sql",
+  "index": {
+    "name": "download_history_latest",
+    "columns": ["target_id", "created_at DESC", "id DESC"],
+    "predicate": "operation='download'",
+    "coversFinishedAndFailed": true
+  },
+  "validationOnConsistentCopy": {
+    "beforeMedianMs": 2.466,
+    "beforePlan": [
+      [4, 0, 0, "SCAN operations"],
+      [21, 0, 0, "USE TEMP B-TREE FOR ORDER BY"]
+    ],
+    "afterMedianMs": 0.006,
+    "afterPlan": [
+      [
+        5,
+        0,
+        0,
+        "SEARCH operations USING INDEX download_history_latest (target_id=?)"
+      ]
+    ],
+    "schema": 14,
+    "unchangedTables": {
+      "accounts": 0,
+      "conversations": 0,
+      "messages": 0,
+      "attachments": 0,
+      "operations": 0,
+      "drafts": 0,
+      "outbox": 0,
+      "contacts": 0,
+      "friend_requests": 0
+    },
+    "integrityCheck": "ok",
+    "foreignKeyErrors": 0
+  },
+  "dailyProfileValidation": {
+    "schema": 14,
+    "indexPresent": true,
+    "quickCheck": "ok",
+    "foreignKeyErrors": 0,
+    "missingBaselineKeys": {
+      "messages": 0,
+      "conversations": 0,
+      "attachments": 0,
+      "operations": 0,
+      "outbox": 0
+    },
+    "draftsChanged": 0
+  },
+  "backupDirectoryRelativeToDailyProfile": "maintenance-backups/perf-index-20261110-43fe1063",
+  "nativeTiming": {
+    "method": "7 samples per page, fixed cursor and identical 100 local message IDs verified before/after; live debug app with background work",
+    "before": {
+      "phase": "before",
+      "schema": 13,
+      "pages": [
+        {
+          "rows": 100,
+          "attachments": 77,
+          "minMs": 384.3,
+          "medianMs": 647.9,
+          "maxMs": 1850.8
+        },
+        {
+          "rows": 100,
+          "attachments": 6,
+          "minMs": 97.7,
+          "medianMs": 105.3,
+          "maxMs": 172.9
+        },
+        {
+          "rows": 100,
+          "attachments": 22,
+          "minMs": 156.6,
+          "medianMs": 230.1,
+          "maxMs": 1194.5
+        }
+      ]
+    },
+    "afterDuringStartup": {
+      "phase": "after",
+      "schema": 14,
+      "pages": [
+        {
+          "rows": 100,
+          "attachments": 77,
+          "minMs": 141.3,
+          "medianMs": 602.7,
+          "maxMs": 661.5
+        },
+        {
+          "rows": 100,
+          "attachments": 6,
+          "minMs": 56.7,
+          "medianMs": 59,
+          "maxMs": 1056.2
+        },
+        {
+          "rows": 100,
+          "attachments": 22,
+          "minMs": 64.4,
+          "medianMs": 74.4,
+          "maxMs": 78.4
+        }
+      ]
+    },
+    "afterBothSessionsConnected": {
+      "phase": "after",
+      "schema": 14,
+      "pages": [
+        {
+          "rows": 100,
+          "attachments": 77,
+          "minMs": 126.9,
+          "medianMs": 136.4,
+          "maxMs": 225.7
+        },
+        {
+          "rows": 100,
+          "attachments": 6,
+          "minMs": 119.5,
+          "medianMs": 127.1,
+          "maxMs": 127.9
+        },
+        {
+          "rows": 100,
+          "attachments": 22,
+          "minMs": 123.5,
+          "medianMs": 131.1,
+          "maxMs": 257.7
+        }
+      ]
+    },
+    "main77AttachmentPageMedianReductionPercent": 78.9,
+    "limits": "Not a controlled end-to-end causal benchmark; light page became slower in final live sample; startup contention remains. Consistent-copy SQL benchmark isolates index impact."
+  },
+  "checks": {
+    "rustLibraryPassed": 74,
+    "ignoredLiveTests": 5,
+    "clippyWarningsDenied": "passed",
+    "nativeBuild": "passed",
+    "migrationPreservesRowsAndLatestTieOrdering": "passed",
+    "schema14WalImporterConnection": "passed"
+  },
+  "appState": "daily profile open with both platforms connected",
+  "otherPerformanceWorkCompleted": false
+}

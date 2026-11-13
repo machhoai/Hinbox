@@ -8,8 +8,13 @@ import {
   type RequestDirection,
   type RequestList,
 } from "../contacts-api";
+import { watchDatabase } from "../database-updates";
+import { retainData } from "../poll-data";
 import { errorText } from "../api";
 import { Avatar } from "./DesignSystem";
+import { ZaloPhoneLookup } from "./ZaloPhoneLookup";
+import { ZaloFriendConfirmation } from "./ZaloFriendConfirmation";
+import { useZaloFriendAction } from "./useZaloFriendAction";
 
 const button =
   "min-h-11 rounded-xl bg-[var(--selected)] px-4 py-2 text-sm font-semibold hover:bg-[var(--brand-soft)] focus-visible:outline-2 focus-visible:outline-[var(--brand)] disabled:opacity-40";
@@ -31,27 +36,23 @@ export function ContactsPane({
   useEffect(() => {
     if (!isTauri()) return;
     let alive = true;
-    let timer: ReturnType<typeof setTimeout>;
-    async function read() {
+    const stop = watchDatabase(async () => {
       try {
         const result = await contactsApi.accounts();
         if (alive) {
-          setAccounts(result);
+          setAccounts((current) => retainData(current, result));
           setError("");
         }
       } catch (e) {
         if (alive) setError(errorText(e));
+        throw e;
       } finally {
-        if (alive) {
-          setLoaded(true);
-          timer = setTimeout(() => void read(), 3000);
-        }
+        if (alive) setLoaded(true);
       }
-    }
-    void read();
+    });
     return () => {
       alive = false;
-      clearTimeout(timer);
+      stop();
     };
   }, []);
 
@@ -119,25 +120,19 @@ function PlatformContacts({
   onOpen: (value: OpenContact) => void;
 }) {
   const [selected, setSelected] = useState("");
-  const [view, setView] = useState<"friends" | RequestDirection>(
-    platform === "zalo" ? "friends" : "incoming",
+  const [view, setView] = useState<"friends" | "phone" | RequestDirection>(
+    "friends",
   );
   const label = platform === "zalo" ? "Zalo" : "Messenger";
   const account =
     accounts.find((a) => a.id === selected) ??
     accounts.find((a) => a.active) ??
     accounts[0];
-  const views =
-    platform === "zalo"
-      ? ([
-          ["friends", "Bạn bè"],
-          ["incoming", "Đã nhận"],
-          ["outgoing", "Đã gửi"],
-        ] as const)
-      : ([
-          ["incoming", "Đã nhận"],
-          ["outgoing", "Đã gửi"],
-        ] as const);
+  const views = [
+    ["friends", "Bạn bè"],
+    ["incoming", "Đã nhận"],
+    ["outgoing", "Đã gửi"],
+  ] as const;
 
   return (
     <div
@@ -149,7 +144,7 @@ function PlatformContacts({
       <p className="mt-3 text-sm text-[var(--ink-muted)]">
         {platform === "zalo"
           ? "Bạn bè và lời mời kết bạn Zalo của bạn."
-          : "Lời mời kết bạn Facebook của tài khoản Messenger. Danh sách bạn bè đang chờ xác minh độ đầy đủ."}
+          : "Bạn bè và lời mời kết bạn Facebook của tài khoản Messenger."}
       </p>
       {!isTauri() && (
         <p role="status" className="mt-5">
@@ -204,12 +199,29 @@ function PlatformContacts({
                 {text}
               </button>
             ))}
+            {platform === "zalo" && (
+              <button
+                className={`${button} aria-pressed:bg-[var(--brand-soft)] aria-pressed:text-[var(--brand)]`}
+                aria-pressed={view === "phone"}
+                onClick={() => setView("phone")}
+              >
+                Tra số điện thoại
+              </button>
+            )}
           </div>
-          {view === "friends" && platform === "zalo" ? (
+          {view === "friends" ? (
             <ContactList
               key={account.id}
               account={account}
               connected={connected && account.active}
+              onOpen={onOpen}
+            />
+          ) : view === "phone" ? (
+            <ZaloPhoneLookup
+              key={account.id}
+              accountId={account.id}
+              connected={connected && account.active}
+              buttonClass={button}
               onOpen={onOpen}
             />
           ) : (
@@ -218,7 +230,7 @@ function PlatformContacts({
               accountId={account.id}
               platform={platform}
               connected={connected && account.active}
-              direction={view === "friends" ? "incoming" : view}
+              direction={view}
               onOpen={onOpen}
             />
           )}
@@ -251,12 +263,16 @@ function FriendRequestList({
   onOpen: (value: OpenContact) => void;
 }) {
   const label = platform === "zalo" ? "Zalo" : "Messenger";
-  const RequestRow = platform === "zalo" ? "button" : "div";
   const [list, setList] = useState<RequestList | null>(null);
   const [readError, setReadError] = useState("");
   const [actionError, setActionError] = useState("");
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
+  const friendAction = useZaloFriendAction(accountId);
+  const [confirmation, setConfirmation] = useState<{
+    action: "accept" | "reject" | "undo";
+    contactId: string;
+  } | null>(null);
   const lifetime = useRef<AbortController | null>(null);
   const action = useRef(false);
   const syncing = list?.syncState === "queued" || list?.syncState === "syncing";
@@ -271,24 +287,22 @@ function FriendRequestList({
 
   useEffect(() => {
     let alive = true;
-    let timer: ReturnType<typeof setTimeout>;
-    async function read() {
+    const stop = watchDatabase(async () => {
       try {
         const data = await contactsApi.requests(accountId, direction);
         if (alive) {
-          setList(data);
+          setList((current) => retainData(current, data));
           setReadError("");
         }
+        return data.syncState === "queued" || data.syncState === "syncing";
       } catch (error) {
         if (alive) setReadError(errorText(error));
-      } finally {
-        if (alive) timer = setTimeout(() => void read(), 2000);
+        throw error;
       }
-    }
-    void read();
+    });
     return () => {
       alive = false;
-      clearTimeout(timer);
+      stop();
     };
   }, [accountId, direction, revision]);
 
@@ -361,14 +375,14 @@ function FriendRequestList({
           trong dữ liệu đã lưu
         </p>
       )}
-      {(readError || actionError) && (
-        <p role="alert" className="text-sm text-[var(--danger)]">
-          {readError || actionError}
+      {friendAction.status && (
+        <p role="status" className="text-sm text-[var(--ink-muted)]">
+          {friendAction.status}
         </p>
       )}
-      {platform === "messenger" && list && list.requests.length > 0 && (
-        <p className="text-xs text-[var(--ink-muted)]">
-          Mở chat từ lời mời Messenger đang chờ xác minh.
+      {(readError || actionError || friendAction.error) && (
+        <p role="alert" className="text-sm text-[var(--danger)]">
+          {readError || actionError || friendAction.error}
         </p>
       )}
       {list && list.requests.length > 0 && (
@@ -377,13 +391,9 @@ function FriendRequestList({
             const date = requestDate(request.sourceTime);
             return (
               <li key={request.contactId}>
-                <RequestRow
-                  disabled={platform === "zalo" ? busy : undefined}
-                  onClick={
-                    platform === "zalo"
-                      ? () => void run(request.contactId)
-                      : undefined
-                  }
+                <button
+                  disabled={busy}
+                  onClick={() => void run(request.contactId)}
                   className="flex min-h-16 w-full items-center gap-3 rounded-xl px-3 py-2 text-left hover:bg-[var(--selected)] focus-visible:outline-2 focus-visible:outline-[var(--brand)] disabled:cursor-default"
                 >
                   <Avatar
@@ -408,9 +418,76 @@ function FriendRequestList({
                     )}
                   </span>
                   <span className="shrink-0 text-xs text-[var(--brand)]">
-                    {platform === "zalo" ? "Mở chat" : ""}
+                    Mở chat
                   </span>
-                </RequestRow>
+                </button>
+                {platform === "zalo" && (
+                  <div className="flex flex-wrap gap-2 px-3 pb-2">
+                    {direction === "incoming" ? (
+                      <>
+                        <button
+                          className={button}
+                          disabled={
+                            !connected || friendAction.busy || syncing || busy
+                          }
+                          onClick={() =>
+                            setConfirmation({
+                              action: "accept",
+                              contactId: request.contactId,
+                            })
+                          }
+                        >
+                          Chấp nhận
+                        </button>
+                        <button
+                          className={button}
+                          disabled={
+                            !connected || friendAction.busy || syncing || busy
+                          }
+                          onClick={() =>
+                            setConfirmation({
+                              action: "reject",
+                              contactId: request.contactId,
+                            })
+                          }
+                        >
+                          Từ chối
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        className={button}
+                        disabled={
+                          !connected || friendAction.busy || syncing || busy
+                        }
+                        onClick={() =>
+                          setConfirmation({
+                            action: "undo",
+                            contactId: request.contactId,
+                          })
+                        }
+                      >
+                        Thu hồi
+                      </button>
+                    )}
+                  </div>
+                )}
+                {confirmation?.contactId === request.contactId && (
+                  <ZaloFriendConfirmation
+                    key={confirmation.action}
+                    action={confirmation.action}
+                    name={request.name}
+                    buttonClass={button}
+                    disabled={
+                      !connected || friendAction.busy || syncing || busy
+                    }
+                    onCancel={() => setConfirmation(null)}
+                    onConfirm={() => {
+                      setConfirmation(null);
+                      void friendAction.submit(confirmation, request.name);
+                    }}
+                  />
+                )}
               </li>
             );
           })}
@@ -429,6 +506,7 @@ function ContactList({
   connected: boolean;
   onOpen: (value: OpenContact) => void;
 }) {
+  const label = account.platform === "zalo" ? "Zalo" : "Messenger";
   const [query, setQuery] = useState("");
   const [offset, setOffset] = useState(0);
   const [result, setResult] = useState<{
@@ -453,8 +531,7 @@ function ContactList({
   const syncing = page?.syncState === "queued" || page?.syncState === "syncing";
   useEffect(() => {
     let alive = true;
-    let timer: ReturnType<typeof setTimeout>;
-    async function read() {
+    const stop = watchDatabase(async () => {
       try {
         const data = await contactsApi.page(account.id, query, offset);
         if (alive) {
@@ -462,19 +539,18 @@ function ContactList({
             setOffset(0);
             return;
           }
-          setResult({ key, page: data });
+          setResult((current) => retainData(current, { key, page: data }));
           setError("");
         }
+        return data.syncState === "queued" || data.syncState === "syncing";
       } catch (e) {
         if (alive) setError(errorText(e));
-      } finally {
-        if (alive) timer = setTimeout(() => void read(), 2000);
+        throw e;
       }
-    }
-    void read();
+    });
     return () => {
       alive = false;
-      clearTimeout(timer);
+      stop();
     };
   }, [account.id, query, offset, key, revision]);
   async function refresh() {
@@ -512,6 +588,13 @@ function ContactList({
   }
   return (
     <>
+      {account.platform === "messenger" && (
+        <p className="mt-4 text-sm text-[var(--ink-muted)]">
+          Danh sách gồm các hồ sơ Facebook đọc được và đã lưu. Nguồn có thể
+          thiếu tài khoản bị hạn chế hoặc vô hiệu hóa; hồ sơ đã lưu có thể chưa
+          phản ánh quan hệ hiện tại.
+        </p>
+      )}
       <div className="mt-4 flex flex-wrap items-center gap-3">
         <label className="min-w-0 flex-1 text-sm">
           <span className="sr-only">Tìm bạn trong danh bạ</span>
@@ -543,7 +626,7 @@ function ContactList({
         {!connected
           ? "Đang xem danh bạ đã lưu. Kết nối tài khoản này để làm mới."
           : syncing
-            ? "Đang lấy danh bạ từ Zalo. Danh sách đã lưu vẫn được giữ."
+            ? `Đang lấy danh bạ từ ${label}. Danh sách đã lưu vẫn được giữ.`
             : null}
         {page?.lastSuccess != null ? (
           <p>
@@ -578,7 +661,7 @@ function ContactList({
           </p>
           {page.contacts.length ? (
             <ul
-              aria-label="Bạn bè Zalo"
+              aria-label={`Bạn bè ${label}`}
               className="mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto"
             >
               {page.contacts.map((contact) => (
@@ -590,7 +673,7 @@ function ContactList({
                   >
                     <Avatar
                       name={contact.name}
-                      platform="zalo"
+                      platform={account.platform}
                       size="small"
                       contactId={contact.id}
                     />
@@ -606,7 +689,7 @@ function ContactList({
                       ) : null}
                     </span>
                     <span className="shrink-0 text-xs text-[var(--brand)]">
-                      {opening === contact.id ? "Đang mở…" : "Nhắn tin"}
+                      {opening === contact.id ? "Đang mở…" : "Mở chat"}
                     </span>
                   </button>
                 </li>
@@ -619,7 +702,7 @@ function ContactList({
                 ? "Không tìm thấy bạn phù hợp."
                 : page.lastSuccess != null
                   ? "Danh bạ hiện chưa có bạn bè."
-                  : "Chưa có danh bạ đã lưu. Kết nối Zalo rồi làm mới để tải bạn bè."}
+                  : "Chưa có danh bạ đã lưu. Kết nối tài khoản rồi làm mới để tải bạn bè."}
             </p>
           ) : null}
           {offset > 0 || page.next !== null ? (

@@ -91,6 +91,29 @@ async function start(frame) {
   child.stdin.on("error", () => stop("child_input_error"));
   child.on("error", () => stop("child_spawn_error"));
   const diagnostic = { panic: null, component: null };
+  const timings = {};
+  const timingLines = createInterface({
+    input: child.stderr,
+    crlfDelay: Infinity,
+  });
+  timingLines.on("line", (line) => {
+    const match =
+      /^hinbox_perf (bootstrap_load|session_checkpoint|bootstrap_ingest|e2ee_init|history_background) ([0-9]{1,10})$/.exec(
+        line,
+      );
+    if (!match) return;
+    timings[match[1]] = { elapsedMs: Number(match[2]), at: Date.now() };
+    if (existsSync(new URL("../../.g2/runtime.json", import.meta.url))) {
+      try {
+        writeFileSync(
+          new URL("../../.g2/messenger-startup-timing.json", import.meta.url),
+          JSON.stringify({ pid: child.pid, stages: timings }),
+        );
+      } catch {
+        /* Fixed stage labels and elapsed times only. */
+      }
+    }
+  });
   child.stderr.on("data", (chunk) => {
     const value = chunk.toString();
     if (value.includes("panic:") || value.includes("fatal error:"))
@@ -163,7 +186,13 @@ async function start(frame) {
     }
   });
   child.stdin.write(
-    JSON.stringify({ version: 2, kind: "start", revision, session }) + "\n",
+    JSON.stringify({
+      version: 2,
+      kind: "start",
+      revision,
+      session,
+      conversationMemberUpdates: frame.conversationMemberUpdates === true,
+    }) + "\n",
   );
 }
 const heartbeat = setInterval(() => write({ kind: "heartbeat" }), 10000);

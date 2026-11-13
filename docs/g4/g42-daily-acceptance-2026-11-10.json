@@ -1,0 +1,182 @@
+{
+  "date": "2026-11-10",
+  "gate": "G4.2",
+  "status": "accepted_with_documented_limits_on_daily_profile",
+  "primaryProfile": "dev.unifiedinbox.desktop",
+  "zaloInvitations": {
+    "status": "deferred_by_user",
+    "returnLater": true,
+    "accepted": false,
+    "followups": [
+      "received API 5 vs official 24",
+      "outgoing nonempty sample",
+      "error 112"
+    ],
+    "relationshipMutationsRemain": "G4.4"
+  },
+  "sourceCoverage": {
+    "messengerCachedProfiles": 341,
+    "previousOfficialCount": 417,
+    "completeOfficialFriendListVerified": false,
+    "missingProfilesAllDeactivatedVerified": false,
+    "policy": "readable profiles and retained cache; upsert only; source limit remains visible"
+  },
+  "recovery": {
+    "dailyDatabaseInitiallyHealthy": true,
+    "olderVirtualizedDatabaseStillPreserved": true,
+    "method": "add missing records to the healthy daily database; do not replace with an older smaller snapshot",
+    "backupDirectoryRelativeToDailyProfile": "maintenance-backups/g42-20261110-bb5477dd",
+    "baselineMessageCounts": {
+      "messenger": 3046,
+      "zalo": 125139
+    },
+    "restored": {
+      "added": {
+        "messages": 60,
+        "attachments": 13,
+        "message_contexts": 47,
+        "reactions": 22,
+        "media_files": 6
+      },
+      "missingCachedMediaResetToPending": 5,
+      "sourcePlatforms": {
+        "messenger": 52,
+        "zalo": 8
+      }
+    },
+    "candidateValidation": {
+      "messagesMissingOrChanged": 0,
+      "attachmentsMissingOrChanged": 0,
+      "conversationsMissingOrChanged": 0,
+      "draftsMissingOrChanged": 0,
+      "outboxMissingOrChanged": 0,
+      "operationsMissingOrChanged": 0,
+      "contactsMissingOrChanged": 0,
+      "friend_requestsMissingOrChanged": 0,
+      "conversation_readsMissingOrChanged": 0,
+      "validBackupsCompared": 21,
+      "missingRealMessageKeysFromBackups": 0,
+      "integrityCheck": "ok",
+      "foreignKeyErrors": 0,
+      "messageCounts": {
+        "messenger": 3098,
+        "zalo": 125147
+      }
+    },
+    "backupsCompared": 21,
+    "oldRealMessageKeysMissingFromCandidate": 0,
+    "existingRecordsOverwritten": 0,
+    "oldOutboxOperationsRestored": false,
+    "vaultBackupFiles": 4790
+  },
+  "nativeDirectory": {
+    "profile": "daily",
+    "platforms": {
+      "zalo": {
+        "total": 157,
+        "state": "ready",
+        "pagination": true,
+        "searchAcrossCache": true,
+        "accountScoped": true
+      },
+      "messenger": {
+        "total": 341,
+        "state": "ready",
+        "pagination": true,
+        "searchAcrossCache": true,
+        "accountScoped": true,
+        "incoming": 152,
+        "outgoing": 59
+      }
+    },
+    "bothConnected": true,
+    "zaloInvitations": "deferred; no refresh requested"
+  },
+  "nativeChat": {
+    "profile": "daily",
+    "restoredMessagesReadThroughIPC": 60,
+    "ipc": {
+      "cases": [
+        "zalo_ordinary",
+        "zalo_new",
+        "messenger_new",
+        "messenger_ordinary",
+        "messenger_encrypted",
+        "messenger_incoming",
+        "messenger_outgoing"
+      ],
+      "stableIDs": true,
+      "existingStatePreserved": true,
+      "newDestinations": 4,
+      "noMessagesOrOperationsCreated": true
+    },
+    "ui": {
+      "zalo_ordinary": true,
+      "zalo_new": true,
+      "messenger_new": true,
+      "messenger_ordinary": true,
+      "messenger_encrypted": true,
+      "messenger_incoming": true,
+      "messenger_outgoing": true
+    },
+    "offlineCache": true,
+    "reconnectedBoth": true
+  },
+  "storageAfterAcceptanceBeforeRestart": {
+    "integrityCheck": "ok",
+    "ftsIntegrity": "ok",
+    "foreignKeyErrors": 0,
+    "baselineMessageKeysMissing": 0,
+    "baselineDraftsMissingOrChanged": 0,
+    "schemaVersion": 13,
+    "journalMode": "wal",
+    "messageCounts": {
+      "messenger": 3098,
+      "zalo": 125149
+    },
+    "conversations": 454,
+    "outbox": 0,
+    "fixtures": {
+      "accounts": 0,
+      "conversations": 0,
+      "messages": 0
+    },
+    "contactCounts": {
+      "messenger": 341,
+      "zalo": 157
+    },
+    "missingPrivateReferences": 0
+  },
+  "restart": {
+    "sameDailyDatabase": true,
+    "bothSessionsRestored": true,
+    "allSevenDestinationIDsStable": true,
+    "restoredMessagesReadableAfterRestart": 60,
+    "contactCounts": {
+      "messenger": 341,
+      "zalo": 157
+    }
+  },
+  "storageAfterRestart": {
+    "quickCheck": "ok",
+    "foreignKeyErrors": 0,
+    "outbox": 0
+  },
+  "checks": {
+    "pnpmCheck": "passed",
+    "uiTests": 110,
+    "rustLibraryPassed": 73,
+    "liveRustIgnoredByDefault": 5,
+    "goTestsBuild": "passed",
+    "clippyWarningsDenied": "passed",
+    "screensLightDarkAndChatReviewed": true
+  },
+  "noTestMessageOrInvitationSent": true,
+  "currentAppState": "daily profile running; both platforms connected",
+  "acceptanceDoesNotProve": [
+    "complete 417-profile source coverage",
+    "Zalo invitations readiness",
+    "sending to a new Messenger recipient",
+    "all historical media bytes available"
+  ]
+}

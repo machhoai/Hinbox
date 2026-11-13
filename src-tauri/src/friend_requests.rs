@@ -53,6 +53,35 @@ pub struct RequestList {
 }
 
 impl Database {
+    pub(crate) fn queue_zalo_directory_refresh(
+        &self,
+        account: &str,
+        refresh_contacts: bool,
+    ) -> Result<bool, CoreError> {
+        if !matches!(
+            self.directory_account(account)?,
+            (crate::domain::Platform::Zalo, true)
+        ) {
+            return Err(CoreError::Invalid);
+        }
+        self.expire_friend_requests(account)?;
+        self.expire_contacts(account)?;
+        let syncing: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM friend_request_sync WHERE account_id=?1 AND state='syncing')
+                OR (?2 AND EXISTS(SELECT 1 FROM contact_sync WHERE account_id=?1 AND state='syncing'))",
+            params![account, refresh_contacts],
+            |row| row.get(0),
+        )?;
+        if syncing {
+            return Ok(false);
+        }
+        if refresh_contacts {
+            self.queue_contact_sync(account, true)?;
+        }
+        self.queue_friend_requests(account, RequestDirection::Incoming)?;
+        self.queue_friend_requests(account, RequestDirection::Outgoing)?;
+        Ok(true)
+    }
     fn expire_friend_requests(&self, account: &str) -> Result<(), CoreError> {
         self.connection.execute(
             "UPDATE friend_request_sync SET state='failed'
@@ -104,6 +133,7 @@ impl Database {
                 "SELECT request_id,direction FROM friend_request_sync
              WHERE account_id=?1 AND state='queued' AND NOT EXISTS
              (SELECT 1 FROM friend_request_sync running WHERE running.account_id=?1 AND running.state='syncing')
+             AND NOT EXISTS(SELECT 1 FROM contact_sync WHERE account_id=?1 AND state='syncing')
              ORDER BY updated_at,direction LIMIT 1",
                 [account],
                 |r| Ok((r.get(0)?, r.get(1)?)),
@@ -343,6 +373,10 @@ mod tests {
                 "ordinary",
                 "encrypted",
                 "terminal",
+                "users",
+                "restricted",
+                "nullNodes",
+                "opaqueIds",
             ],
         );
     }
@@ -351,6 +385,21 @@ mod tests {
     #[ignore = "read-only product invitation reader; requires HINBOX_G42_VAULT and a built sidecar"]
     fn messenger_request_reader_live() {
         run_messenger_probe("--g42-request-reader", &["rows"]);
+    }
+
+    #[test]
+    #[ignore = "read-only product friends reader; requires HINBOX_G42_VAULT and a built sidecar"]
+    fn messenger_friends_reader_live() {
+        run_messenger_probe("--g42-friends-reader", &["rows"]);
+    }
+
+    #[test]
+    #[ignore = "read-only recipient mapping probe; requires HINBOX_G42_VAULT and a built sidecar"]
+    fn messenger_chat_targets_live() {
+        run_messenger_probe(
+            "--g42-chat-targets",
+            &["candidates", "profileMatches", "nameMatches", "jidMatches"],
+        );
     }
 
     fn run_messenger_probe(argument: &str, allowed_fields: &[&str]) {
@@ -416,7 +465,48 @@ mod tests {
     }
 
     #[test]
-    fn messenger_requests_are_account_scoped_and_cannot_open_unverified_chats() {
+    fn zalo_directory_refresh_waits_for_running_reads_and_queues_both_directions() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&temp.path().join("db.sqlite3")).unwrap();
+        let zalo = db.provider_account("zalo", "100", "Zalo").unwrap();
+        let messenger = db
+            .provider_account("messenger", "200", "Messenger")
+            .unwrap();
+        assert!(db.queue_zalo_directory_refresh(&messenger, true).is_err());
+
+        assert!(db.queue_zalo_directory_refresh(&zalo, false).unwrap());
+        let incoming = db.claim_friend_requests(&zalo).unwrap().unwrap();
+        assert_eq!(incoming["direction"], "incoming");
+        assert!(!db.queue_zalo_directory_refresh(&zalo, true).unwrap());
+        db.ingest_friend_requests(
+            &zalo,
+            incoming["requestId"].as_str().unwrap(),
+            RequestDirection::Incoming,
+            Some(&[]),
+        )
+        .unwrap();
+
+        assert!(db.queue_zalo_directory_refresh(&zalo, true).unwrap());
+        for direction in [RequestDirection::Incoming, RequestDirection::Outgoing] {
+            assert_eq!(
+                db.friend_requests(&zalo, direction).unwrap().sync_state,
+                "queued"
+            );
+        }
+        let contact_state: String = db
+            .connection
+            .query_row(
+                "SELECT state FROM contact_sync WHERE account_id=?1",
+                [&zalo],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(contact_state, "queued");
+        assert!(db.claim_friend_requests(&messenger).unwrap().is_none());
+    }
+
+    #[test]
+    fn messenger_requests_are_account_scoped_and_open_local_peer_targets() {
         let temp = tempfile::tempdir().unwrap();
         let mut db = Database::open(&temp.path().join("db.sqlite3")).unwrap();
         let zalo = db.provider_account("zalo", "100", "Zalo").unwrap();
@@ -457,8 +547,8 @@ mod tests {
             .unwrap();
         assert_eq!(list.requests.len(), 1);
         assert_eq!(list.sync_state, "ready");
-        assert!(db.open_contact(&list.requests[0].contact_id).is_err());
-        assert!(db.contact_page(&messenger, "", 0).is_err());
+        assert!(db.open_contact(&list.requests[0].contact_id).is_ok());
+        assert_eq!(db.contact_page(&messenger, "", 0).unwrap().total, 0);
         assert!(db.claim_friend_requests(&messenger).unwrap().is_some());
         db.interrupt_friend_requests(&messenger).unwrap();
         assert_eq!(

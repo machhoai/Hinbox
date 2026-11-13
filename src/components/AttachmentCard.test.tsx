@@ -21,6 +21,60 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
 });
+it("loads only a thumbnail until the original is opened, even if the thumbnail fails", () => {
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
+    configurable: true,
+    value: function (this: HTMLDialogElement) {
+      this.setAttribute("open", "");
+    },
+  });
+  render(
+    <AttachmentCard
+      file={{
+        id: "attachment",
+        name: "photo.png",
+        kind: "image",
+        mime: "image/png",
+        size: 1024,
+        state: "ready",
+        fileId: "photo",
+      }}
+      download={vi.fn()}
+    />,
+  );
+  const open = screen.getByRole("button", { name: "Mở ảnh photo.png" });
+  const thumbnail = open.querySelector("img")!;
+  expect(thumbnail).toHaveAttribute("src", "local-media/thumbnail/attachment");
+  expect(thumbnail).toHaveAttribute("loading", "lazy");
+  expect(screen.queryByAltText("photo.png")).not.toBeInTheDocument();
+  fireEvent.error(thumbnail);
+  expect(open.querySelector("img")).toBeNull();
+  fireEvent.click(open);
+  expect(screen.getByAltText("photo.png")).toHaveAttribute(
+    "src",
+    "local-media",
+  );
+  fireEvent(screen.getByRole("dialog"), new Event("close"));
+  expect(screen.queryByAltText("photo.png")).not.toBeInTheDocument();
+});
+
+it.each(["audio", "video"] as const)("does not preload %s", (kind) => {
+  const { container } = render(
+    <AttachmentCard
+      file={{
+        id: "attachment",
+        name: "clip",
+        kind,
+        mime: null,
+        size: 1024,
+        state: "ready",
+        fileId: "clip",
+      }}
+      download={vi.fn()}
+    />,
+  );
+  expect(container.querySelector(kind)).toHaveAttribute("preload", "none");
+});
 it("offers typed file download and reveal, without automatically downloading generic files", async () => {
   calls.invoke.mockImplementation(
     async (command: string, args: { attachmentId: string }) =>

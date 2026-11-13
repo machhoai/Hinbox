@@ -15,6 +15,45 @@ use std::{
 pub fn is_jxl(bytes: &[u8]) -> bool {
     infer::get(bytes).is_some_and(|f| f.mime_type() == "image/jxl")
 }
+
+pub(crate) fn attachment_thumbnail(bytes: &[u8]) -> Result<Vec<u8>, CoreError> {
+    let mut reader = image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(16384);
+    limits.max_image_height = Some(16384);
+    limits.max_alloc = Some(128 * 1024 * 1024);
+    reader.limits(limits);
+    let mut decoder = reader.into_decoder().map_err(|_| CoreError::Invalid)?;
+    let (width, height) = decoder.dimensions();
+    if width == 0
+        || height == 0
+        || u64::from(width) * u64::from(height) > 32_000_000
+        || decoder.total_bytes() > 128 * 1024 * 1024
+    {
+        return Err(CoreError::Invalid);
+    }
+    let orientation = decoder.orientation().map_err(|_| CoreError::Invalid)?;
+    let image = DynamicImage::from_decoder(decoder).map_err(|_| CoreError::Invalid)?;
+    let mut thumbnail = if width > 512 || height > 512 {
+        image.thumbnail(512, 512)
+    } else {
+        image
+    };
+    thumbnail.apply_orientation(orientation);
+    let mut bytes = Vec::new();
+    let encoder = image::codecs::webp::WebPEncoder::new_lossless(&mut bytes);
+    // RGBA8 also supports transparency in 16-bit PNGs and animated sticker previews.
+    let pixels = thumbnail.into_rgba8();
+    encoder
+        .write_image(
+            &pixels,
+            pixels.width(),
+            pixels.height(),
+            image::ExtendedColorType::Rgba8,
+        )
+        .map_err(|_| CoreError::Invalid)?;
+    Ok(bytes)
+}
 struct PngBuffer(Vec<u8>);
 fn decode_error(stage: &str, error: impl std::fmt::Display) -> CoreError {
     #[cfg(debug_assertions)]
@@ -315,7 +354,12 @@ mod tests {
         let png = file.file_id.as_ref().unwrap();
         assert_ne!(png, &original);
         assert_eq!(
-            c.store.response(&db, png, None).unwrap().headers()["Content-Type"],
+            c.store
+                .prepare_read(&db, png)
+                .unwrap()
+                .response(None)
+                .unwrap()
+                .headers()["Content-Type"],
             "image/png"
         );
         assert_eq!(
@@ -388,13 +432,23 @@ mod tests {
     fn bin_is_automatically_queued_and_downloaded_as_a_displayable_png() {
         let c = setup();
         let mut db = c.db.lock().unwrap();
-        assert_eq!(
-            db.prepare_media(&c.cid, std::slice::from_ref(&c.mid))
-                .unwrap(),
-            1
+        db.set_visible_media(Some(c.cid.clone()), vec![c.attachment.clone()])
+            .unwrap();
+        assert!(
+            db.queue_visible_download("other-account")
+                .unwrap()
+                .is_none()
         );
+        let operation_id = db.queue_visible_download(&c.account).unwrap().unwrap();
         let vault = crate::vault::Vault::new(c._temp.path().join("sessions")).unwrap();
-        let command = db.claim_operation(&c.account, &vault).unwrap().unwrap();
+        let command = db
+            .claim_operation(
+                &c.account,
+                &vault,
+                crate::rich::OperationLane::VisibleDownload(&operation_id),
+            )
+            .unwrap()
+            .unwrap();
         let operation = command["id"].as_str().unwrap();
         let path = db
             .download_image_path(&c.account, operation)

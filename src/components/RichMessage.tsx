@@ -48,6 +48,7 @@ export function RichMessage({
     onError,
     onQuote,
     platform = "messenger",
+    conversationId,
 }: {
     message: Message;
     capabilities: Capabilities | null;
@@ -55,6 +56,7 @@ export function RichMessage({
     onError: (error: string) => void;
     onQuote: (message: Message, edit?: boolean) => void;
     platform?: string;
+    conversationId?: string;
 }) {
     const [busy, setBusy] = useState(false),
         [confirming, setConfirming] = useState(false),
@@ -200,6 +202,7 @@ export function RichMessage({
                         <AttachmentCard
                             key={file.id}
                             file={file}
+                            conversationId={conversationId}
                             compact
                             inheritBubbleRadius={isStandaloneMedia(message)}
                             download={() => onAction("download", file.id)}

@@ -26,6 +26,7 @@ export const ConversationSchema = z
     id: z.string(),
     platform: z.enum(["messenger", "zalo"]),
     title: z.string(),
+    originalTitle: z.string().optional(),
     preview: z.string(),
     previewSenderName: z.string().nullable().optional(),
     previewSelfSent: z.boolean().nullable().optional(),

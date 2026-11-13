@@ -1,9 +1,13 @@
 use crate::error::CoreError;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::{
+    collections::HashMap,
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
+    sync::Mutex,
+    time::SystemTime,
 };
 use zeroize::Zeroizing;
 
@@ -17,6 +21,13 @@ struct StoredSession {
 }
 pub struct Vault {
     root: PathBuf,
+    cached: Mutex<HashMap<String, CachedSession>>,
+}
+struct CachedSession {
+    length: u64,
+    modified: SystemTime,
+    revision: u64,
+    hash: [u8; 32],
 }
 impl Vault {
     pub(crate) fn directory(&self) -> PathBuf {
@@ -24,7 +35,10 @@ impl Vault {
     }
     pub fn new(root: PathBuf) -> Result<Self, CoreError> {
         fs::create_dir_all(&root).map_err(|_| CoreError::Vault)?;
-        Ok(Self { root })
+        Ok(Self {
+            root,
+            cached: Mutex::new(HashMap::new()),
+        })
     }
     fn path(&self, key: &str) -> Result<PathBuf, CoreError> {
         if key.is_empty()
@@ -38,7 +52,72 @@ impl Vault {
         Ok(self.root.join(format!("{key}.dpapi")))
     }
     pub fn revision(&self, key: &str) -> Result<Option<u64>, CoreError> {
+        let path = self.path(key)?;
+        let metadata = match fs::metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                self.cached
+                    .lock()
+                    .map_err(|_| CoreError::Vault)?
+                    .remove(key);
+                return Ok(None);
+            }
+            Err(_) => return Err(CoreError::Vault),
+        };
+        if let Some(cached) = self.cached.lock().map_err(|_| CoreError::Vault)?.get(key)
+            && cached.length == metadata.len()
+            && metadata.modified().ok() == Some(cached.modified)
+        {
+            return Ok(Some(cached.revision));
+        }
         Ok(self.load(key)?.map(|s| s.revision))
+    }
+    fn remember(
+        &self,
+        key: &str,
+        metadata: &fs::Metadata,
+        revision: u64,
+        hash: [u8; 32],
+    ) -> Result<(), CoreError> {
+        let mut cached = self.cached.lock().map_err(|_| CoreError::Vault)?;
+        // Store only digests and file identity, and bound memory across large history imports.
+        if cached.len() >= 1024 {
+            cached.clear();
+        }
+        cached.remove(key);
+        if let Ok(modified) = metadata.modified() {
+            cached.insert(
+                key.into(),
+                CachedSession {
+                    length: metadata.len(),
+                    modified,
+                    revision,
+                    hash,
+                },
+            );
+        }
+        Ok(())
+    }
+    pub(crate) fn checkpoint_if_changed(
+        &mut self,
+        key: &str,
+        payload: &serde_json::Value,
+    ) -> Result<u64, CoreError> {
+        let hash: [u8; 32] =
+            Sha256::digest(serde_json::to_vec(payload).map_err(|_| CoreError::Vault)?).into();
+        let revision = self.revision(key)?.unwrap_or(0);
+        if self
+            .cached
+            .lock()
+            .map_err(|_| CoreError::Vault)?
+            .get(key)
+            .is_some_and(|cached| cached.hash == hash)
+        {
+            return Ok(revision);
+        }
+        let next = revision.checked_add(1).ok_or(CoreError::Invalid)?;
+        self.checkpoint(key, next, payload.clone())?;
+        Ok(next)
     }
     pub(crate) fn restore(&self, key: &str) -> Result<Option<(u64, serde_json::Value)>, CoreError> {
         Ok(self.load(key)?.map(|s| (s.revision, s.payload)))
@@ -65,22 +144,35 @@ impl Vault {
     pub(crate) fn forget(&self, key: &str) -> Result<(), CoreError> {
         let path = self.path(key)?;
         match fs::remove_file(path) {
-            Ok(()) => Ok(()),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(_) => Err(CoreError::Vault),
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return Err(CoreError::Vault),
         }
+        self.cached
+            .lock()
+            .map_err(|_| CoreError::Vault)?
+            .remove(key);
+        Ok(())
     }
     fn load(&self, key: &str) -> Result<Option<StoredSession>, CoreError> {
         let path = self.path(key)?;
-        if !path.exists() {
-            return Ok(None);
-        }
-        let data = fs::read(path).map_err(|_| CoreError::Vault)?;
+        let mut file = match fs::File::open(path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(_) => return Err(CoreError::Vault),
+        };
+        let metadata = file.metadata().map_err(|_| CoreError::Vault)?;
+        let mut data = Vec::new();
+        file.read_to_end(&mut data).map_err(|_| CoreError::Vault)?;
         let plain = protect(&data, false)?;
         let stored: StoredSession = serde_json::from_slice(&plain).map_err(|_| CoreError::Vault)?;
         if stored.version != 1 {
             return Err(CoreError::Vault);
         };
+        let hash =
+            Sha256::digest(serde_json::to_vec(&stored.payload).map_err(|_| CoreError::Vault)?)
+                .into();
+        self.remember(key, &metadata, stored.revision, hash)?;
         Ok(Some(stored))
     }
     pub fn checkpoint(
@@ -93,6 +185,8 @@ impl Vault {
         if revision == 0 || self.revision(key)?.is_some_and(|n| revision <= n) {
             return Err(CoreError::Invalid);
         }
+        let hash =
+            Sha256::digest(serde_json::to_vec(&payload).map_err(|_| CoreError::Vault)?).into();
         let plain = Zeroizing::new(
             serde_json::to_vec(&StoredSession {
                 version: 1,
@@ -105,7 +199,13 @@ impl Vault {
             return Err(CoreError::Invalid);
         }
         let encrypted = protect(&plain, true)?;
-        atomic_write(&self.root, &path, &encrypted)
+        atomic_write(&self.root, &path, &encrypted)?;
+        self.remember(
+            key,
+            &fs::metadata(path).map_err(|_| CoreError::Vault)?,
+            revision,
+            hash,
+        )
     }
     #[cfg(test)]
     pub fn healthcheck(&self) -> Result<(), CoreError> {
@@ -192,6 +292,30 @@ pub(crate) fn protect(_input: &[u8], _encrypt: bool) -> Result<Zeroizing<Vec<u8>
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+    #[test]
+    fn unchanged_payload_skips_writes_and_external_changes_invalidate_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut vault = Vault::new(dir.path().to_path_buf()).unwrap();
+        let value = serde_json::json!({"fixture":"same"});
+        assert_eq!(vault.checkpoint_if_changed("test", &value).unwrap(), 1);
+        let path = dir.path().join("test.dpapi");
+        let before = fs::read(&path).unwrap();
+        for _ in 0..10 {
+            assert_eq!(vault.checkpoint_if_changed("test", &value).unwrap(), 1);
+        }
+        assert_eq!(fs::read(&path).unwrap(), before);
+        let mut reopened = Vault::new(dir.path().to_path_buf()).unwrap();
+        assert_eq!(reopened.checkpoint_if_changed("test", &value).unwrap(), 1);
+        let changed = serde_json::json!({"fixture":"changed"});
+        reopened.checkpoint("test", 2, changed.clone()).unwrap();
+        assert_eq!(vault.revision("test").unwrap(), Some(2));
+        assert_eq!(vault.checkpoint_if_changed("test", &changed).unwrap(), 2);
+        vault.forget("test").unwrap();
+        assert_eq!(vault.revision("test").unwrap(), None);
+        assert_eq!(vault.checkpoint_if_changed("test", &value).unwrap(), 1);
+        fs::write(&path, b"corrupt").unwrap();
+        assert!(vault.checkpoint_if_changed("test", &value).is_err());
+    }
     #[test]
     fn durable_private_checkpoint_and_monotonic_revision() {
         let dir = tempfile::tempdir().unwrap();

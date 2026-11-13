@@ -1,0 +1,267 @@
+{
+  "date": "2026-11-10",
+  "scope": "Read-only performance audit of running daily profile",
+  "build": "debug Rust + Vite + React development/StrictMode",
+  "applicationCodeChanged": false,
+  "primaryDatabaseSchemaOrIndexesChanged": false,
+  "reauthenticationOrRestartPerformedForAudit": false,
+  "measurements": {
+    "native": {
+      "ui": {
+        "visible": "visible",
+        "focused": true,
+        "devVite": true,
+        "domNodes": 4900,
+        "renderedMessages": 100,
+        "renderedImages": 478
+      },
+      "resourceSamples": [
+        {
+          "category": "icons",
+          "transferSize": 300,
+          "decodedBytes": 14817,
+          "durationMs": 48
+        },
+        {
+          "category": "icons",
+          "transferSize": 0,
+          "decodedBytes": 1966302,
+          "durationMs": 178
+        },
+        {
+          "category": "icons",
+          "transferSize": 0,
+          "decodedBytes": 36267,
+          "durationMs": 71
+        },
+        {
+          "category": "emoji_sheet",
+          "transferSize": 300,
+          "decodedBytes": 761,
+          "durationMs": 80
+        },
+        {
+          "category": "icons",
+          "transferSize": 300,
+          "decodedBytes": 6265,
+          "durationMs": 80
+        },
+        {
+          "category": "emoji_data",
+          "transferSize": 300,
+          "decodedBytes": 8490212,
+          "durationMs": 71
+        },
+        {
+          "category": "emoji_sheet",
+          "transferSize": 300,
+          "decodedBytes": 4514893,
+          "durationMs": 374
+        }
+      ],
+      "ipc": {
+        "get_connection": {
+          "min": 6.9,
+          "median": 7.7,
+          "max": 8.1
+        },
+        "get_messenger_connection": {
+          "min": 14.9,
+          "median": 17,
+          "max": 17.9
+        },
+        "get_snapshot": {
+          "min": 31.3,
+          "median": 34.8,
+          "max": 421.9
+        }
+      },
+      "snapshotRows": 200,
+      "messageSamples": [
+        {
+          "platform": "zalo",
+          "conversationMessages": 32082,
+          "returnedRows": 100,
+          "attachments": 77,
+          "payloadCharacters": 56548,
+          "timingMs": {
+            "min": 335.4,
+            "median": 499.4,
+            "max": 1132.7
+          }
+        },
+        {
+          "platform": "zalo",
+          "conversationMessages": 5808,
+          "returnedRows": 100,
+          "attachments": 6,
+          "payloadCharacters": 42379,
+          "timingMs": {
+            "min": 82.2,
+            "median": 84.2,
+            "max": 91.1
+          }
+        },
+        {
+          "platform": "zalo",
+          "conversationMessages": 4671,
+          "returnedRows": 100,
+          "attachments": 23,
+          "payloadCharacters": 45240,
+          "timingMs": {
+            "min": 141.9,
+            "median": 144.3,
+            "max": 154.8
+          }
+        }
+      ],
+      "idle20s": {
+        "longTasks": 12,
+        "longTaskMaxMs": 156,
+        "longTaskTotalMs": 1236,
+        "domMutationRecords": 1778
+      },
+      "renderer20s": {
+        "scriptSeconds": 2.128,
+        "taskSeconds": 2.497,
+        "layoutCount": 14,
+        "recalcStyleCount": 14,
+        "jsHeapMB": 38.5
+      },
+      "domCounters": {
+        "documents": 10,
+        "nodes": 6541,
+        "jsEventListeners": 2300
+      }
+    },
+    "storage": {
+      "tables": {
+        "messages": 128275,
+        "attachments": 53130,
+        "operations": 7385,
+        "media_files": 1034,
+        "message_contexts": 3327,
+        "avatar_cache": 149
+      },
+      "operations": [
+        ["download", "accepted", 816],
+        ["download", "failed", 6528],
+        ["reaction", "accepted", 3],
+        ["read", "accepted", 37],
+        ["read", "failed", 1]
+      ],
+      "avatars": [
+        ["idle", 47],
+        ["ready", 89],
+        ["unavailable", 13]
+      ],
+      "attachments": [
+        ["audio", "pending", 51],
+        ["audio", "ready", 5],
+        ["file", "pending", 3984],
+        ["image", "failed", 6520],
+        ["image", "pending", 40601],
+        ["image", "ready", 799],
+        ["image", "recalled", 4],
+        ["sticker", "failed", 1],
+        ["sticker", "pending", 11],
+        ["sticker", "ready", 9],
+        ["video", "pending", 1137],
+        ["video", "ready", 8]
+      ],
+      "largestConversationMessageCounts": [
+        ["zalo", 32082],
+        ["zalo", 5808],
+        ["zalo", 4671]
+      ],
+      "contextZaloOwnerRepairCandidates": 125153,
+      "mediaCacheDiskFiles": 992,
+      "sessionBytes": {
+        "messenger-primary.dpapi": 345462,
+        "zalo-primary.dpapi": 3494
+      }
+    },
+    "sql": {
+      "failedDownloadErrors": [
+        ["context_missing", 1],
+        ["download_failed", 6521],
+        ["interrupted", 6]
+      ],
+      "plans": {
+        "download_status": [
+          [4, 0, 0, "SCAN operations"],
+          [21, 0, 0, "USE TEMP B-TREE FOR ORDER BY"]
+        ],
+        "startup_senders": [
+          [4, 0, 0, "SCAN m"],
+          [
+            8,
+            0,
+            0,
+            "SEARCH x USING INDEX sqlite_autoindex_message_contexts_1 (message_id=?)"
+          ]
+        ]
+      },
+      "queryMedianMs": {
+        "download_status": 3.02,
+        "startup_senders": 30.07
+      },
+      "download_statusRows": 1,
+      "startup_sendersRows": 0
+    },
+    "indexExperiment": {
+      "test": "in-memory copy only; primary unchanged",
+      "operationRows": 7460,
+      "beforeIndexMedianMs": 0.476,
+      "afterIndexMedianMs": 0.0017,
+      "afterPlan": [
+        [
+          5,
+          0,
+          0,
+          "SEARCH operations USING INDEX perf_download_lookup (target_id=? AND operation=?)"
+        ]
+      ]
+    },
+    "retries": {
+      "downloadTargets": 7410,
+      "maxAttemptsOneTarget": 4,
+      "targetsWithRepeatedAttempts": 4,
+      "startupZaloRepairAlreadyDone": true,
+      "recentDownloadStates": [
+        ["accepted", 10],
+        ["failed", 63]
+      ]
+    },
+    "jsProfile": {
+      "durationSeconds": 15.25031,
+      "topSelfSamples": [
+        ["(native) :: (idle)", 8228],
+        ["react_jsx-dev-runtime.js :: exports.jsxDEV", 438],
+        ["DesignSystem.tsx :: MessageBubble", 180],
+        ["(native) :: (program)", 146],
+        ["DesignSystem.tsx :: ConversationRow", 146],
+        ["react_jsx-dev-runtime.js :: jsxDEVImpl", 102],
+        ["(native) :: (garbage collector)", 40],
+        ["(native) :: run", 33],
+        ["(native) :: createTask", 21],
+        ["react-dom_client.js :: updateProperties", 21],
+        ["react-dom_client.js :: runWithFiberInDEV", 16],
+        ["MessageDateSeparator.tsx :: MessageDateSeparator", 16],
+        ["message-dates.ts :: messageDay", 12],
+        ["(native) :: now", 12],
+        ["react-dom_client.js :: validateProperties$2", 11],
+        ["react-dom_client.js :: validateProperty", 11],
+        ["react-dom_client.js :: reconcileChildrenArray", 10],
+        ["react-dom_client.js :: commitUpdate", 10]
+      ]
+    }
+  },
+  "limits": [
+    "live samples, not controlled p95 benchmarks",
+    "network and fresh login were not separately timed",
+    "failed download codes do not distinguish HTTP/network/URL errors",
+    "background sync or user activity can affect samples",
+    "in-memory index experiment does not predict end-to-end UI speedup"
+  ]
+}

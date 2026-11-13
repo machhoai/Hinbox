@@ -1,7 +1,7 @@
 [package]
 name = "unified-inbox"
 version = "0.1.0"
-description = "UnifiedInbox desktop foundation"
+description = "Hinbox desktop application"
 edition = "2024"
 default-run = "unified-inbox"
 rust-version = "1.90"
@@ -29,7 +29,7 @@ tauri-plugin-dialog = "=2.8.4"
 sha2 = "=0.10.9"
 base64 = "=0.22.1"
 infer = "=0.22.0"
-image = { version = "=0.25.9", default-features = false, features = ["png"] }
+image = { version = "=0.25.9", default-features = false, features = ["gif", "jpeg", "png", "webp"] }
 jxl-oxide = { version = "=0.12.6", default-features = false, features = ["image"] }
 
 [profile.dev.package.jxl-oxide]

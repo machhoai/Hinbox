@@ -22,7 +22,7 @@ export async function createQRViewer() {
       'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': "default-src 'none'; img-src data:; style-src 'unsafe-inline'; frame-ancestors 'none'" });
     const picture = image ? `<img width="320" height="320" alt="Quét mã bằng Zalo trên điện thoại" src="data:image/png;base64,${image}">` : '';
-    res.end(`<!doctype html><html lang="vi"><meta charset="utf-8"><meta http-equiv="refresh" content="3"><title>UnifiedInbox · Xác thực Zalo G0</title><body style="font-family:system-ui;max-width:640px;margin:48px auto;padding:24px"><h1>Đăng nhập Zalo · G0</h1><p>${state}</p>${picture}<p>Chỉ xác thực tài khoản bạn muốn thử. Connector không tự gửi tin. Sau khi đăng nhập, quay lại cửa sổ terminal.</p><p>Đây là connector không chính thức. Upstream cảnh báo khả năng tài khoản bị hạn chế. Không mở thêm Zalo Web trong khi thử listener.</p></body></html>`);
+    res.end(`<!doctype html><html lang="vi"><meta charset="utf-8"><meta http-equiv="refresh" content="3"><title>Hinbox · Xác thực Zalo G0</title><body style="font-family:system-ui;max-width:640px;margin:48px auto;padding:24px"><h1>Đăng nhập Zalo · G0</h1><p>${state}</p>${picture}<p>Chỉ xác thực tài khoản bạn muốn thử. Connector không tự gửi tin. Sau khi đăng nhập, quay lại cửa sổ terminal.</p><p>Đây là connector không chính thức. Upstream cảnh báo khả năng tài khoản bị hạn chế. Không mở thêm Zalo Web trong khi thử listener.</p></body></html>`);
   });
   await new Promise((accept, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', accept); });
   return {

@@ -1,5 +1,109 @@
 # Tiến độ Hinbox
 
+## G4.5 — Hoàn thành đồng bộ biệt danh và thành viên, 13/11/2026
+
+Schema 17 lưu biệt danh Messenger theo tài khoản, hội thoại và UID thành viên. Với E2EE, connector dùng JID được nguồn gắn với hội thoại để ánh xạ đúng đích. Bản dựng sidecar phân biệt trường `Nickname` bị thiếu với chuỗi rỗng tường minh. Trường thiếu giữ giá trị đã lưu. Chuỗi rỗng xóa biệt danh khỏi tên hiển thị. Chat cá nhân chỉ áp biệt danh cho UID trùng đích chat. Chat nhóm giữ tên nhóm và áp biệt danh cho tác giả trong đúng nhóm.
+
+Zalo đọc thành viên từ `currentMems`, `memberIds` và `memVerList`. Worker bổ sung tên từ cache và hồ sơ có UID khớp. Host chỉ xóa mục cũ khi danh sách hợp lệ khớp tổng số thành viên và nguồn báo đã hết trang. Lượt đối chiếu với dữ liệu thật khớp số thành viên ở cả năm nhóm mẫu. Hồ sơ hằng ngày đã lưu 1.775 dòng thành viên nhóm Zalo, một biệt danh Zalo, 17 biệt danh Messenger thường và sáu biệt danh Messenger E2EE.
+
+Đã triển khai đọc phân trang `getAliasList` theo phiên bản SDK đã khóa. Worker đọc khi kết nối và định kỳ mỗi 5 phút. Schema 16 lưu biệt danh riêng theo tài khoản và UID. Host chỉ đối soát xóa sau lượt đọc hợp lệ đến trang cuối. Dữ liệu trùng, lỗi đọc hoặc phiên bản snapshot thay đổi giữa các trang giữ bản đã lưu.
+
+Biệt danh được áp dụng vào danh bạ, inbox, tiêu đề chat cá nhân và tên tác giả khi đọc tin đã lưu. Danh bạ và danh sách thành viên tìm theo cả tên gốc và biệt danh. Tin nhắn gốc được giữ nguyên. Bộ chọn mention dùng dữ liệu thành viên ở G4.6.
+
+Sau khi khởi động lại, hai kết nối phục hồi. Kiểm tra qua IPC trên hồ sơ hằng ngày xác nhận biệt danh Zalo và Messenger E2EE hiển thị trong Inbox. Ở nhóm Messenger thường được thử, tiêu đề nhóm giữ nguyên, biệt danh xuất hiện trong danh sách thành viên và trên tin nhắn đã lưu. Mẫu danh bạ mỗi nền tảng tìm được theo tên hiển thị và mở lại đúng hội thoại đã lưu. SQLite schema 17 đạt `quick_check` và có 0 lỗi khóa ngoại.
+
+`pnpm check` đạt với 129 kiểm thử UI và 27 kiểm thử G4. Sidecar Messenger đạt kiểm thử giải mã. Backend đạt 90 kiểm thử Rust, 5 ca thăm dò live để chạy riêng, và Clippy. Quy tắc xử lý trường rỗng Messenger và snapshot Zalo đã có kiểm thử tự động.
+
+Người dùng xác nhận biệt danh hiển thị đúng và Hinbox trở về tên gốc sau khi xóa biệt danh trên cả Zalo và Messenger chính chủ. Kiểm tra IPC trên hồ sơ hằng ngày xác nhận cùng một thành viên Messenger hiển thị hai biệt danh khác nhau ở hai nhóm, với tiêu đề của cả hai nhóm giữ nguyên. G4.5 hoàn thành trong phạm vi đọc, đồng bộ và hiển thị. Bộ chọn mention tiếp tục ở G4.6.
+
+## G4.4 — Bắt đầu đồng bộ lời mời kết bạn Zalo, 12/11/2026
+
+Worker đã tích hợp `friend_event` để yêu cầu làm mới danh bạ và hai danh sách lời mời. Host gom yêu cầu theo tài khoản và giữ yêu cầu làm mới nếu đang có lượt đọc. Lúc kết nối, worker yêu cầu đọc lại lời mời. Khi socket kết nối lại trong cùng worker, danh bạ cũng được làm mới. Kết quả lỗi giữ cache từ lượt thành công trước. [Hợp đồng connector](g4/CONNECTOR-CONTRACT.md)
+
+Đã thêm hàng đợi SQLite schema 15 và IPC cho **gửi, chấp nhận, từ chối và thu hồi**. Gửi dùng kết quả tra số còn hạn. Ba thao tác trên lời mời dùng mục trong cache cùng tài khoản và đúng chiều. Worker đọc lại trạng thái hoặc danh sách nguồn trước khi gọi API, sau đó đọc cờ quan hệ và yêu cầu làm mới danh bạ cùng hai chiều lời mời. Kết quả chưa rõ giữ khóa theo người dùng để tránh phát lại.
+
+Đã nối giao diện: gửi lời mời kèm lời nhắn từ kết quả tra số, chấp nhận và từ chối trong Đã nhận, thu hồi trong Đã gửi. Mỗi thao tác có xác nhận theo người nhận. Giao diện theo dõi hàng đợi và hiển thị phản hồi từ backend, gồm trạng thái chưa rõ.
+
+`pnpm check` đạt với 129 kiểm thử UI và 23 kiểm thử G4. Backend đạt 87 kiểm thử Rust và Clippy từ lượt triển khai hàng đợi. Kiểm thử UI xác nhận cả bốn thao tác chỉ được xếp hàng sau xác nhận.
+
+Bản thử native đã sao lưu SQLite schema 14 trước khi nâng lên 15. Kiểm tra `quick_check` đạt và có 0 lỗi khóa ngoại. Hai nền tảng kết nối, nguồn Zalo trả 5 lời mời Đã nhận và 0 Đã gửi trong lượt đọc đầu. Bản release cục bộ đã được dựng lại với schema 15.
+
+G4.4 còn chờ đối chiếu bốn thao tác trên Zalo chính chủ, sự kiện từ thiết bị khác và độ bao phủ của hai danh sách.
+
+## G4.3 — Tra số Zalo và mở chat, 12/11/2026
+
+Đã triển khai mục **Tra số điện thoại** trong **Danh bạ → Zalo**. Lượt tra cứu dùng tài khoản đang chọn, chuẩn hóa số trước khi gọi `findUser` và xử lý lỗi theo phản hồi của SDK. Hồ sơ trả về hiển thị tên, UID và avatar qua cache hiện có khi nền tảng cung cấp. Quan hệ bạn bè chưa xác định từ `UserBasic`. [Hợp đồng connector](g4/CONNECTOR-CONTRACT.md)
+
+**Mở chat** dùng mã tra cứu có hạn 5 phút để lấy UID đã xác minh. Backend dùng lại hội thoại cùng tài khoản và UID hoặc tạo một đích cục bộ. Thao tác mở sử dụng composer và outbox hiện có. Kiểm thử tự động xác nhận việc mở lại giữ cùng ID, giữ dữ liệu chat cũ và việc tạo đích mới giữ nguyên số lượng danh bạ, tin nhắn, outbox và operations.
+
+Đã thử trên hồ sơ hằng ngày với số do người dùng nhập trực tiếp trong Hinbox. Tra cứu trả kết quả, lệnh mở chat thành công và màn hình soạn tin hiển thị. IPC native từ chối số sai định dạng và mã tra cứu không hợp lệ. Nghiệm thu live gồm một ca thành công đến bước mở chat. Quyền gửi tin cho người lạ và phản hồi riêng tư của từng tài khoản vẫn cần ca riêng.
+
+`pnpm check` đạt với 125 kiểm thử UI và 20 kiểm thử G4. Rust đạt 84 kiểm thử, 5 probe live được bỏ qua theo cấu hình mặc định. Clippy với `-D warnings` đạt.
+
+## Hiệu năng — index trạng thái attachment, 10/11/2026
+
+Đã thêm migration **schema 14** với partial index `download_history_latest` cho kết quả download gần nhất, gồm cả completed/failed. Query plan của lookup không còn scan operations/sort tạm. Trên bản sao nhất quán, lookup trung vị **2,466 → 0,006 ms**, không đổi hàng dữ liệu. Native hằng ngày đã nâng 13 → 14 sau backup, SQLite/khóa ngoại đạt và không mất khóa bản ghi/bản nháp baseline; cả hai nền tảng connected.
+
+Cùng trang 100 tin/77 attachment, median IPC live **647,9 → 136,4 ms** sau khi hai phiên connected; mẫu lúc vừa mở app còn cao và trang nhẹ chưa cải thiện ổn định. Đây là kết quả live có ảnh hưởng đồng bộ nền, không phải cam kết tăng tốc toàn app. **74 Rust tests**, Clippy nghiêm ngặt và native build đạt; phủ migration giữ dữ liệu, thứ tự kết quả mới nhất/tie timestamp, query plan, reopen và WAL importer schema 14. Các mục N+1, polling/render, hàng đợi/thumbnail và login vẫn còn. [Báo cáo](PERFORMANCE-AUDIT-2026-11-10.md), [bằng chứng](PERFORMANCE-INDEX-2026-11-10.json).
+
+## G4.2 — Đã nghiệm thu có giới hạn trên hồ sơ hằng ngày, 10/11/2026
+
+**Đã hoàn tất bước chốt G4.2 trên hồ sơ `dev.unifiedinbox.desktop`**: kiểm tra/bổ sung dữ liệu SQLite chính, đồng bộ danh bạ, tìm tên, phân trang, mở chat và khởi động lại. Đây là nghiệm thu phạm vi đã triển khai với giới hạn nguồn được công bố, không phải xác nhận lấy đủ mọi hồ sơ Facebook hoặc toàn bộ lịch sử/media. Phần lời mời Zalo **hoãn theo yêu cầu người dùng, quay lại sau và chưa nghiệm thu**.
+
+### SQLite chính
+
+Ứng dụng hằng ngày đang dùng kho chính khỏe, schema 13, có 125.139 tin Zalo và 3.046 tin Messenger trước bảo trì. Tệp `malformed` được ghi nhận trước đây nằm ở vùng ảo hóa Windows cũ; giữ nguyên tệp đó, không dùng ứng viên phục hồi ít dữ liệu để thay kho hiện tại. Đã đóng app, tạo backup nhất quán của SQLite cùng 4.790 tệp vault, rồi đối chiếu các backup bằng khóa nền tảng/tài khoản/hội thoại/tin nhắn.
+
+Phát hiện và bổ sung **60 tin thật còn thiếu: 8 Zalo, 52 Messenger**, kèm 13 attachment, 47 context, 22 reaction và 6 metadata tệp media. Thực hiện trên bản sao trước, rồi thêm vào kho chính bằng transaction; không ghi đè bản ghi hiện hữu hoặc khôi phục hàng chờ gửi cũ. Bản sao sau bổ sung không thiếu khóa tin thật nào từ **21 backup hợp lệ**. Chat, draft, danh bạ, outbox và operations có sẵn giữ nguyên ở bước phục hồi. Có 5 cache media cũ không có bytes, đưa về pending để tránh báo ready giả; khả năng tải lại từng tệp vẫn tùy nguồn.
+
+Sau nghiệm thu và trước restart: **125.149 tin Zalo / 3.098 tin Messenger, 454 hội thoại**; phần tăng Zalo ngoài 8 tin phục hồi là 2 tin live trong lượt này. `integrity_check=ok`, FTS integrity đạt, 0 lỗi khóa ngoại, 0 tham chiếu private thiếu, 0 fixture, 0 outbox; không mất tin/bản nháp của baseline. Có backup trước bảo trì và sau nghiệm thu tại `maintenance-backups/g42-20261110-bb5477dd` trong hồ sơ chính.
+
+### Nghiệm thu native trên hồ sơ chính
+
+- Hai nền tảng connected; tab/tài khoản tách biệt. Làm mới danh bạ đạt **157 bạn Zalo / 341 hồ sơ Messenger đã lưu**, tìm được người ở cuối cache và chuyển trang local đúng.
+- Messenger Đã nhận/Đã gửi làm mới thành công **152/59** ở lượt hiện tại; không làm mới lời mời Zalo. Các số ở snapshot trước là kết quả tại thời điểm đó.
+- Qua **7 ca IPC và click UI**: Zalo chat cũ/mới; Messenger chat thường/E2EE/đích mới và cả hai chiều lời mời. Đúng account/peer/kind, mở lại cùng ID; API mở không làm đổi trạng thái chat cũ hoặc tạo tin/operation. Tạo 4 đích local cho những người được chọn chưa có chat trong kho chính. Không gửi tin hoặc lời mời thử. UI hiển thị tin thật tiếp tục dùng chính sách đọc hiện hành.
+- Ngắt kết nối vẫn xem danh bạ và mở cache; kết nối lại cả hai thành công. Đã xem giao diện sáng/tối và màn hình chat.
+- Đã đọc đủ **60 tin phục hồi qua IPC**, khởi động lại đúng kho chính rồi đọc lại đủ 60; cả 7 đích chat giữ ID, cache 157/341 còn nguyên, hai phiên tự phục hồi. Kiểm tra SQLite sau restart vẫn đạt, 0 khóa ngoại và 0 outbox. App đang mở lại trên hồ sơ hằng ngày.
+
+Kiểm tra trạng thái workspace hiện tại: **`pnpm check` đạt với 110 UI tests**, G0/G2/G3/G4 đạt; **73 Rust tests**, Go tests/build và Clippy `-D warnings` đạt. 5 probe live Rust bị bỏ qua trong bộ mặc định; kết quả probe từng phần đã ghi riêng trước đó. Xem [bằng chứng nghiệm thu](g4/g42-daily-acceptance-2026-11-10.json).
+
+**Theo dõi sau G4.2:** quay lại lời mời Zalo (5/24, ca đã gửi có dữ liệu/lỗi 112); tiếp tục điều tra độ đầy đủ nguồn Messenger (341 hồ sơ cache so với 417 ở lượt đối chiếu Facebook trước, không gán toàn bộ phần thiếu cho tài khoản vô hiệu hóa). Gửi/chấp nhận/từ chối/thu hồi lời mời vẫn ở G4.4; tra số ở G4.3. Nghiệm thu mở đích local không thay kiểm chứng gửi tới người mới.
+
+## Điều chỉnh phạm vi G4.2 — 10/11/2026
+
+Theo yêu cầu người dùng, **tạm hoãn chức năng lời mời kết bạn Zalo và quay lại ở lượt sau**. Các điểm theo dõi gồm danh sách đã nhận 5/24, đã gửi có dữ liệu và lỗi 112; các thao tác gửi/chấp nhận/từ chối/thu hồi vẫn thuộc G4.4. Đây là hạng mục hoãn, không đánh dấu đã nghiệm thu và không dùng làm điều kiện chặn chốt G4.2 trong lượt này. Giữ code/cache hiện có, chưa gỡ giao diện hoặc tự thực hiện thao tác quan hệ.
+
+Bước chốt đã hoàn thành trên **hồ sơ sử dụng hằng ngày**, xem mục nghiệm thu ngày 10/11 phía trên. Giới hạn nguồn Messenger tiếp tục được ghi rõ; nghiệm thu phần danh bạ đọc được không có nghĩa đã chứng minh đủ 417 hồ sơ.
+
+## G4.2 — Mở chat Messenger, 10/11/2026
+
+Đã bật **Mở chat** trong tab Messenger cho **Bạn bè, Đã nhận và Đã gửi**. IPC dùng local contact ID, lấy peer từ cache đúng tài khoản; không tìm đích bằng tên. Nếu có chat E2EE `peer@msgr` thì dùng lại; tiếp đến chat thường `peer`; nếu chưa có cả hai thì tạo đích E2EE **chỉ trên máy**. Khi hai loại cùng tồn tại, ưu tiên E2EE, không gộp/xóa lịch sử. Chỉ chấp nhận peer ID số dương trong miền int64, không nhận ID opaque, địa chỉ nhóm hoặc ID tràn miền.
+
+Đã kiểm tra nguồn upstream đúng pin và bổ sung audit lên **50 tệp**. Luồng sản phẩm hiện dùng numeric thread ID cho chat thường và `ThreadJID@msgr` cho E2EE cá nhân. Probe chỉ đọc chọn ba hồ sơ từ danh bạ: có chat thường, có chat E2EE và chưa có thread trong danh mục khởi tạo; cả ba khớp ID/tên từ `GetContactsFullTask`, đồng thời khớp ánh xạ JID. Probe không gọi tạo thread hoặc gửi tin.
+
+Nghiệm thu native trên hồ sơ thử riêng: tái sử dụng đúng ID chat thường/E2EE thật; tạo đích mới theo peer chính xác và mở lại cùng ID; mở từ cả hai chiều lời mời; click đủ năm ca trên UI offline và mở lại đích mới sau khi connector kết nối. So sánh DB trước/sau **IPC mở** cho thấy chat cũ/bản nháp giữ nguyên, không thêm message/outbox/operation/read marker; đích mới có preview rỗng, updated_at=0, unread=0. Việc hiển thị các tin thật sau đó vẫn áp dụng chính sách đánh dấu đã đọc hiện hành của UI. SQLite sau đóng bản thử có `quick_check=ok`, 0 lỗi khóa ngoại, 0 outbox. Đã xem màn hình đích chat và nút Mở chat.
+
+Phạm vi nghiệm thu là **định danh, tái sử dụng và tạo đích chat local**, không phải tạo thread remote hoặc chứng minh người nhận cho phép nhận tin. Không gọi `CreateThreadTask`/`CreateWhatsAppThreadTask` khi mở, không bump thời gian máy chủ, không gửi tin thử hay thay đổi quan hệ. Lỗi mở hiển thị tại danh bạ, cho thử lại; không điều hướng sang một chat khác. Mở cache được khi offline; tài khoản không còn active không được dùng để gửi.
+
+Kiểm tra: `pnpm check` đạt (109 UI tests cùng G0/G2/G3/G4); sau bổ sung ca lỗi/thử lại, 10 tests ContactsPane, TypeScript và lint đạt. **73 Rust tests** đạt, 5 live tests bỏ qua trong bộ mặc định; riêng probe ánh xạ live đã chạy đạt. Go tests/build, `pnpm g4:check` và Clippy nghiêm ngặt đạt. Kiểm thử Rust phủ hai transport cùng tồn tại, trùng tên, khác tài khoản, va chạm ID nhóm, đích mới/idempotency, offline, ID sai và giữ nguyên draft/preview/unread/hoạt động. Xem [bằng chứng](g4/g42-messenger-open-chat-2026-11-10.json).
+
+**G4.2 còn mở**: độ đầy đủ danh bạ Messenger 340/417, nguồn đủ 24 lời mời đã nhận Zalo (hiện 5), ca đã gửi Zalo có dữ liệu/lỗi 112 và phục hồi SQLite chính. Phần mở chat Messenger từ danh bạ/lời mời đã hoàn tất trong phạm vi nêu trên; không thay kho chính bằng hồ sơ thử.
+
+## G4.2 — Bạn bè Messenger, 10/11/2026
+
+Đã tích hợp mục **Bạn bè** vào tab Messenger: bộ đọc sản phẩm → protocol → SQLite → IPC → React. Có tìm tên trong toàn cache, phân trang local 50 mục, làm mới và cache offline theo tài khoản. Hồ sơ Messenger hiện chỉ đọc; mở chat tiếp tục chờ xác minh. Schema giữ ở 13.
+
+Nguồn Facebook đi hết **18 trang**, trả **340 User có ID số và 3 RestrictedUser có ID opaque**, không có node null hoặc ID trùng. Bộ đọc sản phẩm chỉ nhận `User` có `friendship_status=ARE_FRIENDS`; bỏ qua RestrictedUser vì chưa có ID dùng để định danh peer Messenger. Facebook chính chủ vẫn hiển thị **417 bạn**. Giả thuyết tài khoản bị khóa/vô hiệu hóa có thể liên quan, nhưng chỉ xác minh được 3 hồ sơ bị hạn chế; **74 hồ sơ chênh lệch còn lại chưa giải thích được**. Truy vấn danh sách vô hiệu hóa vẫn không thành công, kể cả sau khi thêm viewer ID theo entrypoint công khai; không dùng giả thuyết để đánh dấu đã đủ 417.
+
+Một lượt đồng bộ chỉ ghi cache sau khi đọc hết nguồn và kiểm tra hợp lệ. Với Messenger, chỉ thêm/cập nhật hồ sơ đọc được, giữ hồ sơ đã lưu nếu lượt sau không trả lại vì nguồn chưa chứng minh đầy đủ. Do đó danh bạ đã lưu có thể gồm hồ sơ cũ; UI nêu rõ giới hạn này. Lỗi/timeout/trang lặp/dữ liệu sai giữ cache cũ. Đồng bộ bạn bè và lời mời cùng tài khoản được chạy lần lượt.
+
+Nghiệm thu native trên **hồ sơ thử riêng**: 340 bạn `ready`, tìm người ở trang cuối qua ô tìm kiếm, chuyển trang rồi quay lại, hàng Messenger chỉ đọc, xem cache sau ngắt kết nối, chuyển nền tảng vẫn giữ 157 bạn Zalo. Hai danh sách lời mời cache Messenger 152/59 vẫn hiển thị; probe nguồn mới ngày 10/11 trả 153 đã nhận/59 đã gửi, không diễn giải cache cũ thành số hiện tại. Đã xem giao diện sáng/tối. SQLite `quick_check=ok`, 0 lỗi khóa ngoại, 0 mục outbox. Bản thử trước nằm trong vùng ảo hóa của Windows; đã sao lưu bằng SQLite backup sang đường dẫn hồ sơ thử hiện tại và chép vault DPAPI của hồ sơ thử khi app đóng; không thay kho chính.
+
+Kiểm tra: `pnpm check` đạt (109 UI tests cùng G0/G2/G3/G4); 72 Rust tests đạt, 4 live tests bỏ qua ở bộ mặc định; Clippy với `-D warnings` đạt; Go tests/build đạt. Hai live probes được chạy riêng: phân trang nguồn và bộ đọc bạn bè sản phẩm (340, `ready`). Xem [bằng chứng tổng hợp](g4/g42-messenger-friends-2026-11-10.json).
+
+**G4.2 chưa nghiệm thu tổng.** Tiếp tục: xác minh mở chat Messenger cũ/mới và mapping thường/E2EE; giải thích/đọc đủ nguồn 417 bạn; nguồn 24 lời mời đã nhận Zalo (API hiện 5), ca đã gửi có dữ liệu/lỗi 112 và phục hồi kho SQLite chính. Không coi 340 là danh sách đầy đủ, không thay kho chính bằng bản phục hồi còn thiếu dữ liệu.
+
 ## G4.2 — Danh bạ theo nền tảng, 09/11/2026
 
 Trang Danh bạ có tab **Zalo** và **Messenger**, hỗ trợ phím mũi tên/Home/End và bộ chọn tài khoản riêng từng nền tảng. Zalo có Bạn bè, Đã nhận, Đã gửi và mở chat. Messenger có Đã nhận và Đã gửi ở chế độ đọc, làm mới và cache offline. Danh bạ bạn bè Messenger cùng mở chat từ lời mời vẫn chờ xác minh đầy đủ.

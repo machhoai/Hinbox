@@ -6,12 +6,28 @@ use std::{
     fs,
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 pub const MAX_BYTES: u64 = 20 * 1024 * 1024;
+const THUMBNAIL_PREFIX: &str = "thumb-v1-";
 #[derive(Clone)]
 pub struct MediaStore {
     root: PathBuf,
+}
+pub(crate) struct MediaRead {
+    path: PathBuf,
+    metadata: MediaFile,
+}
+
+fn touch_media(db: &Database, id: &str, last_used: i64) -> Result<(), CoreError> {
+    if last_used < unix_seconds() - 60 {
+        db.connection.execute(
+            "UPDATE media_files SET last_used=unixepoch() WHERE id=?1",
+            [id],
+        )?;
+    }
+    Ok(())
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -334,11 +350,24 @@ impl MediaStore {
             db.connection
                 .execute("DELETE FROM media_files WHERE id=?1", [&id])?;
             freed += size;
+            let thumbnail = self.root.join(format!("{THUMBNAIL_PREFIX}{id}"));
+            if let Ok(meta) = fs::metadata(&thumbnail)
+                && fs::remove_file(thumbnail).is_ok()
+            {
+                freed += meta.len();
+            }
         }
         // Partial files never become visible assets. Keep active downloads and collect abandoned ones.
         for entry in fs::read_dir(&self.root)? {
             let entry = entry?;
             let name = entry.file_name().to_string_lossy().to_string();
+            if let Some(id) = name.strip_prefix(THUMBNAIL_PREFIX)
+                && valid_id(id)
+                && !self.path(id)?.is_file()
+            {
+                let _ = fs::remove_file(entry.path());
+                continue;
+            }
             if !valid_id(&name) {
                 continue;
             }
@@ -356,16 +385,80 @@ impl MediaStore {
         }
         Ok(freed)
     }
-    pub fn response(
-        &self,
-        db: &Database,
+
+    pub(crate) fn thumbnail_response(
+        db: &Mutex<Database>,
         id: &str,
-        range: Option<&str>,
+        attachment_id: &str,
     ) -> Result<tauri::http::Response<Vec<u8>>, CoreError> {
-        let allowed:bool=db.connection.query_row("SELECT EXISTS(SELECT 1 FROM media_files f WHERE f.id=?1 AND (f.purpose IN ('upload','thumbnail') OR EXISTS(SELECT 1 FROM attachments a WHERE a.cache_key=f.id AND a.state='ready') OR EXISTS(SELECT 1 FROM avatar_cache a WHERE a.file_id=f.id)))",[id],|r|r.get(0))?;
-        if !allowed {
-            return Err(CoreError::Invalid);
+        let authorize = |db: &Database| {
+            let (size, last_used) = db
+                .connection
+                .query_row(
+                    "SELECT f.size,f.last_used FROM attachments a
+                 JOIN messages m ON m.id=a.message_id
+                 JOIN media_files f ON f.id=a.cache_key
+                 WHERE a.id=?1 AND f.id=?2 AND a.state='ready' AND m.recalled=0
+                   AND a.kind IN ('image','sticker') AND f.kind='image'",
+                    params![attachment_id, id],
+                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)?)),
+                )
+                .optional()?
+                .filter(|(size, _)| (1..=MAX_BYTES as i64).contains(size))
+                .ok_or(CoreError::Invalid)?;
+            touch_media(db, id, last_used)?;
+            Ok::<_, CoreError>(size as u64)
+        };
+        let (store, size) = {
+            let db = db.lock().map_err(|_| CoreError::Storage)?;
+            let store = db.media_store.clone().ok_or(CoreError::Storage)?;
+            (store, authorize(&db)?)
+        };
+        let path = store.root.join(format!("{THUMBNAIL_PREFIX}{id}"));
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let original = fs::File::open(store.path(id)?)?;
+                let mut input = Vec::new();
+                original.take(size + 1).read_to_end(&mut input)?;
+                if input.len() as u64 != size {
+                    return Err(CoreError::Invalid);
+                }
+                let bytes = crate::image_decode::attachment_thumbnail(&input)?;
+                let mut temp = tempfile::NamedTempFile::new_in(&store.root)?;
+                temp.write_all(&bytes)?;
+                {
+                    let db = db.lock().map_err(|_| CoreError::Storage)?;
+                    // Retention or recall may have removed access while the image was decoding.
+                    authorize(&db)?;
+                }
+                if let Err(e) = temp.persist_noclobber(path)
+                    && e.error.kind() != std::io::ErrorKind::AlreadyExists
+                {
+                    return Err(e.error.into());
+                }
+                bytes
+            }
+            Err(e) => return Err(e.into()),
+        };
+        // Recheck access after disk work, including a concurrent recall of a cached thumbnail.
+        {
+            let db = db.lock().map_err(|_| CoreError::Storage)?;
+            authorize(&db)?;
         }
+        tauri::http::Response::builder()
+            .header("Content-Type", "image/webp")
+            .header("Content-Length", bytes.len())
+            .header("X-Content-Type-Options", "nosniff")
+            .header("Cache-Control", "no-store")
+            .header("Content-Security-Policy", "default-src 'none'")
+            .header("Access-Control-Allow-Origin", "*")
+            .body(bytes)
+            .map_err(|_| CoreError::Storage)
+    }
+
+    pub(crate) fn prepare_read(&self, db: &Database, id: &str) -> Result<MediaRead, CoreError> {
+        let last_used: i64 = db.connection.query_row("SELECT f.last_used FROM media_files f WHERE f.id=?1 AND (f.purpose IN ('upload','thumbnail') OR EXISTS(SELECT 1 FROM attachments a WHERE a.cache_key=f.id AND a.state='ready') OR EXISTS(SELECT 1 FROM avatar_cache a WHERE a.file_id=f.id))",[id],|r|r.get(0)).optional()?.ok_or(CoreError::Invalid)?;
         let metadata = self.metadata(db, id)?;
         if !["image", "video", "audio"].contains(&metadata.kind.as_str()) {
             return Err(CoreError::Invalid);
@@ -374,17 +467,35 @@ impl MediaStore {
         if size == 0 || size > MAX_BYTES {
             return Err(CoreError::Invalid);
         }
+        touch_media(db, id, last_used)?;
+        Ok(MediaRead {
+            path: self.path(id)?,
+            metadata,
+        })
+    }
+}
+
+impl MediaRead {
+    // This owned request contains no database reference or mutex guard.
+    pub(crate) fn response(
+        self,
+        range: Option<&str>,
+    ) -> Result<tauri::http::Response<Vec<u8>>, CoreError> {
+        let size = self.metadata.size as u64;
         let (start, end, partial) = parse_range(range, size)?;
-        let mut file = fs::File::open(self.path(id)?)?;
+        let mut file = fs::File::open(self.path)?;
         if file.metadata()?.len() != size {
             return Err(CoreError::Invalid);
         }
         file.seek(SeekFrom::Start(start))?;
         let mut bytes = Vec::new();
         file.take(end - start + 1).read_to_end(&mut bytes)?;
+        if bytes.len() as u64 != end - start + 1 {
+            return Err(CoreError::Invalid);
+        }
         let mut response = tauri::http::Response::builder()
             .status(if partial { 206 } else { 200 })
-            .header("Content-Type", metadata.mime)
+            .header("Content-Type", self.metadata.mime)
             .header("Accept-Ranges", "bytes")
             .header("Content-Length", bytes.len())
             .header("X-Content-Type-Options", "nosniff")
@@ -394,10 +505,6 @@ impl MediaStore {
         if partial {
             response = response.header("Content-Range", format!("bytes {start}-{end}/{size}"));
         }
-        db.connection.execute(
-            "UPDATE media_files SET last_used=unixepoch() WHERE id=?1",
-            [id],
-        )?;
         response.body(bytes).map_err(|_| CoreError::Storage)
     }
 }
@@ -480,6 +587,158 @@ fn parse_range(range: Option<&str>, size: u64) -> Result<(u64, u64, bool), CoreE
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::ImageEncoder;
+
+    #[test]
+    fn media_reads_finish_while_database_is_locked_and_preserve_ranges() {
+        let root = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&root.path().join("inbox.db")).unwrap();
+        let store = db.media_store.clone().unwrap();
+        let mut original = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut original)
+            .write_image(&[127; 16], 2, 2, image::ExtendedColorType::Rgba8)
+            .unwrap();
+        let file = store
+            .stage(&mut db, "test.png", &original, "upload")
+            .unwrap();
+        let full = store.prepare_read(&db, &file.id).unwrap();
+        let range = store.prepare_read(&db, &file.id).unwrap();
+        let db = Mutex::new(db);
+        let guard = db.lock().unwrap();
+        let (send, receive) = std::sync::mpsc::channel();
+        let reader = std::thread::spawn(move || {
+            send.send((full.response(None), range.response(Some("bytes=2-5"))))
+                .unwrap();
+        });
+        // Both disk reads and response construction must finish while another caller owns SQLite.
+        let result = receive.recv_timeout(std::time::Duration::from_secs(2));
+        guard
+            .connection
+            .execute(
+                "INSERT INTO app_settings VALUES('media-read-test','ok')",
+                [],
+            )
+            .unwrap();
+        drop(guard);
+        reader.join().unwrap();
+        let (full, range) = result.expect("media read waited for the database");
+        let full = full.unwrap();
+        assert_eq!(full.status(), 200);
+        assert_eq!(full.headers()["Content-Type"], "image/png");
+        assert_eq!(full.headers()["Cache-Control"], "no-store");
+        assert_eq!(full.body(), &original);
+        let range = range.unwrap();
+        assert_eq!(range.status(), 206);
+        assert_eq!(
+            range.headers()["Content-Range"],
+            format!("bytes 2-5/{}", original.len())
+        );
+        assert_eq!(range.body(), &original[2..6]);
+
+        let mut db = db.lock().unwrap();
+        let stale = store.prepare_read(&db, &file.id).unwrap();
+        fs::write(store.path(&file.id).unwrap(), b"short").unwrap();
+        assert!(stale.response(None).is_err());
+        let missing = store.prepare_read(&db, &file.id).unwrap();
+        fs::remove_file(store.path(&file.id).unwrap()).unwrap();
+        assert!(missing.response(None).is_err());
+        let private = store
+            .stage(&mut db, "private.png", &original, "cache")
+            .unwrap();
+        assert!(store.prepare_read(&db, &private.id).is_err());
+    }
+
+    #[test]
+    fn repeated_media_reads_only_touch_stale_metadata() {
+        let root = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&root.path().join("inbox.db")).unwrap();
+        let store = db.media_store.clone().unwrap();
+        let mut original = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut original)
+            .write_image(&[127; 16], 2, 2, image::ExtendedColorType::Rgba8)
+            .unwrap();
+        let file = store
+            .stage(&mut db, "test.png", &original, "upload")
+            .unwrap();
+        db.connection
+            .execute("UPDATE media_files SET last_used=0 WHERE id=?1", [&file.id])
+            .unwrap();
+        let changes = db.connection.total_changes();
+        store
+            .prepare_read(&db, &file.id)
+            .unwrap()
+            .response(Some("bytes=0-7"))
+            .unwrap();
+        assert_eq!(db.connection.total_changes(), changes + 1);
+        for _ in 0..10 {
+            store
+                .prepare_read(&db, &file.id)
+                .unwrap()
+                .response(None)
+                .unwrap();
+        }
+        assert_eq!(db.connection.total_changes(), changes + 1);
+    }
+
+    #[test]
+    fn attachment_thumbnail_is_bounded_cached_and_scoped_to_ready_media() {
+        let root = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&root.path().join("inbox.db")).unwrap();
+        db.seed_fixture().unwrap();
+        let store = db.media_store.clone().unwrap();
+        let mut original = Vec::new();
+        image::codecs::png::PngEncoder::new(&mut original)
+            .write_image(
+                &vec![127; 1024 * 512 * 4],
+                1024,
+                512,
+                image::ExtendedColorType::Rgba8,
+            )
+            .unwrap();
+        let file = store
+            .stage(&mut db, "test.png", &original, "cache")
+            .unwrap();
+        let attachment = uuid::Uuid::new_v4().to_string();
+        db.connection
+            .execute(
+                "INSERT INTO attachments(id,message_id,kind,filename,state,cache_key)
+             VALUES(?1,'fixture-m-user-message','image','test.png','ready',?2)",
+                params![attachment, file.id],
+            )
+            .unwrap();
+        let db = Mutex::new(db);
+        assert!(MediaStore::thumbnail_response(&db, &file.id, "other-attachment").is_err());
+        let response = MediaStore::thumbnail_response(&db, &file.id, &attachment).unwrap();
+        assert_eq!(response.headers()["Content-Type"], "image/webp");
+        let thumbnail = image::load_from_memory(response.body())
+            .unwrap()
+            .into_rgba8();
+        assert_eq!(thumbnail.dimensions(), (512, 256));
+        assert_eq!(thumbnail.get_pixel(0, 0).0, [127; 4]);
+        let sidecar = store.root.join(format!("{THUMBNAIL_PREFIX}{}", file.id));
+        assert_eq!(fs::read(&sidecar).unwrap(), *response.body());
+        assert_eq!(fs::read(store.path(&file.id).unwrap()).unwrap(), original);
+        let changes = db.lock().unwrap().connection.total_changes();
+        let cached = MediaStore::thumbnail_response(&db, &file.id, &attachment).unwrap();
+        assert_eq!(db.lock().unwrap().connection.total_changes(), changes);
+        assert_eq!(cached.body(), response.body());
+        let connection = db.lock().unwrap();
+        connection
+            .connection
+            .execute(
+                "UPDATE attachments SET state='recalled' WHERE id=?1",
+                [&attachment],
+            )
+            .unwrap();
+        drop(connection);
+        assert!(MediaStore::thumbnail_response(&db, &file.id, &attachment).is_err());
+        let mut connection = db.lock().unwrap();
+        assert_eq!(
+            store.cleanup(&mut connection, true).unwrap(),
+            original.len() as u64 + response.body().len() as u64
+        );
+        assert!(!sidecar.exists());
+    }
     #[test]
     fn ranges_and_names_reject_unsafe_inputs() {
         assert_eq!(parse_range(Some("bytes=2-5"), 10).unwrap(), (2, 5, true));

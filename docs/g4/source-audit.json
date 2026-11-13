@@ -59,6 +59,8 @@
     "research/upstream/mautrix-meta/pkg/messagix/table/contacts.go": "e8312878c4c429c87ba3d5c49883932a9190862af9a51c9f5dbef564ca84d3e9",
     "research/upstream/mautrix-meta/pkg/messagix/table/enums.go": "f0f3d9a2582c134db7f557a118fd9e53a9d5d1b5cda890eccafdfabc4776565d",
     "research/upstream/mautrix-meta/pkg/messagix/table/sync_groups.go": "27bd888a2777600e84ea4f6097485d80f483c806e23a71a4d67dba68777e5eb6",
-    "research/upstream/mautrix-meta/pkg/connector/startchat.go": "e2aa351b87fe282c00e261b57cd8dc7ff6597af7d22e4246a3aa50a48b94a30d"
+    "research/upstream/mautrix-meta/pkg/connector/startchat.go": "e2aa351b87fe282c00e261b57cd8dc7ff6597af7d22e4246a3aa50a48b94a30d",
+    "research/upstream/mautrix-meta/pkg/connector/ids.go": "503ffdbb1a58d71591b0c8772ea62887a8bb5bd602c3d29ce3c2febf690f3a1e",
+    "research/upstream/mautrix-meta/pkg/metaid/ids.go": "c265bfd48338fb5d77b4b4fd99a38ccf072bbb98e9e4c1b6391df29d937f9e4d"
   }
 }

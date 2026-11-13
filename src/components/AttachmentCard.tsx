@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { Message } from "../contracts";
-import { richApi, mediaURL, saveMessageAttachment } from "../rich-api";
+import {
+  richApi,
+  mediaURL,
+  mediaThumbnailURL,
+  saveMessageAttachment,
+} from "../rich-api";
 import {
   DocumentText,
   Archive,
@@ -11,6 +16,8 @@ import {
 } from "../icons";
 import { errorText } from "../api";
 import { EmojiText } from "./Emoji";
+import { useVisibleMedia } from "../visible-media";
+import { AttachmentThumbnail } from "./AttachmentThumbnail";
 type Attachment = NonNullable<Message["rich"]>["attachments"][number];
 const button =
   "inline-flex min-h-9 items-center gap-2 rounded-lg bg-[var(--selected)] px-3 text-xs text-[var(--ink)] hover:bg-[var(--brand-soft)] disabled:opacity-50";
@@ -19,15 +26,26 @@ export function AttachmentCard({
   download,
   compact = false,
   inheritBubbleRadius = false,
+  conversationId,
 }: {
   file: Attachment;
   download: () => Promise<void>;
   compact?: boolean;
   inheritBubbleRadius?: boolean;
+  conversationId?: string;
 }) {
   const [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   const mounted = useRef(true);
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [previewFileId, setPreviewFileId] = useState<string | null>(null);
+  const previewOpen =
+    file.state === "ready" &&
+    previewFileId !== null &&
+    previewFileId === file.fileId;
+  useEffect(() => {
+    if (previewOpen) dialog.current?.showModal();
+  }, [previewOpen]);
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -35,6 +53,14 @@ export function AttachmentCard({
     };
   }, []);
   const isFile = file.kind === "file";
+  const visibleRef = useVisibleMedia(
+    conversationId,
+    file.id,
+    file.state === "pending" &&
+      (["image", "video", "audio", "sticker"].includes(file.kind) ||
+        (isFile && /\.bin$/i.test(file.name))),
+    true,
+  );
   async function save() {
     setError("");
     setBusy(true);
@@ -64,6 +90,7 @@ export function AttachmentCard({
       : Document;
   return (
     <div
+      ref={visibleRef}
       data-attachment-id={file.id}
       className={`max-w-full overflow-hidden ${inheritBubbleRadius ? "rounded-[inherit]" : "rounded-xl"} text-[var(--ink)] ${compact && !isFile ? "" : "bg-[var(--surface)] p-2"}`}
     >
@@ -92,38 +119,34 @@ export function AttachmentCard({
             <>
               <button
                 aria-label={`Mở ảnh ${file.name}`}
-                onClick={() => {
-                  (
-                    document.getElementById(
-                      `preview-${file.id}`,
-                    ) as HTMLDialogElement
-                  )?.showModal();
-                }}
+                onClick={() => setPreviewFileId(file.fileId)}
                 className="block w-full rounded-[inherit]"
               >
-                <img
+                <AttachmentThumbnail
                   className={`max-h-80 w-full object-contain ${inheritBubbleRadius ? "rounded-[inherit]" : "rounded-lg"}`}
-                  src={mediaURL(file.fileId)}
-                  alt={file.name}
-                  loading="eager"
+                  src={mediaThumbnailURL(file.fileId, file.id)}
                 />
               </button>
-              <dialog
-                id={`preview-${file.id}`}
-                aria-label={file.name}
-                className="m-auto max-h-[90vh] max-w-[90vw] rounded-2xl bg-[var(--surface)] p-4 text-[var(--ink)] backdrop:bg-black/70"
-              >
-                <form method="dialog">
-                  <button autoFocus className={`${button} mb-3`}>
-                    Đóng ảnh
-                  </button>
-                </form>
-                <img
-                  className="max-h-[75vh] object-contain"
-                  src={mediaURL(file.fileId)}
-                  alt={file.name}
-                />
-              </dialog>
+              {previewOpen ? (
+                <dialog
+                  ref={dialog}
+                  aria-label={file.name}
+                  onClose={() => setPreviewFileId(null)}
+                  className="m-auto max-h-[90vh] max-w-[90vw] rounded-2xl bg-[var(--surface)] p-4 text-[var(--ink)] backdrop:bg-black/70"
+                >
+                  <form method="dialog">
+                    <button autoFocus className={`${button} mb-3`}>
+                      Đóng ảnh
+                    </button>
+                  </form>
+                  <img
+                    className="max-h-[75vh] object-contain"
+                    src={mediaURL(file.fileId)}
+                    alt={file.name}
+                    decoding="async"
+                  />
+                </dialog>
+              ) : null}
             </>
           ) : null}
           {file.kind === "video" ? (
@@ -131,7 +154,7 @@ export function AttachmentCard({
               className={`max-h-80 w-full ${inheritBubbleRadius ? "rounded-[inherit]" : "rounded-lg"}`}
               src={mediaURL(file.fileId)}
               controls
-              preload="auto"
+              preload="none"
               aria-label={file.name}
             >
               <track kind="captions" />
@@ -142,7 +165,7 @@ export function AttachmentCard({
               className="max-w-full"
               src={mediaURL(file.fileId)}
               controls
-              preload="auto"
+              preload="none"
               aria-label={file.name}
             />
           ) : null}

@@ -50,8 +50,14 @@ type productPatch struct {
 }
 
 func (h *productHost) richMessage(thread, id, kind, title, body, content string, ts int64, self, historical bool, sender string, context any, attachments []productAttachment, reply string) {
+	if row := h.richMessageRow(thread, id, kind, title, body, content, ts, self, historical, sender, context, attachments, reply); row != nil {
+		h.commit("rich_messages", map[string]any{"messages": []map[string]any{row}})
+	}
+}
+
+func (h *productHost) richMessageRow(thread, id, kind, title, body, content string, ts int64, self, historical bool, sender string, context any, attachments []productAttachment, reply string) map[string]any {
 	if id == "" || ts <= 0 || len(body) > 32000 {
-		return
+		return nil
 	}
 	h.messageThreads.Store(id, struct{ Thread, Kind string }{thread, kind})
 	if attachments == nil {
@@ -61,7 +67,7 @@ func (h *productHost) richMessage(thread, id, kind, title, body, content string,
 	if reply != "" {
 		replySource = reply
 	}
-	h.commit("rich_messages", map[string]any{"messages": []map[string]any{{"message": map[string]any{"threadId": thread, "sourceId": id, "kind": kind, "title": title, "body": body, "contentType": content, "sourceTime": ts, "selfSent": self, "historical": historical, "senderName": sender}, "context": context, "attachments": attachments, "replySource": replySource}}})
+	return map[string]any{"message": map[string]any{"threadId": thread, "sourceId": id, "kind": kind, "title": title, "body": body, "contentType": content, "sourceTime": ts, "selfSent": self, "historical": historical, "senderName": sender}, "context": context, "attachments": attachments, "replySource": replySource}
 }
 func mediaLabel(kind string) string {
 	switch kind {

@@ -1,9 +1,11 @@
 mod activity;
+mod aliases;
 mod avatars;
 mod contacts;
 mod database;
 mod domain;
 mod error;
+mod friend_actions;
 mod friend_requests;
 mod g3;
 mod image_decode;
@@ -14,6 +16,7 @@ mod mobile_import;
 mod mobile_sync;
 mod notifications;
 mod outbox;
+mod phone_lookup;
 mod reactions;
 mod rich;
 mod storage_paths;
@@ -54,6 +57,7 @@ pub(crate) struct AppState {
     messenger: live::LiveManager,
     notifications: notifications::Notifications,
     mobile_sync: mobile_sync::MobileSync,
+    phone_lookup: Mutex<Option<phone_lookup::PhoneLookupGrant>>,
 }
 
 #[tauri::command]
@@ -361,6 +365,20 @@ async fn get_snapshot(
     .map_err(Into::into)
 }
 #[tauri::command]
+async fn get_ui_revision(
+    version: u8,
+    state: tauri::State<'_, AppState>,
+) -> Result<String, AppError> {
+    check_version(version)?;
+    let db = state.db.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        db.lock().map_err(|_| CoreError::Storage)?.ui_revision()
+    })
+    .await
+    .map_err(|_| CoreError::Storage)?
+    .map_err(Into::into)
+}
+#[tauri::command]
 fn get_messages(
     version: u8,
     conversation_id: String,
@@ -446,7 +464,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
-        .register_uri_scheme_protocol("uim", g3::asset)
+        .register_asynchronous_uri_scheme_protocol("uim", g3::asset)
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.unminimize();
@@ -477,6 +495,7 @@ pub fn run() {
                 messenger: live::LiveManager::new("messenger"),
                 notifications: notifications::start(app.handle().clone(),root.join("notifications.enabled"),notify_rx,db.clone()),
                 mobile_sync: mobile_sync::MobileSync::default(),
+                phone_lookup: Mutex::new(None),
             };
             #[cfg(debug_assertions)]
             {let diagnostic_root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.g2");
@@ -495,14 +514,21 @@ pub fn run() {
             contacts::get_contact_page,
             contacts::refresh_contacts,
             contacts::open_contact_chat,
+            aliases::get_conversation_members,
             contacts::get_contact_avatar,
             friend_requests::get_friend_requests,
             friend_requests::refresh_friend_requests,
+            friend_actions::queue_zalo_friend_action,
+            friend_actions::get_zalo_friend_action,
+            phone_lookup::lookup_zalo_phone,
+            phone_lookup::open_zalo_phone_chat,
+            phone_lookup::get_zalo_phone_avatar,
             avatars::get_avatar,
             mobile_sync::get_mobile_sync,mobile_sync::start_mobile_sync,mobile_sync::cancel_mobile_sync,mobile_sync::apply_mobile_sync,mobile_sync::resume_mobile_sync,mobile_archive::get_mobile_archive,
-            g3::read_conversation,g3::g3_prepare_media,g3::g3_attachment,g3::g3_set_retention,g3::g3_reveal,
+            g3::read_conversation,g3::g3_visible_media,g3::g3_attachment,g3::g3_set_retention,g3::g3_reveal,
             g3::g3_pick_media,g3::g3_stage_blob,g3::g3_capabilities,g3::g3_queue,g3::g3_operations,g3::g3_cancel,g3::g3_export,g3::g3_cache_status,g3::g3_clear_cache,g3::g3_stage_fixture,
             get_snapshot,
+            get_ui_revision,
             get_conversation_page,
             queue_text,
             get_notifications,
@@ -530,5 +556,5 @@ pub fn run() {
             disconnect_zalo
         ])
         .run(tauri::generate_context!())
-        .expect("UnifiedInbox could not start");
+        .expect("Hinbox could not start");
 }

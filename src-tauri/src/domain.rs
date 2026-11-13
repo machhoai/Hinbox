@@ -21,6 +21,8 @@ pub struct Conversation {
     pub id: String,
     pub platform: Platform,
     pub title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub original_title: Option<String>,
     pub preview: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub preview_sender_name: Option<String>,

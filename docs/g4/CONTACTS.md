@@ -1,5 +1,23 @@
 # G4.2 — Danh bạ Zalo, 08/11/2026
 
+## Nghiệm thu trên hồ sơ hằng ngày — 10/11/2026
+
+G4.2 đã nghiệm thu phạm vi hiện có với giới hạn nguồn: danh bạ 157 Zalo/341 Messenger, tìm toàn cache, phân trang, làm mới, offline và mở đúng đích qua 7 ca IPC/UI. Messenger lời mời 152/59 được làm mới và mở chat; lời mời Zalo hoãn theo người dùng, quay lại sau. Không chứng minh đủ 417 bạn Facebook. SQLite chính đã sao lưu, bổ sung 60 tin còn thiếu từ backup; integrity/FTS/khóa ngoại/private references/restart đạt, cả 60 tin đọc lại được. Không thay kho chính bằng hồ sơ thử hoặc backup nhỏ hơn. [Bằng chứng](g42-daily-acceptance-2026-11-10.json), [STATUS](../STATUS.md).
+
+## Mở chat Messenger — 10/11/2026
+
+Cập nhật thay trạng thái chỉ đọc của các snapshot bên dưới: Bạn bè/Đã nhận/Đã gửi đều có nút Mở chat. Dùng contact UUID local → account/peer đã lưu, kiểm tra peer là int64 dương, tìm conversation `kind=user`, `fixture=0` cùng account. Ưu tiên `peer@msgr` nếu có, rồi numeric peer cho chat thường; nếu chưa có thì tạo `peer@msgr` local. Không suy ra peer từ tên, không dùng ID nhóm hay chat tài khoản khác, không gộp hai transport. Mở lại cùng đích không tạo bản trùng.
+
+Chat cũ giữ ID, draft, preview, updated_at và unread tại IPC. Đích mới có updated_at/unread bằng 0 và preview rỗng, không tạo message/outbox/operation/read marker. UI sau hiển thị tin thật vẫn dùng chính sách đọc G3 hiện có. Không gọi CreateThreadTask hoặc CreateWhatsAppThreadTask khi mở; đây là tạo đích trên máy, không phải nghiệm thu tạo thread máy chủ/gửi tin/khả năng nhận tin. Offline có thể mở cache; account inactive không cho gửi. Lỗi mở có thông báo và thử lại.
+
+Nguồn đúng pin có 50 hash được audit. Probe đọc hồ sơ ba mẫu thường/E2EE/chưa có thread trong bootstrap đều khớp ID, tên và JID. Native xác minh năm ca thường/E2EE/mới/đã nhận/đã gửi, mở lại ổn định và mở khi offline; đích mới mở được sau kết nối mà không bump hoạt động. Hồ sơ thử riêng toàn vẹn, không thay SQLite chính. [Bằng chứng](g42-messenger-open-chat-2026-11-10.json).
+
+## Bổ sung Messenger — 10/11/2026
+
+Tab Messenger có Bạn bè/Đã nhận/Đã gửi. Bạn bè có làm mới, tìm tên toàn cache Unicode, trang local 50 mục và offline; hàng chỉ đọc, chưa mở chat Messenger. Worker đọc connection Facebook `all_friends` đến cuối, chỉ nhận `User` có ID số và quan hệ `ARE_FRIENDS`, bỏ `RestrictedUser` có ID opaque. Lỗi phân trang/ID/trạng thái/timeout không ghi cache từng phần. Host ACK sau commit và giới hạn payload như Zalo. Danh bạ và lời mời cùng tài khoản không đồng bộ đồng thời.
+
+Nguồn live có 340 hồ sơ đọc được/3 RestrictedUser qua 18 trang, so với 417 trên Facebook. Chưa chứng minh tài khoản khóa/vô hiệu hóa giải thích mọi chênh lệch. Cache Messenger chỉ thêm/cập nhật, không xóa từ lượt nguồn này; có thể giữ hồ sơ cũ và không đại diện danh sách bạn hiện tại đầy đủ. UI ghi rõ nguồn/cache và việc mở chat chưa hỗ trợ. Native hồ sơ thử đã kiểm tra refresh, search trang cuối, phân trang, chuyển tab/tài khoản và offline. Schema vẫn 13; không thay kho SQLite chính. Xem [evidence](g42-messenger-friends-2026-11-10.json).
+
 ## Đầu ra
 
 Đã triển khai connector → protocol v2 → SQLite schema 12 → IPC → màn hình Danh bạ. Luồng sản phẩm:
