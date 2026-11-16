@@ -2,7 +2,7 @@ use crate::{domain::*, error::CoreError};
 use rusqlite::{Connection, params};
 use std::path::Path;
 
-pub(crate) const SCHEMA_VERSION: i64 = 17;
+pub(crate) const SCHEMA_VERSION: i64 = 18;
 
 pub struct Database {
     pub(crate) connection: Connection,
@@ -175,6 +175,11 @@ impl Database {
             tx.execute_batch(include_str!("../migrations/017_conversation_members.sql"))?;
             tx.commit()?;
         }
+        if version < 18 {
+            let tx = c.transaction()?;
+            tx.execute_batch(include_str!("../migrations/018_mentions.sql"))?;
+            tx.commit()?;
+        }
         c.execute("UPDATE friend_actions SET state=CASE state WHEN 'sending' THEN 'unknown' ELSE 'not_dispatched' END,message='' WHERE state IN ('queued','sending')", [])?;
         c.execute(
             "UPDATE friend_request_sync SET state='failed' WHERE state IN ('queued','syncing')",
@@ -325,7 +330,7 @@ impl Database {
         }
         let mut query = self.connection.prepare(
             "SELECT page.id,page.body,page.source_time,page.self_sent,page.content_type,page.fixture,
-                    coalesce(nullif(author_member.nickname,''),author.alias,page.sender_name),page.sender_source
+                    coalesce(nullif(author_member.nickname,''),author.alias,page.sender_name),page.sender_source,CASE WHEN page.recalled=0 AND page.edited=0 THEN mention.data END
              FROM (
                  SELECT * FROM messages m WHERE conversation_id=?1
                  AND (?2 IS NULL OR (source_time,id)<(
@@ -336,6 +341,7 @@ impl Database {
                  ))
                  ORDER BY source_time DESC,id DESC LIMIT 100
              ) page JOIN conversations c ON c.id=page.conversation_id
+             LEFT JOIN message_mentions mention ON mention.message_id=page.id
              LEFT JOIN zalo_aliases author ON page.self_sent=0
                  AND author.account_id=c.account_id AND author.source_id=page.sender_source
              LEFT JOIN conversation_members author_member ON page.self_sent=0
@@ -362,17 +368,39 @@ impl Database {
                             Some(format!("{:x}", Sha256::digest(format!("{id}\0{source}"))))
                         }
                     },
+                    mentions: r
+                        .get::<_, Option<String>>(8)?
+                        .and_then(|s| serde_json::from_str(&s).ok())
+                        .unwrap_or_default(),
+                    mention_names: Default::default(),
                     delivery_state: None,
                     rich: Default::default(),
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
+        let mention_names: std::collections::HashMap<_, _> = if rows
+            .iter()
+            .any(|row| row.mentions.iter().any(|mention| mention.uid != "-1"))
+        {
+            self.conversation_members(id)?
+                .into_iter()
+                .map(|member| (member.source_id, member.name))
+                .collect()
+        } else {
+            Default::default()
+        };
         for m in &mut rows {
+            for mention in &m.mentions {
+                if let Some(name) = mention_names.get(&mention.uid) {
+                    m.mention_names.insert(mention.uid.clone(), name.clone());
+                }
+            }
             m.rich = self.rich_view(&m.id)?;
             m.delivery_state = self.delivery_state(&m.id)?;
         }
         Ok(rows)
     }
+    #[cfg(test)]
     pub fn save_draft(&self, input: DraftInput) -> Result<(), CoreError> {
         input.validate()?;
         self.connection.execute("INSERT INTO drafts VALUES(?1,?2,unixepoch()*1000) ON CONFLICT(conversation_id) DO UPDATE SET body=excluded.body,updated_at=excluded.updated_at",params![input.conversation_id,input.body])?;

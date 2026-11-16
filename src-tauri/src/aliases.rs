@@ -39,9 +39,12 @@ struct ZaloMember {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConversationMember {
-    source_id: String,
-    name: String,
+    pub(crate) source_id: String,
+    pub(crate) name: String,
     profile_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    contact_id: Option<String>,
+    is_self: bool,
 }
 
 fn valid_source_id(value: &str) -> bool {
@@ -181,13 +184,17 @@ impl Database {
         Ok(())
     }
 
-    fn conversation_members(&self, id: &str) -> Result<Vec<ConversationMember>, CoreError> {
+    pub(crate) fn conversation_members(
+        &self,
+        id: &str,
+    ) -> Result<Vec<ConversationMember>, CoreError> {
         let mut query = self.connection.prepare(
             "SELECT member.source_id,
                     coalesce(nullif(member.nickname,''),alias.alias,nullif(member.name,''),
                              nullif(contact.profile_name,''),nullif(contact.display_name,''),'Thành viên') AS name,
-                    coalesce(nullif(member.name,''),nullif(contact.profile_name,''),contact.display_name,'')
-             FROM conversations c
+                    coalesce(nullif(member.name,''),nullif(contact.profile_name,''),contact.display_name,''),
+                    CASE WHEN contact.present=1 THEN contact.id END, member.source_id=a.source_id
+             FROM conversations c JOIN accounts a ON a.id=c.account_id
              JOIN conversation_members member ON member.account_id=c.account_id
                   AND member.thread_id=c.source_id AND member.kind=c.kind
              LEFT JOIN zalo_aliases alias ON alias.account_id=member.account_id AND alias.source_id=member.source_id
@@ -200,6 +207,8 @@ impl Database {
                     source_id: row.get(0)?,
                     name: row.get(1)?,
                     profile_name: row.get(2)?,
+                    contact_id: row.get(3)?,
+                    is_self: row.get(4)?,
                 })
             })?
             .collect::<Result<_, _>>()?)

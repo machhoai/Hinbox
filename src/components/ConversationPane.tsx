@@ -16,10 +16,11 @@ import { MessageBubble, Avatar } from "./DesignSystem";
 import { EmojiText } from "./Emoji";
 import { ExpressionPicker } from "./ExpressionPicker";
 import { api, errorText } from "../api";
-import type { Conversation, Message, OutboxItem } from "../contracts";
+import type { Conversation, Mention, Message, OutboxItem } from "../contracts";
 import { RichMessage } from "./RichMessage";
 import { MediaComposer } from "./MediaComposer";
 import { ComposerInput } from "./ComposerInput";
+import { shiftMentions } from "../mentions";
 import { useConversationActivity } from "./useConversationActivity";
 import { olderHistoryPage } from "../older-history";
 import { joinsMessages, bubblePosition } from "../message-grouping";
@@ -46,6 +47,20 @@ export const ConversationPane = memo(function ConversationPane({
 }) {
     const sendingLock = useRef(false);
     const draftValue = useRef("");
+    const mentionsRef = useRef<Mention[]>([]);
+    const [mentions, setMentions] = useState<Mention[]>([]);
+    const mentionGroup = conversation.kind === "group" && !conversation.fixture;
+    function replaceMentions(next: Mention[]) {
+        mentionsRef.current = next;
+        setMentions(next);
+    }
+    function updateDraft(text: string, caret?: number, next = shiftMentions(draftValue.current, text, mentionsRef.current, caret)) {
+        setDraft(text);
+        draftValue.current = text;
+        replaceMentions(next);
+        requestId.current = null;
+        void save(text, next);
+    }
     const [files, setFiles] = useState<StagedFile[]>([]);
     const [mediaBusy, setMediaBusy] = useState(false);
     const [selectedSticker, setSelectedSticker] = useState<Message | null>(null);
@@ -83,7 +98,7 @@ export const ConversationPane = memo(function ConversationPane({
     const quoteMessage = useCallback((row: Message, edit = false) => {
         setQuote({ message: row, edit });
         requestId.current = null;
-        if (edit) { setDraft(row.body); draftValue.current = row.body; }
+        if (edit) { setDraft(row.body); draftValue.current = row.body; replaceMentions([]); }
         document.getElementById("draft")?.focus();
     }, []);
     async function send() {
@@ -97,6 +112,11 @@ export const ConversationPane = memo(function ConversationPane({
             return;
         if ((files.length || selectedSticker) && quote?.edit) {
             onError("Hoàn tất chỉnh sửa tin nhắn trước khi gửi tệp hoặc nhãn dán.");
+            return;
+        }
+        const selectedMentions = mentionsRef.current;
+        if (selectedMentions.length && quote) {
+            onError("Bỏ trích dẫn để gửi tin nhắn có mention.");
             return;
         }
         follow();
@@ -169,13 +189,16 @@ export const ConversationPane = memo(function ConversationPane({
                         textRequestId!,
                     );
                     setQuote(null);
+                } else if (selectedMentions.length) {
+                    await api.queueText(conversation.id, body, textRequestId!, selectedMentions);
                 } else await api.queueText(conversation.id, body, textRequestId!);
                 if (requestId.current?.id === textRequestId) requestId.current = null;
-                if (draftValue.current === body) {
+                if (draftValue.current === body && mentionsRef.current === selectedMentions) {
                     setDraft("");
                     draftValue.current = "";
+                    replaceMentions([]);
                 }
-                await save(draftValue.current);
+                await save(draftValue.current, mentionsRef.current);
             }
             await Promise.all([
                 api.outbox(conversation.id).then(setOutbox),
@@ -279,13 +302,15 @@ export const ConversationPane = memo(function ConversationPane({
         const request = Promise.all([
             api.messages(conversation.id),
             api.draft(conversation.id),
+            mentionGroup ? api.draftMentions(conversation.id) : Promise.resolve([]),
         ]);
         request
-            .then(([rows, text]) => {
+            .then(([rows, text, savedMentions]) => {
                 if (active) {
                     setMessages([...rows]);
                     setDraft(text);
                     draftValue.current = text;
+                    replaceMentions(savedMentions);
                     setReady(true);
                 }
             })
@@ -295,7 +320,7 @@ export const ConversationPane = memo(function ConversationPane({
         return () => {
             active = false;
         };
-    }, [conversation.id, onError]);
+    }, [conversation.id, mentionGroup, onError]);
     useEffect(() => {
         if (conversation.fixture || !ready) return;
         let active = true;
@@ -316,9 +341,10 @@ export const ConversationPane = memo(function ConversationPane({
         });
         return () => { active = false; stop(); };
     }, [conversation.id, conversation.fixture, ready]);
-    async function save(body: string) {
+    async function save(body: string, selected: Mention[] = []) {
         try {
-            await api.saveDraft(conversation.id, body);
+            if (selected.length) await api.saveDraft(conversation.id, body, selected);
+            else await api.saveDraft(conversation.id, body);
         } catch (e) {
             onError(errorText(e));
         }
@@ -551,12 +577,16 @@ export const ConversationPane = memo(function ConversationPane({
                     <ComposerInput
                         value={draft}
                         disabled={!ready}
-                        onChange={(text) => {
-                            setDraft(text);
-                            draftValue.current = text;
-                            requestId.current = null;
-                            void save(text);
+                        mentionGroup={mentionGroup && !quote && (conversation.platform === "zalo" || (capabilities?.mentionMode && capabilities.mentionMode !== "none")) ? conversation.id : undefined}
+                        mentionEveryone={conversation.platform === "zalo" || capabilities?.mentionMode === "full"}
+                        mentions={mentions}
+                        onMention={(text, start, end, mention) => {
+                            const delta = text.length - draft.length;
+                            const remaining = mentions.filter((row) => row.pos + row.len <= start || row.pos >= end)
+                                .map((row) => row.pos >= end ? { ...row, pos: row.pos + delta } : row);
+                            updateDraft(text, undefined, [...remaining, mention].sort((a, b) => a.pos - b.pos));
                         }}
+                        onChange={updateDraft}
                         onSend={() => void send()}
                     />
                     <div className="flex items-end gap-2">
@@ -599,10 +629,7 @@ export const ConversationPane = memo(function ConversationPane({
                                                 gifAddToComposer
                                                 onSelect={(emoji) => {
                                                     const text = (draft + emoji).slice(0, 8000);
-                                                    setDraft(text);
-                                                    draftValue.current = text;
-                                                    requestId.current = null;
-                                                    void save(text);
+                                                    updateDraft(text);
                                                 }}
                                             />
                                             {capabilities?.sticker ? (

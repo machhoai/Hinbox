@@ -369,7 +369,11 @@ impl LiveManager {
          let item=db.lock().map_err(|_|CoreError::Storage)?.claim_text(account_id)?;
          if let Some(item)=item {
           inflight=Some((item.id.clone(),tokio::time::Instant::now(),false));
-          write(&mut input,json!({"version":2,"kind":"send_text","id":item.id,"threadId":item.thread,"threadKind":item.kind,"body":item.body})).await?;
+          let mut frame = json!({"version":2,"kind":"send_text","id":item.id,"threadId":item.thread,"threadKind":item.kind,"body":item.body});
+          if let Some(mentions) = item.mentions {
+           frame["mentions"] = serde_json::from_str(&mentions).map_err(|_|CoreError::Storage)?;
+          }
+          write(&mut input,frame).await?;
          } else {
           let command=db.lock().map_err(|_|CoreError::Storage)?.claim_operation(account_id,&*vault.lock().map_err(|_|CoreError::Vault)?,OperationLane::Mutation)?;
           if let Some(command)=command {

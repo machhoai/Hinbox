@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import { createContext } from "../../node_modules/zca-js/dist/context.js";
 import { encodeAES, decodeAES } from "../../node_modules/zca-js/dist/utils.js";
 import { API } from "../../node_modules/zca-js/dist/apis.js";
+import { GroupMessage } from "../../node_modules/zca-js/dist/models/Message.js";
+import { ThreadType } from "../../node_modules/zca-js/dist/models/Enum.js";
 
 function fixture({ data = "", code = 0, http = 200 } = {}) {
   const calls = [];
@@ -15,6 +17,7 @@ function fixture({ data = "", code = 0, http = 200 } = {}) {
     language: "vi",
     userAgent: "fixture-agent",
     cookie: { getCookieString: async () => "fixture-cookie" },
+    settings: { features: { sharefile: {} } },
   };
   ctx.options.logging = false;
   ctx.options.polyfill = async (url, options) => {
@@ -48,10 +51,56 @@ function fixture({ data = "", code = 0, http = 200 } = {}) {
       profile: ["https://sdk.invalid"],
       friend: ["https://sdk.invalid"],
       alias: ["https://sdk.invalid"],
+      chat: ["https://sdk.invalid"],
+      group: ["https://sdk.invalid"],
+      file: ["https://sdk.invalid"],
     },
   };
   return { ctx, service, calls };
 }
+test("group text serializes personal, multiple and everyone mentions with unchanged UTF-16 ranges", async () => {
+  const msg = "😀 @Ánh🚀 @An @Mọi người";
+  const entries = [
+    { uid: "101", pos: 3, len: 6 },
+    { uid: "102", pos: 10, len: 3 },
+    { uid: "-1", pos: 14, len: 10 },
+  ];
+  assert.deepEqual(
+    entries.map(({ pos, len }) => msg.slice(pos, pos + len)),
+    ["@Ánh🚀", "@An", "@Mọi người"],
+  );
+  for (const mentions of [[entries[0]], entries.slice(0, 2), [entries[2]]]) {
+    const { calls } = await invoke("sendMessage", [
+      { msg, mentions },
+      "200",
+      ThreadType.Group,
+    ]);
+    const expected = mentions.map((row) => ({
+      ...row,
+      type: row.uid === "-1" ? 1 : 0,
+    }));
+    assert.equal(calls[0].path, "/api/group/mention");
+    assert.equal(calls[0].params.message, msg);
+    assert.deepEqual(JSON.parse(calls[0].params.mentionInfo), expected);
+    const received = new GroupMessage("99", {
+      idTo: "200",
+      uidFrom: "100",
+      content: msg,
+      mentions: expected,
+    });
+    assert.deepEqual(received.data.mentions, expected);
+    assert.equal(received.data.content, msg);
+  }
+  const plain = await invoke("sendMessage", [{ msg }, "200", ThreadType.Group]);
+  assert.equal(plain.calls[0].path, "/api/group/sendmsg");
+  const privateChat = await invoke("sendMessage", [
+    { msg, mentions: entries },
+    "200",
+    ThreadType.User,
+  ]);
+  assert.equal(privateChat.calls[0].path, "/api/message/sms");
+  assert.equal(privateChat.calls[0].params.mentionInfo, undefined);
+});
 async function invoke(name, args, response) {
   const f = fixture(response);
   const module = await import(`../../node_modules/zca-js/dist/apis/${name}.js`);

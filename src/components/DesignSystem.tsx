@@ -4,6 +4,7 @@ import { MessageStatus } from "./MessageStatus";
 import { EmojiText } from "./Emoji";
 import { conversationPreview } from "../conversation-preview";
 import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from "react";
+import { Fragment } from "react";
 import { Sun, Moon, Monitor, Star } from "../icons";
 import type { Conversation, Message } from "../contracts";
 import type { BubblePosition } from "../message-grouping";
@@ -212,6 +213,27 @@ export function ConversationRow({
         </div>
     );
 }
+function MentionText({ message }: { message: Message }) {
+    let previous = 0;
+    const fragments = message.mentions?.map(({ pos, len, uid }) => {
+        const plain = message.body.slice(previous, pos);
+        previous = pos + len;
+        const label = message.body.slice(pos, previous);
+        const displayLabel = label === `@${uid}@msgr`
+            ? `@${message.mentionNames?.[uid] ?? "Thành viên"}`
+            : label;
+        return (
+            <Fragment key={pos}>
+                <EmojiText text={plain} />
+                <strong className="rounded bg-black/10 px-0.5 font-bold" title={uid === "-1" ? "Nhắc đến mọi người" : message.mentionNames?.[uid] ?? "Nhắc đến thành viên"}>
+                    <EmojiText text={displayLabel} />
+                </strong>
+            </Fragment>
+        );
+    });
+    return <>{fragments}<EmojiText text={message.body.slice(previous)} /></>;
+}
+
 export function MessageBubble({
     message,
     children,
@@ -244,9 +266,9 @@ export function MessageBubble({
                 <p
                     className={`whitespace-pre-wrap break-words text-[14px] leading-[1.5] ${message.rich?.recalled && children ? "sr-only" : ""}`}
                 >
-                    <EmojiText
-                        text={message.rich?.recalled ? "Tin nhắn đã được thu hồi" : body}
-                    />
+                    {body === message.body && !message.rich?.recalled && !message.rich?.edited && message.mentions?.length ? (
+                        <MentionText message={message} />
+                    ) : <EmojiText text={message.rich?.recalled ? "Tin nhắn đã được thu hồi" : body} />}
                 </p>
             ) : null}
             {children}

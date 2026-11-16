@@ -1,4 +1,5 @@
 import { normalizeZaloMessage } from "./normalize.mjs";
+import { incomingMentions } from "./mentions.mjs";
 import { emojiByReactionIcon } from "./reactions.mjs";
 import { mediaURL, sourceID } from "../protocol/media.mjs";
 export function zaloReceipts(event, state, ownId) {
@@ -93,7 +94,15 @@ export function richZaloMessage(
     sender: String(d.uidFrom ?? ""),
     self: base.selfSent,
   };
-  if (JSON.stringify(context).length > 60000) context.quote = null;
+  if (
+    base.kind === "group" &&
+    base.contentType === "text" &&
+    base.body === content
+  ) {
+    const mentions = incomingMentions(base.body, d.mentions);
+    if (mentions.length) context.mentions = mentions;
+  }
+  if (Buffer.byteLength(JSON.stringify(context)) > 60000) context.quote = null;
   const attachments = [];
   const kind = mapping[d.msgType];
   if (kind && content && typeof content === "object") {

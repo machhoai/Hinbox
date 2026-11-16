@@ -20,7 +20,6 @@ import (
 	"go.mau.fi/mautrix-meta/pkg/messagix/types"
 	"go.mau.fi/util/exhttp"
 	"go.mau.fi/whatsmeow"
-	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waConsumerApplication"
 	"go.mau.fi/whatsmeow/proto/waMsgApplication"
 	waTypes "go.mau.fi/whatsmeow/types"
@@ -275,7 +274,14 @@ func (h *productHost) open(data *table.LSTable, historical bool) {
 				body = mediaLabel(content)
 			}
 		}
-		row := h.richMessageRow(fmt.Sprint(m.ThreadKey), m.MessageId, kind, name, body, content, m.TimestampMs, m.SenderId == h.catalog.selfID, historical || backfilling, sender, map[string]any{"sender": fmt.Sprint(m.SenderId), "self": m.SenderId == h.catalog.selfID, "stickerId": stickerID}, attachments, m.ReplySourceId)
+		context := map[string]any{"sender": fmt.Sprint(m.SenderId), "self": m.SenderId == h.catalog.selfID, "stickerId": stickerID}
+		if kind == "group" && content == "text" {
+			mentions := webReceivedMentions(body, socket.MentionData{MentionIDs: m.MentionIds, MentionOffsets: m.MentionOffsets, MentionLengths: m.MentionLengths, MentionTypes: m.MentionTypes}, m.ThreadKey)
+			if len(mentions) > 0 {
+				context["mentions"] = mentions
+			}
+		}
+		row := h.richMessageRow(fmt.Sprint(m.ThreadKey), m.MessageId, kind, name, body, content, m.TimestampMs, m.SenderId == h.catalog.selfID, historical || backfilling, sender, context, attachments, m.ReplySourceId)
 		if row != nil {
 			encoded, err := json.Marshal(row)
 			if err != nil {
@@ -363,34 +369,35 @@ func (h *productHost) message(thread, id, kind, title, body, content string, ts 
 func (h *productHost) encrypted(evt *events.FBMessage) { h.encryptedRich(evt) }
 
 type productCommand struct {
-	Direction       string          `json:"direction"`
-	AvatarSource    string          `json:"sourceId"`
-	AvatarScope     string          `json:"scope"`
-	AvatarRequest   string          `json:"requestId"`
-	ThroughTime     int64           `json:"throughTime"`
-	ReadMessages    []productRead   `json:"readMessages"`
-	CreatedAt       int64           `json:"createdAt"`
-	Files           []productFile   `json:"files"`
-	OperationID     string          `json:"operationId"`
-	Operation       string          `json:"operation"`
-	TargetMessageID string          `json:"targetMessageId"`
-	Context         json.RawMessage `json:"context"`
-	Descriptor      json.RawMessage `json:"descriptor"`
-	Destination     string          `json:"destination"`
-	ThumbnailPath   string          `json:"thumbnailPath"`
-	File            productFile     `json:"file"`
-	Hold            bool            `json:"hold"`
-	Version         int             `json:"version"`
-	Kind            string          `json:"kind"`
-	ID              string          `json:"id"`
-	Thread          string          `json:"threadId"`
-	ThreadKind      string          `json:"threadKind"`
-	Body            string          `json:"body"`
-	PIN             string          `json:"pin"`
-	Before          int64           `json:"before"`
-	BeforeID        string          `json:"beforeId"`
-	Since           int64           `json:"-"`
-	Deadline        time.Time       `json:"-"`
+	Direction       string           `json:"direction"`
+	AvatarSource    string           `json:"sourceId"`
+	AvatarScope     string           `json:"scope"`
+	AvatarRequest   string           `json:"requestId"`
+	ThroughTime     int64            `json:"throughTime"`
+	ReadMessages    []productRead    `json:"readMessages"`
+	CreatedAt       int64            `json:"createdAt"`
+	Files           []productFile    `json:"files"`
+	OperationID     string           `json:"operationId"`
+	Operation       string           `json:"operation"`
+	TargetMessageID string           `json:"targetMessageId"`
+	Context         json.RawMessage  `json:"context"`
+	Descriptor      json.RawMessage  `json:"descriptor"`
+	Destination     string           `json:"destination"`
+	ThumbnailPath   string           `json:"thumbnailPath"`
+	File            productFile      `json:"file"`
+	Hold            bool             `json:"hold"`
+	Version         int              `json:"version"`
+	Kind            string           `json:"kind"`
+	ID              string           `json:"id"`
+	Thread          string           `json:"threadId"`
+	ThreadKind      string           `json:"threadKind"`
+	Body            string           `json:"body"`
+	Mentions        []productMention `json:"mentions"`
+	PIN             string           `json:"pin"`
+	Before          int64            `json:"before"`
+	BeforeID        string           `json:"beforeId"`
+	Since           int64            `json:"-"`
+	Deadline        time.Time        `json:"-"`
 }
 
 func runProduct() {
@@ -884,7 +891,7 @@ func (h *productHost) send(ctx context.Context, client *messagix.Client, p *encr
 	defer func() {
 		h.write(map[string]any{"kind": "send_result", "id": cmd.ID, "state": state, "providerId": provider})
 	}()
-	if cmd.Body == "" || len(cmd.Body) > 32000 || (cmd.ThreadKind != "user" && cmd.ThreadKind != "group") {
+	if cmd.Body == "" || len(cmd.Body) > 32000 || (cmd.ThreadKind != "user" && cmd.ThreadKind != "group") || (len(cmd.Mentions) > 0 && cmd.ThreadKind != "group") {
 		return
 	}
 	sendCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -899,12 +906,16 @@ func (h *productHost) send(ctx context.Context, client *messagix.Client, p *encr
 		if (cmd.ThreadKind == "user") != thread.Type.IsOneToOne() {
 			return
 		}
+		mentionData, valid := webTextMentions(cmd.Body, cmd.Mentions, id, h.catalog.selfID)
+		if !valid || (len(cmd.Mentions) > 0 && thread.Type != table.GROUP_THREAD) {
+			return
+		}
 		if client.WaitUntilCanSendMessages(sendCtx, 10*time.Second) != nil {
 			return
 		}
 		otid := methods.GenerateEpochID()
 		state = "unknown"
-		response, err := client.ExecuteTasks(sendCtx, &socket.SendMessageTask{ThreadId: id, Otid: otid, Text: cmd.Body, Source: table.MESSENGER_INBOX_IN_THREAD, InitiatingSource: table.FACEBOOK_INBOX, SendType: table.TEXT, SyncGroup: 1})
+		response, err := client.ExecuteTasks(sendCtx, &socket.SendMessageTask{ThreadId: id, Otid: otid, Text: cmd.Body, MentionData: mentionData, Source: table.MESSENGER_INBOX_IN_THREAD, InitiatingSource: table.FACEBOOK_INBOX, SendType: table.TEXT, SyncGroup: 1})
 		if err == nil && response != nil {
 			for _, r := range response.LSReplaceOptimsiticMessage {
 				if r.OfflineThreadingId == fmt.Sprint(otid) && r.MessageId != "" {
@@ -919,10 +930,14 @@ func (h *productHost) send(ctx context.Context, client *messagix.Client, p *encr
 	if err != nil || (jid.Server != waTypes.MessengerServer && jid.Server != waTypes.GroupServer) || targetKind(jid) != cmd.ThreadKind {
 		return
 	}
-	if !p.client.IsConnected() {
+	if p == nil || !p.client.IsConnected() {
 		return
 	}
-	message := &waConsumerApplication.ConsumerApplication{Payload: &waConsumerApplication.ConsumerApplication_Payload{Payload: &waConsumerApplication.ConsumerApplication_Payload_Content{Content: &waConsumerApplication.ConsumerApplication_Content{Content: &waConsumerApplication.ConsumerApplication_Content_MessageText{MessageText: &waCommon.MessageText{Text: proto.String(cmd.Body)}}}}}}
+	text, valid := encryptedTextMentions(cmd.Body, cmd.Mentions, h.catalog.selfID)
+	if !valid {
+		return
+	}
+	message := &waConsumerApplication.ConsumerApplication{Payload: &waConsumerApplication.ConsumerApplication_Payload{Payload: &waConsumerApplication.ConsumerApplication_Payload_Content{Content: &waConsumerApplication.ConsumerApplication_Content{Content: &waConsumerApplication.ConsumerApplication_Content_MessageText{MessageText: text}}}}}
 	state = "unknown"
 	response, err := p.client.SendFBMessage(sendCtx, jid, message, nil)
 	p.checkpoint()

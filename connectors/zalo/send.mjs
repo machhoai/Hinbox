@@ -1,3 +1,5 @@
+import { validMentions } from "./mentions.mjs";
+
 // No retries after entering the provider: exceptions can follow remote acceptance.
 export async function sendText(api, frame) {
   if (
@@ -7,7 +9,10 @@ export async function sendText(api, frame) {
     !["user", "group"].includes(frame.threadKind) ||
     typeof frame.body !== "string" ||
     !frame.body.trim() ||
-    Buffer.byteLength(frame.body, "utf8") > 32000
+    Buffer.byteLength(frame.body, "utf8") > 32000 ||
+    (frame.mentions !== undefined &&
+      (frame.threadKind !== "group" ||
+        !validMentions(frame.body, frame.mentions)))
   ) {
     return {
       kind: "send_result",
@@ -18,7 +23,9 @@ export async function sendText(api, frame) {
   }
   try {
     const result = await api.sendMessage(
-      frame.body,
+      frame.mentions?.length
+        ? { msg: frame.body, mentions: frame.mentions }
+        : frame.body,
       frame.threadId,
       frame.threadKind === "group" ? 1 : 0,
     );

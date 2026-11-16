@@ -56,6 +56,7 @@ const CapabilitySchema = z
     maxBytes: z.number(),
     cancelUpload: z.literal("queued_only"),
     cancelDownload: z.boolean(),
+    mentionMode: z.enum(["none", "person", "full"]).optional(),
   })
   .strict();
 export type Capabilities = z.infer<typeof CapabilitySchema>;

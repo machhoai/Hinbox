@@ -66,6 +66,44 @@ impl RichMessage {
 mod tests {
     use super::*;
     #[test]
+    fn zalo_group_mentions_are_replayed_without_rewriting_the_message() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&temp.path().join("db.sqlite3")).unwrap();
+        let mut vault = Vault::new(temp.path().join("sessions")).unwrap();
+        let account = db.provider_account("zalo", "99", "Fixture").unwrap();
+        let mut message = event("tag");
+        message.kind = "group".into();
+        message.body = "😀 @Ánh🚀".into();
+        message.historical = true;
+        db.ingest_live(
+            &account,
+            &uuid::Uuid::new_v4().to_string(),
+            std::slice::from_ref(&message),
+        )
+        .unwrap();
+        for context in [
+            json!({"mentions":[{"uid":"101","pos":3,"len":6}]}),
+            json!({}),
+        ] {
+            db.ingest_rich_metadata(
+                &account,
+                &[RichMessage {
+                    message: message.clone(),
+                    context,
+                    attachments: vec![],
+                    reply_source: None,
+                }],
+                &mut vault,
+            )
+            .unwrap();
+        }
+        let id = db.snapshot().unwrap().conversations[0].id.clone();
+        let rows = db.messages(&id).unwrap();
+        assert_eq!(rows[0].body, message.body);
+        assert_eq!(rows[0].mentions[0].uid, "101");
+        assert_eq!(rows[0].mentions[0].len, 6);
+    }
+    #[test]
     fn verified_replay_repairs_blank_author_without_reinsertion_or_erasing_known_names() {
         let temp = tempfile::tempdir().unwrap();
         let mut db = Database::open(&temp.path().join("db.sqlite3")).unwrap();
@@ -484,6 +522,7 @@ pub struct Capabilities {
     pub max_bytes: u64,
     pub cancel_upload: &'static str,
     pub cancel_download: bool,
+    pub mention_mode: &'static str,
 }
 
 fn bounded(value: &str, max: usize) -> bool {
@@ -570,7 +609,7 @@ impl Database {
         self.connection.query_row("SELECT a.id,a.platform,c.source_id,c.kind FROM conversations c JOIN accounts a ON a.id=c.account_id JOIN session_references s ON s.account_id=a.id AND s.vault_key=a.platform||'-primary' WHERE c.id=?1 AND c.fixture=0",[conversation],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(Into::into)
     }
     pub fn capabilities(&self, conversation: &str) -> Result<Capabilities, CoreError> {
-        let (_, platform, thread, _) = self.operation_scope(conversation)?;
+        let (_, platform, thread, kind) = self.operation_scope(conversation)?;
         Ok(Capabilities {
             album: platform == "zalo" || thread.parse::<i64>().is_ok(),
             media: true,
@@ -582,6 +621,7 @@ impl Database {
             max_bytes: MAX_BYTES,
             cancel_upload: "queued_only",
             cancel_download: true,
+            mention_mode: crate::mentions::mode(&platform, &thread, &kind),
         })
     }
     #[cfg(test)]
@@ -653,6 +693,16 @@ impl Database {
                 }
             }
             self.connection.execute("UPDATE messages SET content_type=CASE WHEN ?2='unsupported' AND content_type!='unsupported' THEN content_type ELSE ?2 END,body=CASE WHEN content_type='unsupported' AND recalled=0 AND edited=0 AND body IN ('[Nội dung chưa hỗ trợ]','[Nội dung lịch sử chưa hỗ trợ]') AND ?3 NOT IN ('[Nội dung chưa hỗ trợ]','[Nội dung lịch sử chưa hỗ trợ]') THEN ?3 ELSE body END WHERE id=?1",params![mid,m.content_type,m.body])?;
+            if m.kind == "group"
+                && m.content_type == "text"
+                && let Ok(mentions) = serde_json::from_value::<Vec<crate::mentions::Mention>>(
+                    row.context["mentions"].clone(),
+                )
+                && !mentions.is_empty()
+                && crate::mentions::valid(&m.body, &mentions)
+            {
+                self.connection.execute("INSERT INTO message_mentions(message_id,data) SELECT messages.id,?2 FROM messages JOIN conversations c ON c.id=messages.conversation_id JOIN accounts a ON a.id=c.account_id WHERE messages.id=?1 AND a.platform IN ('zalo','messenger') AND messages.body=?3 AND messages.edited=0 AND messages.recalled=0 ON CONFLICT(message_id) DO UPDATE SET data=excluded.data WHERE message_mentions.data<>excluded.data",params![mid,row.context["mentions"].to_string(),m.body])?;
+            }
             let key = format!("message-{mid}");
             self.connection.execute("INSERT INTO message_contexts(message_id,vault_key,reply_source) VALUES(?1,?2,?3) ON CONFLICT(message_id) DO UPDATE SET vault_key=excluded.vault_key,reply_source=excluded.reply_source",params![mid,key,row.reply_source])?;
             for (a, id) in row.attachments.iter().zip(&plan.attachment_ids) {

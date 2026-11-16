@@ -180,9 +180,14 @@ func (h *productHost) encryptedContent(target waTypes.JID, id, title string, ts 
 	contentType := "unsupported"
 	attachments := []productAttachment{}
 	context := map[string]any{"sender": sender, "self": self}
-	if content.GetMessageText() != nil {
-		body = content.GetMessageText().GetText()
+	if text := content.GetMessageText(); text != nil {
+		body = text.GetText()
 		contentType = "text"
+		if kind == "group" {
+			if mentions := encryptedReceivedMentions(text); len(mentions) > 0 {
+				context["mentions"] = mentions
+			}
+		}
 	}
 	if transport, mediaType, mediaKind, err := consumerMedia(content); err == nil && transport != nil {
 		mime := transport.GetAncillary().GetMimetype()

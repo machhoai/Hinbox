@@ -6,6 +6,8 @@ import {
   MessageSchema,
   ConnectionSchema,
   OutboxSchema,
+  MentionSchema,
+  type Mention,
 } from "./contracts";
 // Keep writes ordered even if a conversation pane unmounts and opens again.
 const draftWrites = new Map<string, Promise<void>>();
@@ -26,6 +28,8 @@ export const api = {
             sourceId: z.string(),
             name: z.string(),
             profileName: z.string(),
+            contactId: z.string().optional(),
+            isSelf: z.boolean().optional(),
           })
           .strict(),
       )
@@ -91,7 +95,12 @@ export const api = {
       await invoke("get_outbox", { version: 1, conversationId }),
     );
   },
-  async queueText(conversationId: string, body: string, clientId: string) {
+  async queueText(
+    conversationId: string,
+    body: string,
+    clientId: string,
+    mentions?: Mention[],
+  ) {
     await draftWrites.get(conversationId)?.catch(() => {});
     return z
       .string()
@@ -100,6 +109,7 @@ export const api = {
         await invoke("queue_text", {
           input: { version: 1, conversationId, body },
           clientId,
+          ...(mentions?.length ? { mentions } : {}),
         }),
       );
   },
@@ -181,13 +191,23 @@ export const api = {
   async markReadLocal(conversationId: string) {
     await invoke("mark_read_local", { version: 1, conversationId });
   },
-  async saveDraft(conversationId: string, body: string) {
+  async draftMentions(conversationId: string) {
+    await draftWrites.get(conversationId)?.catch(() => {});
+    return z
+      .array(MentionSchema)
+      .max(100)
+      .parse(
+        await invoke("get_draft_mentions", { version: 1, conversationId }),
+      );
+  },
+  async saveDraft(conversationId: string, body: string, mentions?: Mention[]) {
     const previous = draftWrites.get(conversationId) ?? Promise.resolve();
     const pending = previous
       .catch(() => {})
       .then(() =>
         invoke<void>("save_draft", {
           input: { version: 1, conversationId, body },
+          ...(mentions?.length ? { mentions } : {}),
         }),
       );
     draftWrites.set(conversationId, pending);

@@ -45,6 +45,9 @@ pub struct Message {
     pub sender_key: Option<String>,
     pub delivery_state: Option<String>,
     pub fixture: bool,
+    pub mentions: Vec<crate::mentions::Mention>,
+    #[serde(skip_serializing_if = "std::collections::HashMap::is_empty")]
+    pub mention_names: std::collections::HashMap<String, String>,
     pub rich: crate::rich::RichView,
 }
 #[derive(Deserialize)]

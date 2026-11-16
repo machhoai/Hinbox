@@ -10,6 +10,7 @@ import { ConversationPane } from "./ConversationPane";
 const calls = vi.hoisted(() => ({
   messages: vi.fn().mockResolvedValue([]),
   draft: vi.fn().mockResolvedValue("Synthetic draft"),
+  draftMentions: vi.fn().mockResolvedValue([]),
   queueText: vi.fn(),
   saveDraft: vi.fn().mockResolvedValue(undefined),
   outbox: vi.fn().mockResolvedValue([]),

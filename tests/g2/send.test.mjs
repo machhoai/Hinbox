@@ -2,11 +2,56 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { sendText } from "../../connectors/zalo/send.mjs";
+import { richZaloMessage } from "../../connectors/zalo/rich.mjs";
 const frame = () => ({
   id: randomUUID(),
   threadId: "123",
   threadKind: "group",
   body: "Synthetic text",
+});
+test("sends selected group mentions and reads only validated metadata from the source", async () => {
+  const body = "😀 @Ánh🚀 @Mọi người";
+  const mentions = [
+    { uid: "101", pos: 3, len: 6 },
+    { uid: "-1", pos: 10, len: 10 },
+  ];
+  const f = { ...frame(), body, mentions };
+  let calls = 0;
+  const api = {
+    sendMessage: async (...args) => {
+      calls++;
+      assert.deepEqual(args, [{ msg: body, mentions }, "123", 1]);
+      return { message: { msgId: "456" } };
+    },
+  };
+  assert.equal((await sendText(api, f)).state, "accepted");
+  assert.equal(
+    (await sendText(api, { ...f, threadKind: "user" })).state,
+    "failed",
+  );
+  assert.equal(
+    (await sendText(api, { ...f, mentions: [{ uid: "101", pos: 3, len: 5 }] }))
+      .state,
+    "failed",
+  );
+  assert.equal(calls, 1);
+  const source = {
+    threadId: "123",
+    type: 1,
+    data: {
+      content: body,
+      msgId: "456",
+      uidFrom: "101",
+      ts: 100,
+      mentions: mentions.map((row, type) => ({ ...row, type })),
+    },
+  };
+  assert.deepEqual(
+    richZaloMessage(source, new Map(), true).context.mentions,
+    mentions,
+  );
+  source.data.mentions[0].len = 5;
+  assert.equal(richZaloMessage(source, new Map()).context.mentions, undefined);
 });
 test("text sends to exact thread and group type and returns source ID", async () => {
   const f = frame();

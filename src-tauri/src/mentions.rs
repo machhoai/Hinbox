@@ -1,0 +1,100 @@
+use crate::{database::Database, domain::DraftInput, error::CoreError};
+use rusqlite::{OptionalExtension, params};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mention {
+    pub uid: String,
+    pub pos: usize,
+    pub len: usize,
+}
+
+pub(crate) fn mode(platform: &str, thread: &str, kind: &str) -> &'static str {
+    if kind != "group" {
+        return "none";
+    }
+    match platform {
+        "zalo" => "full",
+        "messenger" if thread.parse::<i64>().is_ok_and(|id| id > 0) => "full",
+        "messenger"
+            if thread
+                .strip_suffix("@g.us")
+                .is_some_and(|id| id.parse::<i64>().is_ok_and(|id| id > 0)) =>
+        {
+            "person"
+        }
+        _ => "none",
+    }
+}
+
+pub(crate) fn valid(body: &str, mentions: &[Mention]) -> bool {
+    if mentions.is_empty() {
+        return true;
+    }
+    let units: Vec<_> = body.encode_utf16().collect();
+    let mut previous_end = 0;
+    mentions.len() <= 100
+        && mentions.iter().all(|m| {
+            let Some(end) = m.pos.checked_add(m.len) else {
+                return false;
+            };
+            let ok = m.pos >= previous_end
+                && m.len > 1
+                && end <= units.len()
+                && units.get(m.pos) == Some(&64)
+                && !units
+                    .get(end)
+                    .is_some_and(|n| (0xDC00..=0xDFFF).contains(n))
+                && (m.uid == "-1"
+                    || (m.uid.len() <= 32
+                        && !m.uid.is_empty()
+                        && !m.uid.starts_with('0')
+                        && m.uid.bytes().all(|n| n.is_ascii_digit())));
+            previous_end = end;
+            ok
+        })
+}
+
+impl Database {
+    pub(crate) fn save_draft_mentions(
+        &mut self,
+        input: DraftInput,
+        mentions: &[Mention],
+    ) -> Result<(), CoreError> {
+        input.validate()?;
+        if !valid(&input.body, mentions) {
+            return Err(CoreError::Invalid);
+        }
+        let tx = self.connection.transaction()?;
+        tx.execute("INSERT INTO drafts(conversation_id,body,updated_at) VALUES(?1,?2,unixepoch()*1000) ON CONFLICT(conversation_id) DO UPDATE SET body=excluded.body,updated_at=excluded.updated_at",params![input.conversation_id,input.body])?;
+        if mentions.is_empty() {
+            tx.execute(
+                "DELETE FROM draft_mentions WHERE conversation_id=?1",
+                [&input.conversation_id],
+            )?;
+        } else {
+            let data = serde_json::to_string(mentions).map_err(|_| CoreError::Invalid)?;
+            tx.execute("INSERT INTO draft_mentions VALUES(?1,?2) ON CONFLICT(conversation_id) DO UPDATE SET data=excluded.data",params![input.conversation_id,data])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(crate) fn draft_mentions(&self, id: &str) -> Result<Vec<Mention>, CoreError> {
+        if id.len() > 128 {
+            return Err(CoreError::Invalid);
+        }
+        let data: Option<String> = self
+            .connection
+            .query_row(
+                "SELECT data FROM draft_mentions WHERE conversation_id=?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(data
+            .and_then(|data| serde_json::from_str(&data).ok())
+            .unwrap_or_default())
+    }
+}

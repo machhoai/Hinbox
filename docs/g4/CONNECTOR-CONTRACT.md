@@ -95,6 +95,26 @@ Các bề mặt này mới source/C1; triển khai và nghiệm thu chi tiết �
 - Messenger lấy biệt danh từ `LSAddParticipantIdToGroupThread` và lưu theo tài khoản, hội thoại và UID. Bản dựng sidecar giữ sự hiện diện của trường bằng Go overlay trên phiên bản đã khóa. Thiếu trường giữ giá trị đã lưu, còn chuỗi rỗng tường minh đưa tên về hồ sơ. Hội thoại E2EE chỉ nhận dữ liệu khi bản ghi thread có JID và loại thread phù hợp.
 - Dữ liệu thật đã xác nhận biệt danh trên Zalo, Messenger thường và Messenger E2EE. Người dùng xác nhận Hinbox trở về tên gốc sau khi xóa biệt danh trên cả hai ứng dụng chính chủ. Kiểm tra trên hồ sơ hằng ngày xác nhận hai nhóm Messenger giữ biệt danh riêng cho cùng một thành viên. Xem [trạng thái nghiệm thu](../STATUS.md#g45--hoàn-thành-đồng-bộ-biệt-danh-và-thành-viên-13112026).
 
+## Mention G4.6 — Đối chiếu nguồn và kiểm thử offline, 16/11/2026
+
+Phạm vi lần kiểm chứng này là tin văn bản nhóm. SDK và schema dùng các phiên bản đã khóa ở đầu tài liệu. Bộ kiểm thử dùng UID tổng hợp và không gửi tin thật.
+
+| Nền tảng | Gửi | Nhận | Đơn vị vị trí và mức xác minh |
+|---|---|---|---|
+| Zalo | `sendMessage({msg, mentions}, threadId, Group)` ghi mảng `{uid,pos,len,type}` vào `mentionInfo`. UID cá nhân có `type=0`; UID `-1` có `type=1`. Tin văn bản có mention đi qua `/api/group/mention`; SDK bỏ metadata trên chat cá nhân. | `GroupMessage.data.mentions` giữ mảng `TMention`. Listener dùng cùng kiểu cho tin mới và `old_messages`. | Fixture gọi SDK thật qua transport giả lập, kiểm tra một UID, hai UID và UID toàn nhóm. SDK giữ nguyên số vị trí và tính giới hạn tổng theo `String.length` của JavaScript. Đã kiểm tra cắt đúng theo UTF-16 trên fixture; đơn vị mà máy chủ chấp nhận vẫn cần đối chiếu trên app chính chủ. |
+| Messenger thường | `SendMessageTask.MentionData` dùng bốn chuỗi CSV song song: UID, offset, length, type. `p` là cá nhân. Upstream đọc `t` như mention cả nhóm; ID gửi của `t`, quyền gửi và cách máy chủ xử lý vẫn cần kiểm tra. `a` là loại riêng cho thành viên đang hoạt động. | Bốn trường nằm trong record tin nhắn. `LSUpsertMessage.ToInsert` giữ chúng; trình chuyển đổi upstream tách vùng theo UTF-16. | Go fixture xác minh JSON gửi và đọc lại các trường lịch sử với UTF-16. Helper `MatrixHTMLParser.Parse` của upstream dùng `strings.Index` và `len` trên chuỗi Go, nên trả chỉ số byte. Khi tích hợp, tính UTF-16 riêng và thử live cả đầu gửi lẫn đầu nhận. |
+| Messenger E2EE | `waCommon.MessageText` có `MentionedJID`, `Mentions` và `Commands`. Bridge upstream có đường gửi một hoặc nhiều JID với token `@<JID>`. Protobuf có lệnh `EVERYONE`, với offset, length và trường tùy chọn `ValidationToken`. | Bridge upstream đọc `MentionedJID` và nhận diện `EVERYONE`/`SILENT` từ `Commands`. Schema có thêm `Mentions` dạng cấu trúc. | Go fixture xác minh protobuf giữ cả danh sách JID, command và các trường vị trí. Đơn vị offset, cách dùng `Mentions` trên Messenger chính chủ, yêu cầu token và việc gửi `EVERYONE` vẫn cần dữ liệu live. |
+
+**Quyền và giới hạn.** Zalo cung cấp `creatorId`, `adminIds`, `setting.lockSendMsg` và `setting.lockViewMember`. Messenger thường có quyền quản trị thành viên, `CannotReplyReason` và bitmask capability. Các trường này là đầu mối kiểm tra quyền gửi/quyền xem thành viên; chưa có bằng chứng ánh xạ trực tiếp sang quyền mention toàn nhóm của từng nền tảng. Chưa chốt số mention tối đa mỗi tin, ngưỡng kích thước nhóm, giới hạn tần suất hoặc điều kiện riêng của E2EE. Cần thử mỗi loại nhóm với quản trị viên và thành viên thường, nhóm có hạn chế gửi nếu có, rồi đối chiếu hiển thị và thông báo bên nhận. Lượt gửi phải dùng nhóm thử do người dùng chỉ định.
+
+**Fixture UTF-16.** Trong `😀 @Ánh🚀 @An @Mọi người`, ba vùng có cặp (vị trí, độ dài) lần lượt là (3, 6), (10, 3) và (14, 10), tính từ 0. Vị trí mention đầu là byte thứ 5 theo UTF-8. Khi tích hợp cần kiểm tra vùng nằm trong chuỗi, không cắt đôi surrogate, không chồng lấn và gắn ID đúng thành viên. SDK Zalo chỉ lọc vị trí âm, UID trống, độ dài không dương và chặn tổng độ dài vượt chiều dài tin; đây chưa phải bộ kiểm tra từng vùng.
+
+Kiểm thử tại `tests/g4/zalo-sdk.test.mjs` và `connectors/messenger-probe/mentions_contract_test.go`. Nguồn đối chiếu gồm `zca-js/dist/apis/{sendMessage,listen}.js`, `mautrix-meta/pkg/messagix/{socket/threads,table/messages}.go`, `mautrix-meta/pkg/msgconv/{to-whatsapp,from-whatsapp,textfmt/mentions,textfmt/from-matrix}.go` và `whatsmeow/proto/waCommon`.
+
+**Đối chiếu live trên Messenger thường.** Trong một nhóm ba thành viên, nguồn xác nhận tài khoản thử là quản trị viên. Hai tin do người dùng gửi từ ứng dụng chính chủ mang metadata đầy đủ. Mention cá nhân dùng `p`. Mention toàn nhóm dùng `t` với ID trùng thread key. Cả hai có offset 0 và length 10, khớp vùng hiển thị. Một tin văn bản kiểm soát có cả bốn trường trống. Mẫu này xác nhận đường nhận metadata và ID toàn nhóm từ nguồn. Chưa có bằng chứng gửi từ Hinbox, hai mention trong cùng tin, vị trí sau emoji, quyền thành viên thường hoặc thông báo bên nhận.
+
+**Zalo và E2EE.** Lượt Zalo chỉ kiểm tra thiết lập của nhóm ba thành viên. Tài khoản thử là thành viên thường, nhóm báo `lockSendMsg=0` và `lockViewMember=0`. Người dùng chọn chưa gửi tin thử vào nhóm Zalo. Nhóm Messenger đã chỉ định thuộc đường thường, nên kết quả live chưa bao phủ E2EE.
+
 ## Ma trận live cần hoàn tất
 
 | Nhóm | Tình huống | Trạng thái |

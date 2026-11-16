@@ -17,6 +17,7 @@ pub struct Dispatch {
     pub body: String,
     pub thread: String,
     pub kind: String,
+    pub mentions: Option<String>,
 }
 impl Database {
     pub fn outbox_pending(&self, id: &str) -> Result<bool, CoreError> {
@@ -30,8 +31,25 @@ impl Database {
         self.connection.execute("UPDATE outbox SET state='unknown' WHERE state='sending' AND conversation_id IN (SELECT id FROM conversations WHERE account_id=?1)", [account])?;
         Ok(())
     }
+    #[cfg(test)]
     pub fn queue_text(&mut self, input: DraftInput, client_id: &str) -> Result<String, CoreError> {
+        self.queue_text_with_mentions(input, client_id, &[])
+    }
+    pub fn queue_text_with_mentions(
+        &mut self,
+        input: DraftInput,
+        client_id: &str,
+        mentions: &[crate::mentions::Mention],
+    ) -> Result<String, CoreError> {
         input.validate()?;
+        if !crate::mentions::valid(&input.body, mentions) {
+            return Err(CoreError::Invalid);
+        }
+        let mention_data = if mentions.is_empty() {
+            None
+        } else {
+            Some(serde_json::to_string(mentions).map_err(|_| CoreError::Invalid)?)
+        };
         if input.body.trim().is_empty() || uuid::Uuid::parse_str(client_id).is_err() {
             return Err(CoreError::Invalid);
         }
@@ -40,25 +58,57 @@ impl Database {
         if !valid {
             return Err(CoreError::Invalid);
         }
-        let existing: Option<(String, String, String)> = tx
+        let existing: Option<(String, String, String, Option<String>)> = tx
             .query_row(
-                "SELECT id,conversation_id,body FROM outbox WHERE client_id=?1",
+                "SELECT o.id,o.conversation_id,o.body,m.data FROM outbox o LEFT JOIN outbox_mentions m ON m.outbox_id=o.id WHERE o.client_id=?1",
                 [client_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
             )
             .optional()?;
-        if let Some((id, cid, body)) = existing {
-            return if cid == input.conversation_id && body == input.body {
+        if let Some((id, cid, body, saved_mentions)) = existing {
+            return if cid == input.conversation_id
+                && body == input.body
+                && saved_mentions == mention_data
+            {
                 Ok(id)
             } else {
                 Err(CoreError::Invalid)
             };
         }
+        if !mentions.is_empty() {
+            let (platform, thread, kind, own): (String, String, String, String) = tx.query_row(
+                "SELECT a.platform,c.source_id,c.kind,a.source_id FROM conversations c JOIN accounts a ON a.id=c.account_id WHERE c.id=?1",
+                [&input.conversation_id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
+            let mode = crate::mentions::mode(&platform, &thread, &kind);
+            if mode == "none" {
+                return Err(CoreError::Invalid);
+            }
+            let mut member = tx.prepare(
+                "SELECT EXISTS(SELECT 1 FROM conversations c JOIN conversation_members m ON m.account_id=c.account_id AND m.thread_id=c.source_id AND m.kind=c.kind WHERE c.id=?1 AND m.source_id=?2)")?;
+            for mention in mentions {
+                if if mention.uid == "-1" {
+                    mode != "full"
+                } else {
+                    mention.uid == own
+                        || !member.query_row(params![input.conversation_id, mention.uid], |r| {
+                            r.get::<_, bool>(0)
+                        })?
+                } {
+                    return Err(CoreError::Invalid);
+                }
+            }
+        }
         let id = uuid::Uuid::new_v4().to_string();
         tx.execute("INSERT INTO outbox(id,conversation_id,client_id,body,state,created_at) VALUES(?1,?2,?3,?4,'queued',unixepoch()*1000)", params![id,input.conversation_id,client_id,input.body])?;
+        if let Some(data) = &mention_data {
+            tx.execute(
+                "INSERT INTO outbox_mentions VALUES(?1,?2)",
+                params![id, data],
+            )?;
+        }
         tx.execute(
-            "DELETE FROM drafts WHERE conversation_id=?1 AND body=?2",
-            params![input.conversation_id, input.body],
+            "DELETE FROM drafts WHERE conversation_id=?1 AND body=?2 AND (SELECT data FROM draft_mentions WHERE conversation_id=?1) IS ?3",
+            params![input.conversation_id, input.body, mention_data],
         )?;
         tx.commit()?;
         Ok(id)
@@ -82,7 +132,7 @@ impl Database {
     }
     pub fn claim_text(&mut self, account: &str) -> Result<Option<Dispatch>, CoreError> {
         let tx = self.connection.transaction()?;
-        let item = tx.query_row("SELECT o.id,o.body,c.source_id,c.kind FROM outbox o JOIN conversations c ON c.id=o.conversation_id WHERE c.account_id=?1 AND o.state='queued' ORDER BY o.created_at,o.id LIMIT 1", [account], |r| Ok(Dispatch {id:r.get(0)?,body:r.get(1)?,thread:r.get(2)?,kind:r.get(3)?})).optional()?;
+        let item = tx.query_row("SELECT o.id,o.body,c.source_id,c.kind,m.data FROM outbox o JOIN conversations c ON c.id=o.conversation_id LEFT JOIN outbox_mentions m ON m.outbox_id=o.id WHERE c.account_id=?1 AND o.state='queued' ORDER BY o.created_at,o.id LIMIT 1", [account], |r| Ok(Dispatch {id:r.get(0)?,body:r.get(1)?,thread:r.get(2)?,kind:r.get(3)?,mentions:r.get(4)?})).optional()?;
         if let Some(item) = &item {
             tx.execute(
                 "UPDATE outbox SET state='sending' WHERE id=?1 AND state='queued'",
@@ -122,6 +172,87 @@ mod tests {
             conversation_id: cid.into(),
             body: "Synthetic text".into(),
         }
+    }
+    #[test]
+    fn zalo_mentions_survive_draft_and_outbox_and_require_exact_group_member() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("mentions.db");
+        let mut db = Database::open(&path).unwrap();
+        let account = db.live_account("42", "Synthetic").unwrap();
+        db.ingest_live(
+            &account,
+            &uuid::Uuid::new_v4().to_string(),
+            &[LiveMessage {
+                thread_id: "123".into(),
+                source_id: "original".into(),
+                kind: "group".into(),
+                title: "Group".into(),
+                body: "Seed".into(),
+                content_type: "text".into(),
+                source_time: 100,
+                self_sent: false,
+                historical: false,
+                sender_name: "Member".into(),
+            }],
+        )
+        .unwrap();
+        db.connection.execute(
+            "INSERT INTO conversation_members(account_id,thread_id,kind,source_id,name) VALUES(?1,'123','group','101','Ánh')",
+            [&account],
+        ).unwrap();
+        db.connection.execute(
+            "INSERT INTO conversation_members(account_id,thread_id,kind,source_id,name) VALUES(?1,'123','group','42','Own account')",
+            [&account],
+        ).unwrap();
+        let id = db.snapshot().unwrap().conversations[0].id.clone();
+        let input = || DraftInput {
+            version: 1,
+            conversation_id: id.clone(),
+            body: "😀 @Ánh🚀 @Mọi người".into(),
+        };
+        let mut mentions = [
+            crate::mentions::Mention {
+                uid: "101".into(),
+                pos: 3,
+                len: 6,
+            },
+            crate::mentions::Mention {
+                uid: "-1".into(),
+                pos: 10,
+                len: 10,
+            },
+        ];
+        db.save_draft_mentions(input(), &mentions).unwrap();
+        drop(db);
+        let mut db = Database::open(&path).unwrap();
+        assert_eq!(db.draft_mentions(&id).unwrap()[0].uid, "101");
+        let key = uuid::Uuid::new_v4().to_string();
+        mentions[0].uid = "102".into();
+        assert!(
+            db.queue_text_with_mentions(input(), &key, &mentions)
+                .is_err()
+        );
+        mentions[0].uid = "42".into();
+        assert!(
+            db.queue_text_with_mentions(input(), &key, &mentions)
+                .is_err()
+        );
+        mentions[0].uid = "101".into();
+        let queued = db
+            .queue_text_with_mentions(input(), &key, &mentions)
+            .unwrap();
+        assert_eq!(
+            db.queue_text_with_mentions(input(), &key, &mentions)
+                .unwrap(),
+            queued
+        );
+        assert!(db.queue_text(input(), &key).is_err());
+        assert!(db.draft_mentions(&id).unwrap().is_empty());
+        let item = db.claim_text(&account).unwrap().unwrap();
+        assert_eq!(
+            item.mentions.as_deref(),
+            Some(serde_json::to_string(&mentions).unwrap().as_str())
+        );
     }
     #[test]
     fn durable_queue_routes_by_account_and_never_retries_unknown() {

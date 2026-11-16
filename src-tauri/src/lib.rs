@@ -11,6 +11,7 @@ mod g3;
 mod image_decode;
 mod live;
 mod media_store;
+mod mentions;
 mod mobile_archive;
 mod mobile_import;
 mod mobile_sync;
@@ -142,13 +143,14 @@ fn get_notifications(version: u8, state: tauri::State<'_, AppState>) -> Result<b
 fn queue_text(
     input: DraftInput,
     client_id: String,
+    mentions: Option<Vec<mentions::Mention>>,
     state: tauri::State<'_, AppState>,
 ) -> Result<String, AppError> {
     state
         .db
         .lock()
         .map_err(|_| CoreError::Storage)?
-        .queue_text(input, &client_id)
+        .queue_text_with_mentions(input, &client_id, &mentions.unwrap_or_default())
         .map_err(Into::into)
 }
 #[tauri::command]
@@ -452,12 +454,30 @@ fn get_draft(
         .map_err(Into::into)
 }
 #[tauri::command]
-fn save_draft(input: DraftInput, state: tauri::State<'_, AppState>) -> Result<(), AppError> {
+fn save_draft(
+    input: DraftInput,
+    mentions: Option<Vec<mentions::Mention>>,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), AppError> {
     state
         .db
         .lock()
         .map_err(|_| CoreError::Storage)?
-        .save_draft(input)
+        .save_draft_mentions(input, &mentions.unwrap_or_default())
+        .map_err(Into::into)
+}
+#[tauri::command]
+fn get_draft_mentions(
+    version: u8,
+    conversation_id: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<mentions::Mention>, AppError> {
+    check_version(version)?;
+    state
+        .db
+        .lock()
+        .map_err(|_| CoreError::Storage)?
+        .draft_mentions(&conversation_id)
         .map_err(Into::into)
 }
 pub fn run() {
@@ -544,6 +564,7 @@ pub fn run() {
             get_shared_media_page,
             mark_read_local,
             get_draft,
+            get_draft_mentions,
             save_draft,
             get_connection,
             get_messenger_connection,

@@ -36,10 +36,20 @@ export const ConversationSchema = z
     fixture: z.boolean(),
   })
   .strict();
+export const MentionSchema = z
+  .object({
+    uid: z.string().regex(/^(?:-1|[1-9][0-9]{0,31})$/),
+    pos: z.number().int().nonnegative(),
+    len: z.number().int().min(2),
+  })
+  .strict();
+export type Mention = z.infer<typeof MentionSchema>;
 export const MessageSchema = z
   .object({
     id: z.string(),
     body: z.string(),
+    mentions: z.array(MentionSchema).max(100).optional(),
+    mentionNames: z.record(z.string(), z.string()).optional(),
     sourceTime: z.number().int(),
     selfSent: z.boolean(),
     deliveryState: z.enum(["sent", "delivered", "read"]).nullable().optional(),
