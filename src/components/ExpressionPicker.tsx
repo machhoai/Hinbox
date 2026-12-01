@@ -37,7 +37,7 @@ export function ExpressionPicker(props: ComponentProps<typeof EmojiPicker>) {
         aria-controls={id}
         aria-haspopup="dialog"
         onClick={() => setOpen(open === "emoji" ? null : "emoji")}
-        className="grid size-9 place-items-center rounded-xl text-[var(--ink-muted)] hover:bg-[var(--selected)] disabled:opacity-40"
+        className="grid size-9 place-items-center rounded-xl text-[var(--conversation-action,var(--ink-muted))] hover:bg-[var(--selected)] disabled:opacity-40"
       >
         <Sticker size={19} />
       </button>
@@ -50,7 +50,7 @@ export function ExpressionPicker(props: ComponentProps<typeof EmojiPicker>) {
           aria-expanded={open === "gif"}
           disabled={props.gifDisabled}
           onClick={() => setOpen(open === "gif" ? null : "gif")}
-          className="grid size-9 place-items-center rounded-xl text-[var(--ink-muted)] hover:bg-[var(--selected)] disabled:opacity-40"
+          className="grid size-9 place-items-center rounded-xl text-[var(--conversation-action,var(--ink-muted))] hover:bg-[var(--selected)] disabled:opacity-40"
         >
           <span className="rounded border-[1.5px] border-current px-0.5 py-1 text-[8px] font-extrabold leading-none">
             GIF

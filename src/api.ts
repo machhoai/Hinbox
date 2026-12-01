@@ -68,6 +68,12 @@ export const api = {
       before,
     });
   },
+  async refreshRecentMessengerMessages(conversationId: string) {
+    await invoke("refresh_recent_messenger_messages", {
+      version: 1,
+      conversationId,
+    });
+  },
   async messengerConnection() {
     requireDesktop();
     return ConnectionSchema.parse(
@@ -94,6 +100,13 @@ export const api = {
     return OutboxSchema.parse(
       await invoke("get_outbox", { version: 1, conversationId }),
     );
+  },
+  async updateOutbox(
+    conversationId: string,
+    id: string,
+    action: "retry" | "delete",
+  ) {
+    await invoke("update_outbox", { version: 1, conversationId, id, action });
   },
   async queueText(
     conversationId: string,
@@ -191,14 +204,12 @@ export const api = {
   async markReadLocal(conversationId: string) {
     await invoke("mark_read_local", { version: 1, conversationId });
   },
-  async draftMentions(conversationId: string) {
+  async mentionDraft(conversationId: string) {
     await draftWrites.get(conversationId)?.catch(() => {});
     return z
-      .array(MentionSchema)
-      .max(100)
-      .parse(
-        await invoke("get_draft_mentions", { version: 1, conversationId }),
-      );
+      .object({ body: z.string(), mentions: z.array(MentionSchema).max(100) })
+      .strict()
+      .parse(await invoke("get_mention_draft", { version: 1, conversationId }));
   },
   async saveDraft(conversationId: string, body: string, mentions?: Mention[]) {
     const previous = draftWrites.get(conversationId) ?? Promise.resolve();

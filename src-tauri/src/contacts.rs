@@ -895,7 +895,7 @@ mod tests {
             body: "Giữ bản nháp".into(),
         })
         .unwrap();
-        db.connection.execute_batch("DROP TABLE conversation_members; DROP TABLE zalo_aliases; DROP TABLE friend_actions; DROP TABLE friend_requests; DROP TABLE friend_request_sync; DROP TABLE contact_staging; DROP TABLE contact_sync; DROP TABLE contacts; PRAGMA user_version=11;").unwrap();
+        db.connection.execute_batch("DROP TABLE message_link_previews; DROP TABLE messenger_themes; DROP TABLE conversation_members; DROP TABLE zalo_aliases; DROP TABLE friend_actions; DROP TABLE friend_requests; DROP TABLE friend_request_sync; DROP TABLE contact_staging; DROP TABLE contact_sync; DROP TABLE contacts; PRAGMA user_version=11;").unwrap();
         drop(db);
         let db = Database::open(&temp.path().join("db.sqlite3")).unwrap();
         assert_eq!(

@@ -173,7 +173,7 @@ impl Plan {
                 || m.sender_name.len() > 1024
                 || m.body.len() > 32000
                 || m.body.contains('\0')
-                || !["text", "image", "video", "audio", "file", "unsupported"]
+                || !["text", "image", "video", "audio", "file", "call", "unsupported"]
                     .contains(&m.content_type.as_str())
                 || m.attachments.len() > 20
                 || !sources.insert((&m.kind, &m.thread_id, &m.source_id))
@@ -522,7 +522,10 @@ pub(crate) fn apply_controlled(
                 let changed=tx.execute("INSERT INTO messages(id,conversation_id,source_id,body,content_type,source_time,received_time,updated_time,self_sent,sender_name,sender_source,local_read,fixture) VALUES(?1,?2,?3,?4,?5,?6,unixepoch()*1000,?6,?7,?8,?9,1,0) ON CONFLICT(conversation_id,source_id) DO NOTHING",params![mid,cid,m.source_id,m.body,m.content_type,m.source_time,m.self_sent,m.sender_name,sender])?;
                 if changed == 0 {
                     if plan.version == 3 {
-                        tx.execute("UPDATE messages SET body=?3,content_type=?4 WHERE conversation_id=?1 AND source_id=?2 AND source_time=?5 AND recalled=0 AND edited=0 AND content_type='unsupported' AND body IN ('[Nội dung lịch sử chưa hỗ trợ]','[Nội dung chưa hỗ trợ]')",params![cid,m.source_id,m.body,m.content_type,m.source_time])?;
+                        tx.execute("UPDATE messages SET body=?3,content_type=?4 WHERE conversation_id=?1 AND source_id=?2 AND source_time=?5 AND recalled=0 AND edited=0 AND content_type='unsupported'
+                            AND (body IN ('[Nội dung lịch sử chưa hỗ trợ]','[Nội dung chưa hỗ trợ]')
+                                 OR (?4='call' AND sender_source=?6 AND self_sent=?7))",
+                            params![cid,m.source_id,m.body,m.content_type,m.source_time,sender,m.self_sent])?;
                         tx.execute("UPDATE messages SET sender_source=?3,sender_name=?4,self_sent=?5 WHERE conversation_id=?1 AND source_id=?2 AND source_time=?6 AND (sender_source LIKE 'mobile:%' OR sender_source='')",params![cid,m.source_id,sender,m.sender_name,m.self_sent,m.source_time])?;
                     }
                     duplicates += 1;

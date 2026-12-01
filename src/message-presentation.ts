@@ -3,6 +3,22 @@ import type { Message } from "./contracts";
 const mediaPlaceholder =
   /^\[(?:media|image|photo|video|audio|file|sticker|hình ảnh|ảnh|âm thanh|tin nhắn thoại|nhãn dán|tệp đính kèm)\]$/iu;
 
+export function callMessageBody(message: Message, conversationKind: string, title: string): string {
+  const missed = /^Cuộc gọi (thoại|video) nhỡ$/u.exec(message.body);
+  if (!missed) return message.body;
+
+  const medium = missed[1];
+  if (conversationKind === "group") {
+    if (message.selfSent) return `Cuộc gọi ${medium} nhóm của bạn không được trả lời`;
+    return message.senderName && message.senderName !== "Thành viên"
+      ? `Cuộc gọi ${medium} nhóm nhỡ từ ${message.senderName}`
+      : `Cuộc gọi ${medium} nhóm nhỡ`;
+  }
+  return message.selfSent
+    ? `${title} đã nhỡ cuộc gọi ${medium} từ bạn`
+    : `Bạn đã nhỡ cuộc gọi ${medium} từ ${title}`;
+}
+
 export function messageBody(message: Message): string {
   if (
     message.rich?.attachments.length &&

@@ -2,7 +2,7 @@ use crate::{domain::*, error::CoreError};
 use rusqlite::{Connection, params};
 use std::path::Path;
 
-pub(crate) const SCHEMA_VERSION: i64 = 18;
+pub(crate) const SCHEMA_VERSION: i64 = 26;
 
 pub struct Database {
     pub(crate) connection: Connection,
@@ -180,6 +180,75 @@ impl Database {
             tx.execute_batch(include_str!("../migrations/018_mentions.sql"))?;
             tx.commit()?;
         }
+        if version < 19 {
+            let tx = c.transaction()?;
+            tx.execute_batch(include_str!("../migrations/019_messenger_themes.sql"))?;
+            tx.commit()?;
+        }
+        if version < 20 {
+            let tx = c.transaction()?;
+            tx.execute_batch(include_str!("../migrations/020_messenger_theme_refresh.sql"))?;
+            tx.commit()?;
+        }
+        // A development build stored previews directly on messages at version 21.
+        let early_preview_schema = version == 21
+            && c.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('messages') WHERE name='link_previews')",
+                [],
+                |r| r.get::<_, bool>(0),
+            )?;
+        if version < 21 || early_preview_schema {
+            let tx = c.transaction()?;
+            tx.execute_batch(include_str!("../migrations/021_message_link_previews.sql"))?;
+            if early_preview_schema {
+                tx.execute_batch(
+                    "INSERT OR IGNORE INTO message_link_previews(message_id,data)
+                     SELECT id,link_previews FROM messages WHERE link_previews IS NOT NULL;
+                     ALTER TABLE messages DROP COLUMN link_previews;",
+                )?;
+            }
+            tx.commit()?;
+        }
+        if version < 22 {
+            let tx = c.transaction()?;
+            tx.execute_batch(
+                "UPDATE messenger_themes SET generation=generation+1;
+                 PRAGMA user_version=22;",
+            )?;
+            tx.commit()?;
+        }
+        if version < 23 {
+            let tx = c.transaction()?;
+            tx.execute_batch(
+                "UPDATE messenger_themes SET generation=generation+1;
+                 PRAGMA user_version=23;",
+            )?;
+            tx.commit()?;
+        }
+        if version < 24 {
+            let tx = c.transaction()?;
+            tx.execute_batch(
+                "UPDATE messenger_themes SET generation=generation+1;
+                 PRAGMA user_version=24;",
+            )?;
+            tx.commit()?;
+        }
+        if version < 25 {
+            let tx = c.transaction()?;
+            tx.execute_batch(
+                "UPDATE messenger_themes SET generation=generation+1;
+                 PRAGMA user_version=25;",
+            )?;
+            tx.commit()?;
+        }
+        if version < 26 {
+            let tx = c.transaction()?;
+            tx.execute_batch(
+                "UPDATE messenger_themes SET generation=generation+1;
+                 PRAGMA user_version=26;",
+            )?;
+            tx.commit()?;
+        }
         c.execute("UPDATE friend_actions SET state=CASE state WHEN 'sending' THEN 'unknown' ELSE 'not_dispatched' END,message='' WHERE state IN ('queued','sending')", [])?;
         c.execute(
             "UPDATE friend_request_sync SET state='failed' WHERE state IN ('queued','syncing')",
@@ -338,6 +407,7 @@ impl Database {
                  ))
                  AND (?3 IS NULL OR EXISTS(
                      SELECT 1 FROM attachments a WHERE a.message_id=m.id AND a.kind=?3 AND a.state!='recalled'
+                         AND coalesce(a.source_key NOT LIKE 'link-preview:%',1)
                  ))
                  ORDER BY source_time DESC,id DESC LIMIT 100
              ) page JOIN conversations c ON c.id=page.conversation_id
@@ -550,7 +620,7 @@ mod tests {
             )
             .unwrap();
         db.connection
-            .execute_batch("DROP TABLE conversation_members; DROP TABLE zalo_aliases; DROP TABLE friend_actions; DROP INDEX download_history_latest; PRAGMA user_version=13;")
+            .execute_batch("DROP TABLE message_link_previews; DROP TABLE messenger_themes; DROP TABLE conversation_members; DROP TABLE zalo_aliases; DROP TABLE friend_actions; DROP INDEX download_history_latest; PRAGMA user_version=13;")
             .unwrap();
         let tables = [
             "accounts",
@@ -661,7 +731,7 @@ mod tests {
         })
         .unwrap();
         db.connection
-            .execute_batch("DROP TABLE conversation_members; DROP TABLE zalo_aliases; DROP TABLE friend_actions; DROP TABLE friend_requests; DROP TABLE friend_request_sync; DROP TABLE contact_staging; DROP TABLE contact_sync; DROP TABLE contacts; ALTER TABLE avatar_cache DROP COLUMN error_code; PRAGMA user_version=9")
+            .execute_batch("DROP TABLE message_link_previews; DROP TABLE messenger_themes; DROP TABLE conversation_members; DROP TABLE zalo_aliases; DROP TABLE friend_actions; DROP TABLE friend_requests; DROP TABLE friend_request_sync; DROP TABLE contact_staging; DROP TABLE contact_sync; DROP TABLE contacts; ALTER TABLE avatar_cache DROP COLUMN error_code; PRAGMA user_version=9")
             .unwrap();
         drop(db);
         let db = Database::open(&path).unwrap();
@@ -933,6 +1003,8 @@ impl Database {
                     "audio",
                     "file",
                     "sticker",
+                    "system",
+                    "call",
                     "unsupported",
                 ]
                 .contains(&m.content_type.as_str())

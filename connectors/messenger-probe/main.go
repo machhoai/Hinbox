@@ -35,6 +35,9 @@ func emit(value any) {
 }
 
 func main() {
+	if len(os.Args) > 1 && (os.Args[1] == "--g49-themes" || os.Args[1] == "--g49-theme-watch" || os.Args[1] == "--g49-read-theme" || os.Args[1] == "--g49-theme-sample") {
+		zerolog.SetGlobalLevel(zerolog.Disabled)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "--g2" {
 		runProduct()
 		return
@@ -43,6 +46,9 @@ func main() {
 		emit(map[string]any{"event": "self_check", "status": "passed", "matrixRequiredForLoadMessagesPage": false,
 			"e2eeTested": false, "networkUsed": false})
 		return
+	}
+	if len(os.Args) > 1 && (os.Args[1] == "--g47-mailboxes" || os.Args[1] == "--g47-mailbox-pages" || os.Args[1] == "--g47-mailbox-routes" || os.Args[1] == "--g47-pending-pages" || os.Args[1] == "--g47-read-pending" || os.Args[1] == "--g47-read-spam" || os.Args[1] == "--g47-spam-pages" || os.Args[1] == "--g47-read-archived" || os.Args[1] == "--g47-archived-pages" || os.Args[1] == "--g47-mailbox-history") {
+		zerolog.SetGlobalLevel(zerolog.Disabled)
 	}
 	// Credentials must arrive via stdin; never read browser profiles or arguments.
 	input := bufio.NewScanner(os.Stdin)
@@ -55,6 +61,10 @@ func main() {
 		Cookies       map[cookies.MetaCookieName]string `json:"cookies"`
 		DeviceStore   []byte                            `json:"deviceStore"`
 		HistoryDevice *securehistory.Device             `json:"historyDevice"`
+		Folder        string                            `json:"folder"`
+		Thread        string                            `json:"thread"`
+		KnownThemeID  string                            `json:"knownThemeId"`
+		Before        *mailboxHistoryCursor             `json:"before"`
 	}
 	if json.Unmarshal(input.Bytes(), &auth) != nil {
 		emit(map[string]string{"event": "error", "code": "invalid_credentials"})
@@ -79,6 +89,39 @@ func main() {
 		emit(map[string]string{"event": "error", "code": "load_messages_page_failed"})
 		return
 	}
+	if len(os.Args) > 1 && (os.Args[1] == "--g49-themes" || os.Args[1] == "--g49-theme-watch") {
+		duration := 22 * time.Second
+		if os.Args[1] == "--g49-theme-watch" {
+			duration = 150 * time.Second
+		}
+		probeThemes(ctx, client, table, duration)
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--g49-read-theme" {
+		theme := fetchConversationTheme(ctx, client, table, auth.Thread, auth.KnownThemeID, gate)
+		if theme != nil && !theme.Same && theme.ID != "0" && theme.QuickEmoji == "" {
+			theme.QuickEmoji = readEncryptedThemeEmoji(ctx, client, auth.Thread, auth.HistoryDevice, theme)
+		}
+		emit(theme)
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--g49-theme-sample" {
+		probe := newThemeProbe()
+		probe.observe(table)
+		for _, row := range probe.threads {
+			if row.id > 0 {
+				definition := fetchThemeDefinition(ctx, client.GetHTTP(), fmt.Sprint(row.id), gate, true)
+				if definition == nil {
+					emit(map[string]bool{"matched": false})
+					continue
+				}
+				emit(map[string]bool{"matched": true, "light": definition.Light != nil, "dark": definition.Dark != nil,
+					"background": definition.Light != nil && (len(definition.Light.Colors) != 0 || definition.Light.Image != "") ||
+						definition.Dark != nil && (len(definition.Dark.Colors) != 0 || definition.Dark.Image != "")})
+			}
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "--g42-contacts" {
 		probeFriendContacts(ctx, client, jar.GetUserID())
 		return
@@ -89,6 +132,80 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--g42-chat-targets" {
 		probeChatTargets(ctx, client, table)
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--g47-mailboxes" {
+		emit(observeMailboxes(table))
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--g47-mailbox-history" {
+		defer client.Disconnect()
+		var folder mailboxFolder
+		switch auth.Folder {
+		case "archived":
+			folder = archivedFolder
+		case "spam":
+			folder = spamFolder
+		case "pending":
+			folder = pendingFolder
+		default:
+			emit(nil)
+			return
+		}
+		if auth.Before != nil && (auth.Before.Time <= 0 || auth.Before.ID == "" || len(auth.Before.ID) > 512) {
+			emit(nil)
+			return
+		}
+		updates := mailboxUpdates(client)
+		mailbox := readMailboxOnConnection(ctx, client, table, folder, nil, updates)
+		for _, row := range mailbox.Threads {
+			if row.ID == auth.Thread && !row.Encrypted {
+				emit(fetchMailboxHistory(ctx, client, row.ID, auth.Before, updates))
+				return
+			}
+		}
+		emit(nil)
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--g47-mailbox-pages" {
+		probeMailboxPages(ctx, client, table)
+		return
+	}
+	if len(os.Args) > 1 && (os.Args[1] == "--g47-pending-pages" || os.Args[1] == "--g47-spam-pages" || os.Args[1] == "--g47-archived-pages") {
+		folder := pendingFolder
+		switch os.Args[1] {
+		case "--g47-spam-pages":
+			folder = spamFolder
+		case "--g47-archived-pages":
+			folder = archivedFolder
+		}
+		mailbox := readMailbox(ctx, client, table, folder, func(page map[string]any) { emit(page) })
+		encrypted, withText := 0, 0
+		for _, thread := range mailbox.Threads {
+			if thread.Encrypted {
+				encrypted++
+			}
+			if len(thread.Messages) > 0 || thread.Preview != "" {
+				withText++
+			}
+		}
+		emit(map[string]any{"complete": mailbox.Complete, "threads": len(mailbox.Threads), "encrypted": encrypted, "withText": withText})
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--g47-read-pending" {
+		emit(readMailbox(ctx, client, table, pendingFolder, nil))
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--g47-read-spam" {
+		emit(readMailbox(ctx, client, table, spamFolder, nil))
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--g47-read-archived" {
+		emit(readMailbox(ctx, client, table, archivedFolder, nil))
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--g47-mailbox-routes" {
+		probeMailboxRoutes(ctx, client)
 		return
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--g42-friends-reader" {
@@ -156,7 +273,7 @@ func main() {
 			emit(map[string]string{"event": "error", "code": "transport_failed"})
 		}
 	}()
-	encrypted, encryptedErr := startEncrypted(ctx, client, jar.GetUserID(), auth.DeviceStore, auth.HistoryDevice, gate)
+	encrypted, encryptedErr := startEncrypted(ctx, client, jar.GetUserID(), auth.DeviceStore, auth.HistoryDevice, gate, nil)
 	if encryptedErr != nil {
 		emit(map[string]string{"event": "error", "code": "e2ee_setup_failed"})
 	}

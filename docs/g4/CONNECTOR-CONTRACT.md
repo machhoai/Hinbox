@@ -115,6 +115,94 @@ Kiểm thử tại `tests/g4/zalo-sdk.test.mjs` và `connectors/messenger-probe/
 
 **Zalo và E2EE.** Lượt Zalo chỉ kiểm tra thiết lập của nhóm ba thành viên. Tài khoản thử là thành viên thường, nhóm báo `lockSendMsg=0` và `lockViewMember=0`. Người dùng chọn chưa gửi tin thử vào nhóm Zalo. Nhóm Messenger đã chỉ định thuộc đường thường, nên kết quả live chưa bao phủ E2EE.
 
+## G4.7 — Hộp thư đặc biệt
+
+Tại pin Messenger `a43d6ac3f831940a50a0810075756b7c9dd34831`, các bản ghi `LSDeleteThenInsertThread` và `LSUpdateOrInsertThread` cung cấp `FolderName`. Upstream đặt tên `archived`, `pending`, `spam` và có nhóm nhãn riêng cho `e2ee_cutover_*`. Probe chỉ đếm nhãn tường minh, loại quan sát mâu thuẫn trong cùng bảng và báo riêng bản ghi hybrid. `LSUpdateThreadsRangesV2` mang nhãn phạm vi. `LSUpsertSyncGroupThreadsRange` cung cấp `HasMoreBefore` theo sync group và parent key. Chưa xác định ánh xạ parent key cho từng hộp.
+
+Lượt bootstrap chỉ đọc ngày 17/11/2026 trả `inbox` trên 14 hội thoại thường, 15 bản ghi ánh xạ hybrid và hai bản ghi phạm vi. Chưa thấy ba nhãn mục tiêu trong lượt này. Cần truy vấn riêng từng hộp để xác minh dữ liệu, trang cuối và độ bao phủ E2EE.
+
+Zalo `getArchivedChatList` đọc `/api/archivedchat/list`. Các kiểu tin cá nhân và sự kiện tin mới/lịch sử đã rà chưa cho thấy trường phân loại người lạ được xác nhận. Trạng thái bạn bè và danh sách lưu trữ chưa đủ căn cứ để phân loại.
+
+| Hộp | Thử nghiệm nguồn | Phân trang đã xác nhận |
+|---|---|---|
+| Messenger Lưu trữ | Parser bootstrap đường dẫn ứng viên `/messages/archived` chỉ thấy nhãn `inbox`. | Chưa có parent key mang nhãn `archived` và phạm vi trả về tương ứng. |
+| Messenger Tin nhắn chờ | Parser bootstrap `/messages/requests` chỉ thấy nhãn `inbox`. | Chưa có parent key mang nhãn `pending` và phạm vi trả về tương ứng. |
+| Messenger Spam | Parser không tải được hai đường dẫn ứng viên `/messages/spam` và `/messages/requests/spam` trong phiên thử. | Chưa xác định truy vấn đọc hoặc phạm vi phân trang. |
+| Zalo Tin nhắn từ người lạ | SDK nhận lịch sử cá nhân và nhóm bằng `requestOldMessages(threadType,lastMsgId)`. Payload chỉ có `first`, `lastId` và `preIds`, cùng mã lệnh phân loại cá nhân/nhóm. `getHiddenConversations` đọc danh sách chat ẩn qua endpoint riêng. | Cursor `lastId` chỉ được dùng cho lịch sử chung. Chưa xác định nguồn phân loại, lịch sử riêng, sự kiện tin mới hoặc dấu hết trang của hộp người lạ. |
+
+`--g47-mailbox-pages` chạy tối đa ba lượt mỗi sync group 1 và 95 qua `FetchMoreThreads`. Lượt thật dừng ở trang 2 của cả hai nhóm vì khóa lặp và không có bản ghi phạm vi. `--g47-mailbox-routes` thống kê nhãn trong bootstrap của các đường dẫn ứng viên. Hai probe không ghi nội dung, UID, khóa phân trang hoặc thông tin phiên.
+
+Để xác minh một hộp Messenger, cần quan sát truy vấn do thao tác mở hộp trên app chính chủ tạo ra, khớp nhãn và phạm vi của phản hồi với đúng truy vấn, rồi kiểm tra cursor tiến và tín hiệu kết thúc. Nhóm thường và ánh xạ E2EE cần bằng chứng riêng. Phản hồi rỗng hoặc thiếu phạm vi được giữ ở trạng thái chưa xác định.
+
+### Quan sát giao diện và WebSocket ngày 18/11/2026
+
+Facebook Web chính chủ phát frame có `parent_thread_key`, `reference_thread_key`, `reference_activity_timestamp` và `cursor`. Đối chiếu chỉ giữ tên trường, nhóm đồng bộ, số khóa hệ thống và quan hệ trùng khóa. Giá trị tham chiếu và cursor không ghi trong tài liệu.
+
+### Bộ đọc Tin nhắn chờ ngày 25/11/2026
+
+`FetchThreadsTask` chạy cho parent `-1`, với phạm vi riêng cho sync group 1 và 95. Phản hồi chứa phạm vi có thể đến bất đồng bộ trên WebSocket. Chỉ tiến trang khi `LSUpsertSyncGroupThreadsRange` và `LSUpdateThreadsRangesV2` khớp parent, nhãn `pending` và khóa tham chiếu. Các phạm vi có khóa lặp hoặc thiếu bằng chứng sẽ giữ trạng thái chưa đủ. Việc đọc danh sách dừng ở giới hạn thời gian hoặc 12 trang mỗi nhóm.
+
+Lượt trực tiếp ghi nhận 15 hội thoại thường và một bản ghi ánh xạ E2EE. Nhóm 1 trả hết ở trang 4 và nhóm 95 trả hết ở trang 1. Hinbox chỉ đưa các hội thoại có nhãn `pending` vào bản xem riêng. Bản xem hiển thị văn bản từ phản hồi danh sách và báo giới hạn dữ liệu cho E2EE. Cần xác minh riêng lịch sử theo hội thoại và media trước khi bật các luồng đó.
+
+### Bộ đọc Spam ngày 25/11/2026
+
+Messenger Web gửi `FetchThreadsTask` cho parent `-2`, với khóa hội thoại và thời điểm tham chiếu ban đầu đều là `9223372036854775807`. Connector sử dụng cùng tham chiếu cho sync group 1 và 95. Nhãn `other` chỉ có giá trị xác định Spam khi bản ghi thuộc parent `-2`. Phạm vi đang tải, thiếu tín hiệu kết thúc hoặc có hội thoại chưa phân loại sẽ giữ trạng thái một phần.
+
+Phiên kiểm chứng trả 4 hội thoại thường có văn bản trong nhóm 1. Nhóm 1 và 95 đều kết thúc ở trang đầu. Hinbox hiển thị 4 hội thoại và mở được phần xem trước. Chưa có mẫu Spam nhiều trang hoặc E2EE để đối chiếu trực tiếp.
+
+### Bộ đọc Lưu trữ và nguồn Người lạ ngày 25/11/2026
+
+Thao tác **Đoạn chat đã lưu trữ** trong menu Messenger Web phát hai `FetchThreadsTask` với parent `-10`, sync group 1 và 95. Cả khóa hội thoại và thời điểm tham chiếu ban đầu đều là `9223372036854775807`. Phạm vi mang nhãn `inbox` dưới đúng parent này. Các hàng hội thoại quan sát được có nhãn rỗng và parent `-10`. Bộ đọc yêu cầu parent tương ứng và bỏ qua nhãn `e2ee_cutover_archived`.
+
+Connector đọc được 37 hội thoại thường, trong đó 22 hội thoại có văn bản xem trước. Nhóm 1 kết thúc ở trang 8 và nhóm 95 kết thúc ở trang 1. Chưa có bằng chứng về độ bao phủ hội thoại E2EE của hộp Lưu trữ.
+
+### Lịch sử cục bộ của các hộp Messenger
+
+Bộ đọc giữ mã nguồn và loại hội thoại để tra hội thoại hiện có trong SQLite theo đúng chủ tài khoản Messenger. Hội thoại E2EE chỉ nối lịch sử khi có ánh xạ JID. Hinbox dùng lại ID hội thoại, API phân trang tin nhắn và trình xem tệp. Mở lịch sử cục bộ không đánh dấu đã đọc. Đối chiếu hồ sơ thật khớp 6 hội thoại Tin nhắn chờ, trong đó 1 hội thoại E2EE và 1 hội thoại có tệp đính kèm. Spam và Lưu trữ chưa có lịch sử khớp trong hồ sơ dùng để thử. Tín hiệu hết trang ở đây chỉ áp dụng cho lịch sử có trên máy.
+
+### Lịch sử từ Messenger cho hội thoại thường
+
+Bộ đọc xác nhận hội thoại thuộc hộp trên phiên hiện tại trước khi gọi `CreateThreadTask` hoặc `FetchMessagesTask`. Phản hồi lệnh và giao dịch WebSocket đến sau đều có thể mang dữ liệu. Trang dùng phạm vi tin nhắn của đúng hội thoại và cursor của nguồn. Nếu cursor không tiến hoặc thiếu phạm vi, Hinbox giữ trạng thái chưa xác nhận hết lịch sử. Luồng này chỉ đọc và giữ kết quả trong cửa sổ hộp thư. Với tệp trực tiếp, Hinbox chỉ hiển thị chỉ báo có đính kèm.
+
+Mẫu trực tiếp ghi nhận 20 tin ở trang đầu và 20 tin ở trang kế trên mỗi hội thoại thử của Spam và Lưu trữ. Hai lượt tải trang kế không trùng ID với trang đầu. Hội thoại thử Tin nhắn chờ trả 1 tin và tín hiệu hết. Kết quả chưa bao phủ tải tệp trực tiếp hoặc lịch sử E2EE theo hộp.
+
+Mã ứng dụng Zalo Web tính danh sách Người lạ từ metadata hội thoại. Điều kiện quan sát được xét cả loại hội thoại, trạng thái bên ngoài hộp, quan hệ và đã trả lời. Zalo còn điều chỉnh giao diện theo cấu hình tài khoản và hội thoại ghim. Kiểu sự kiện SDK và truy vấn lịch sử chung chưa cung cấp đủ trạng thái để tái hiện danh sách với độ bao phủ đã xác nhận.
+
+Lượt Zalo Web đăng nhập thật quan sát được lệnh 590 và 591 của luồng đồng bộ tin chung, cùng yêu cầu `/api/subtab/seen` cập nhật trạng thái đã xem mục. Chưa quan sát được phản hồi dành riêng cho danh sách Người lạ. Worker đồng bộ hội thoại của Web có metadata `respondedByMe` và phân trang theo thời gian cho danh sách hội thoại chung. Chưa xác nhận nguồn đọc qua connector có đủ các trường và thiết lập mà bộ lọc dùng.
+
+Đối chiếu một bản chuyển dữ liệu điện thoại đã xác thực từ G3.5 cho thấy schema của 308 cơ sở dữ liệu cá nhân và 88 cơ sở dữ liệu nhóm đều gồm `ChatContent`, `ApiSafe` và `MigrateFootPrint`. Bản chuyển giữ lịch sử tin nhắn theo hội thoại. Chưa có bằng chứng bảng nào cung cấp trạng thái thành viên hộp Người lạ. Việc kiểm tra chỉ ghi schema và tổng số.
+
+#### Metadata lần đầu và sau kết nối lại
+
+| Phạm vi | Bằng chứng | Độ bao phủ cho Hinbox |
+|---|---|---|
+| Đồng bộ hội thoại của Zalo Web | Worker Sync v2 đọc các lô hội thoại chung theo khoảng thời gian. Bản ghi có định danh, loại hội thoại, `respondedByMe` và mốc tin cuối. Worker lấy cursor từ thời điểm của hàng cuối và suy ra còn trang theo kích thước lô. | Có metadata phản hồi trong luồng riêng của ứng dụng chính chủ. Cần thêm trạng thái quan hệ, thiết lập của tài khoản và trạng thái hội thoại để tái tạo bộ lọc. |
+| Mở hộp Người lạ trên Zalo Web | Trình điều khiển dựng danh sách từ `listStrangers` trong bộ nhớ và lọc theo cấu hình tài khoản. Đường cập nhật đã xem chỉ đồng bộ thời điểm xem hộp. | Tín hiệu đã xem không cung cấp định danh hội thoại hoặc độ bao phủ danh sách. |
+| Kết nối lại trong Hinbox | `startListener` khởi động lại `bootstrapHistory` khi socket kết nối. `requestOldMessages` chờ khóa phiên rồi đọc lịch sử cá nhân và nhóm với `lastId`. Worker nhận các lô tin nhắn và có luồng làm mới danh bạ riêng. | Vòng đọc cũ không nhận bản ghi metadata hội thoại. Trang lịch sử đã hết chưa xác nhận danh sách Người lạ đã đủ. |
+
+Trên phiên Web đã đăng nhập, mở qua **Phân loại → Tin nhắn từ người lạ** làm xuất hiện hai hàng hội thoại. Quan sát mạng ghi một lần cập nhật đã xem và một sự kiện liên quan trạng thái chưa đọc. Sau 8 giây mô phỏng offline và 14 giây theo dõi khi bật lại mạng, cả hai hàng vẫn hiển thị. WebSocket tiếp tục có ping/pong, chưa quan sát thấy thiết lập phiên socket mới hay đọc lại metadata. Kết quả xác nhận giao diện giữ danh sách đã đồng bộ trong lượt mất mạng ngắn.
+
+Mô phỏng vòng đời listener của Hinbox xác nhận sự kiện ngắt kết nối hủy lượt lịch sử cũ. Lượt tiếp theo đợi khóa mới rồi đọc lại lịch sử cá nhân từ đầu và tiếp tục sang nhóm. 16 kiểm thử SDK, lịch sử và chuẩn hóa đều đạt. Nghiệm thu nguồn hộp còn cần bằng chứng về một lần thiết lập lại kết nối thật và cập nhật metadata khi danh sách thay đổi trong lúc offline.
+
+| Hộp | Trang đầu | Trang kế tiếp và kết thúc |
+|---|---|---|
+| Messenger Tin nhắn chờ | Khi mở mục chính chủ, `updateThreadsRangesV2` gắn nhãn `pending` với parent `-1`. Cùng parent xuất hiện trong `upsertSyncGroupThreadsRange` cho nhóm 1 và 95. Parent `-28` cũng được đồng bộ nhưng chưa ghép được với nhãn hộp. | Nhóm 1 báo `HasMoreBefore=true`, nhóm 95 báo `false`. Lượt cuộn chưa tạo được yêu cầu cùng parent với tham chiếu tiến. |
+| Messenger Spam | Khi chọn tab Spam trong Tin nhắn chờ, app phát truy vấn mới cho parent `-2`, nhóm 1 và 95. Hai phản hồi chứa phạm vi cùng parent. | Cả hai phạm vi báo `HasMoreBefore=false` và `IsLoadingBefore=false` ở mẫu này. Chưa quan sát mẫu nhiều trang hoặc phạm vi E2EE riêng. |
+| Messenger Lưu trữ | Đường dẫn ứng viên tải được, phản hồi có phạm vi `pending`. | Chưa xác nhận truy vấn `archived`, cursor hoặc dấu hết trang. |
+| Zalo Tin nhắn từ người lạ | Mục tổng hợp trên Zalo PC mở danh sách với bộ lọc **Người lạ**. | Giao diện giữ nguyên sau lần cuộn tiếp ở cuối danh sách và không hiện nút tải thêm. Chưa thu được phản hồi phân trang từ ứng dụng native. |
+
+## G4.9 — Nền và chủ đề Messenger
+
+Bản `messagix` đang ghim khai báo `ThemeFbid` trong hai kiểu bản ghi hội thoại, `LSUpsertTheme` cho định nghĩa và `LSUpsertGradientColor` cho điểm màu. `LSUpdateThreadTheme` có khóa hội thoại và hai trường chưa xác định nghĩa. Probe `--g49-themes` so khớp dữ liệu và chỉ xuất số lượng theo loại hội thoại, kể cả khi thiếu định nghĩa cho mã theme đã thấy.
+
+Ngày 26/11/2026, bootstrap có 2 nhóm thường mang mã theme. Mẫu gộp bootstrap và WebSocket có 3 nhóm thường mang mã theme trên 9 nhóm, cùng 15 hội thoại cá nhân thường và 30 hội thoại cá nhân E2EE chưa thấy mã theme dương. Chưa quan sát nhóm E2EE, định nghĩa theme, gradient hoặc sự kiện đổi theme trong lượt này. Số liệu chưa đủ để xác định chủ đề của các hàng thiếu mã hoặc dựng nền.
+
+Mở bộ chọn chủ đề trên Messenger Web ở một hội thoại có đường dẫn thường cho thấy hai truy vấn thành công. `MWPThreadThemeQuery_AllThemesQuery` gửi `version` và trả mảng `messenger_thread_themes`. `MWPThreadThemeProviderQuery` gửi `id` và trả `messenger_thread_theme`. Hai phản hồi có `app_color_mode` với các giá trị `NORMAL` và `DARK`, `background_gradient_colors`, màu riêng cho bong bóng và `fallback_color` dạng hex. Danh mục chứa `background_asset` và URL tài nguyên trên `fbcdn.net`. Mẫu truy vấn định nghĩa riêng chưa chứa ảnh nền. Việc nối `ThemeFbid` của hội thoại với tham số `id` và chọn đúng biến thể vẫn cần đối chiếu theo mẫu.
+
+Truy vấn riêng trả mã định nghĩa khớp mã yêu cầu và có trường `normal_theme_id`. Probe `--g49-theme-watch` theo dõi giao dịch WebSocket trong 150 giây và chỉ báo số lượng cùng kết quả so khớp trường. Việc mở bộ chọn đã được quan sát riêng với thao tác đổi hoặc đặt lại chủ đề.
+
+Trong bootstrap Messenger Web E2EE, `verifyHybridThreadExists` và `updateThreadAuthorityAndMappingWithOTIDFromJID` nối JID với khóa hội thoại Web. `updateOrInsertThread` của cùng khóa chứa `theme_fbid` trong JSON thuộc tính. Connector chỉ dùng mã từ hàng khớp với JID trong cùng payload. Lượt thử đã dùng đường này để đọc The Odyssey. Khi nguồn trả mã 0 tường minh, connector trả nền mặc định.
+
 ## Ma trận live cần hoàn tất
 
 | Nhóm | Tình huống | Trạng thái |

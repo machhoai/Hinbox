@@ -370,8 +370,8 @@ impl LiveManager {
          if let Some(item)=item {
           inflight=Some((item.id.clone(),tokio::time::Instant::now(),false));
           let mut frame = json!({"version":2,"kind":"send_text","id":item.id,"threadId":item.thread,"threadKind":item.kind,"body":item.body});
-          if let Some(mentions) = item.mentions {
-           frame["mentions"] = serde_json::from_str(&mentions).map_err(|_|CoreError::Storage)?;
+          if !item.mentions.is_empty() {
+           frame["mentions"] = json!(item.mentions);
           }
           write(&mut input,frame).await?;
          } else {
@@ -765,6 +765,11 @@ enum Frame {
         id: String,
         conversations: Vec<crate::database::LiveConversation>,
     },
+    MessengerThemeChanged {
+        version: u8,
+        id: String,
+        threads: Vec<String>,
+    },
     SendResult {
         version: u8,
         id: String,
@@ -825,6 +830,7 @@ impl Frame {
             | Self::Heartbeat { version }
             | Self::Metrics { version, .. }
             | Self::Conversations { version, .. }
+            | Self::MessengerThemeChanged { version, .. }
             | Self::SendResult { version, .. }
             | Self::Status { version, .. }
             | Self::Qr { version, .. }
@@ -929,6 +935,7 @@ async fn apply_frame(
         | Frame::Account { id, .. }
         | Frame::Messages { id, .. }
         | Frame::Conversations { id, .. }
+        | Frame::MessengerThemeChanged { id, .. }
             if uuid::Uuid::parse_str(id).is_err() =>
         {
             return Err(CoreError::Protocol);
@@ -1177,6 +1184,22 @@ async fn apply_frame(
                 )?;
             Some(id)
         }
+        Frame::MessengerThemeChanged { id, threads, .. } => {
+            if key != "messenger-primary" || threads.len() > 100 ||
+                threads.iter().any(|thread| thread.is_empty() || thread.len() > 128) {
+                return Err(CoreError::Protocol);
+            }
+            let account = account.as_deref().ok_or(CoreError::Protocol)?;
+            let db = db.lock().map_err(|_| CoreError::Storage)?;
+            let mut update = db.connection.prepare_cached(
+                "UPDATE messenger_themes SET generation=generation+1
+                 WHERE conversation_id IN (SELECT id FROM conversations WHERE account_id=?1 AND source_id=?2 AND fixture=0)"
+            )?;
+            for thread in threads {
+                update.execute(rusqlite::params![account, thread])?;
+            }
+            Some(id)
+        }
         Frame::SendResult {
             id,
             state: result,
@@ -1217,6 +1240,7 @@ async fn apply_frame(
                 vault.lock().map_err(|_| CoreError::Vault)?.forget(key)?;
             }
             let mut view = state.lock().map_err(|_| CoreError::Storage)?;
+            let messenger_reconnected = key == "messenger-primary" && phase == "connected" && view.phase != "connected";
             view.qr = None;
             if let Some(restore) = _code
                 .as_deref()
@@ -1246,6 +1270,14 @@ async fn apply_frame(
                 None
             };
             view.phase = phase;
+            drop(view);
+            if messenger_reconnected {
+                db.lock().map_err(|_| CoreError::Storage)?.connection.execute(
+                    "UPDATE messenger_themes SET generation=generation+1
+                     WHERE conversation_id IN (SELECT id FROM conversations WHERE account_id=?1)",
+                    [account.as_deref().ok_or(CoreError::Protocol)?],
+                )?;
+            }
             None
         }
         Frame::Qr { image, .. } => {

@@ -44,6 +44,17 @@ export const MentionSchema = z
   })
   .strict();
 export type Mention = z.infer<typeof MentionSchema>;
+const AttachmentSchema = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  kind: z.string(),
+  mime: z.string().nullable(),
+  size: z.number().nullable(),
+  state: z.string(),
+  fileId: z.string().uuid().nullable(),
+  errorCode: z.string().nullable().optional(),
+}).strict();
+
 export const MessageSchema = z
   .object({
     id: z.string(),
@@ -57,20 +68,14 @@ export const MessageSchema = z
     rich: z
       .object({
         contextAvailable: z.boolean(),
-        attachments: z.array(
-          z
-            .object({
-              id: z.string().uuid(),
-              name: z.string(),
-              kind: z.string(),
-              mime: z.string().nullable(),
-              size: z.number().nullable(),
-              state: z.string(),
-              fileId: z.string().uuid().nullable(),
-              errorCode: z.string().nullable().optional(),
-            })
-            .strict(),
-        ),
+        attachments: z.array(AttachmentSchema),
+        linkPreviews: z.array(z.object({
+          url: z.string().url(),
+          title: z.string(),
+          description: z.string(),
+          thumbnailId: z.string().uuid().nullable(),
+          thumbnail: AttachmentSchema.optional(),
+        }).strict()).max(4).optional(),
         reactions: z.array(
           z
             .object({

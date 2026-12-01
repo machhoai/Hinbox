@@ -12,6 +12,46 @@ import {
 import { executeZaloOperation } from "../../connectors/zalo/operations.mjs";
 import { richZaloMessage, zaloPatches } from "../../connectors/zalo/rich.mjs";
 
+test("Zalo renders source call records, link previews and named notices", () => {
+  const rich = (msgType, content) => richZaloMessage({
+    type: 0,
+    threadId: "123",
+    data: { msgId: "test", ts: 1000, uidFrom: "123", msgType, content },
+  }, new Map(), true, "42");
+  const call = rich("chat.recommended", {
+    action: "recommened.calltime",
+    params: JSON.stringify({ calltype: 1, duration: 125 }),
+  });
+  assert.equal(call.message.contentType, "call");
+  assert.equal(call.message.body, "Gọi video 2:05");
+  assert.equal(call.message.historical, true);
+  assert.equal(rich("chat.recommended", {
+    action: "recommened.misscall", params: { calltype: 0, reason: 2 },
+  }).message.body, "Cuộc gọi thoại nhỡ");
+  const link = rich("chat.recommended", {
+    action: "recommened.link",
+    href: "https://example.org/story",
+    thumb: "https://images.zdn.vn/thumb.jpg",
+    params: { mediaTitle: "Bài viết" },
+  });
+  assert.equal(link.context.linkPreviews[0].title, "Bài viết");
+  assert.equal(link.context.linkPreviews[0].thumbnailKey, link.attachments[0].sourceKey);
+  assert.equal(rich("chat.link", {
+    href: "https://example.org/story",
+    thumb: "https://example.org/third-party.jpg",
+  }).attachments.length, 0);
+  assert.equal(rich("chat.link", { href: "javascript:alert(1)" }).context.linkPreviews, undefined);
+  const notice = rich("webchat", {
+    action: "msginfo.actionlist",
+    params: {
+      msg: { vi: "%1$s đã đổi tên nhóm" },
+      highLightsV2: [{ type: 0, uid: "42" }],
+    },
+  });
+  assert.equal(notice.message.contentType, "system");
+  assert.equal(notice.message.body, "Bạn đã đổi tên nhóm");
+});
+
 test("Zalo album uses one grouped send and rejects incomplete provider results", async () => {
   const root = await mkdtemp(join(tmpdir(), "ui-g3-album-"));
   try {

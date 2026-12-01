@@ -49,32 +49,25 @@ func productMessageID(id string, createdAt int64) (waTypes.MessageID, error) {
 	return waTypes.MessageID(strconv.FormatInt(value, 10)), nil
 }
 
-// Re-read provider history instead of manufacturing a self echo from a send ACK.
-// Debounce successful creates so several attachments share a recent-history fetch.
-func (h *productHost) refreshSentHistory(p *encryptedProbe, target waTypes.JID) {
-	h.sentMutex.Lock()
-	defer h.sentMutex.Unlock()
-	if h.sentRefresh == nil {
-		h.sentRefresh = map[string]*time.Timer{}
+// Fetch one page for a burst of activity or sends in the same conversation.
+func (h *productHost) refreshRecentHistory(p *encryptedProbe, target waTypes.JID) {
+	h.refreshMutex.Lock()
+	defer h.refreshMutex.Unlock()
+	if h.recentRefresh == nil {
+		h.recentRefresh = map[string]*time.Timer{}
 	}
 	key := target.String()
-	if old := h.sentRefresh[key]; old != nil {
-		old.Stop()
+	if h.recentRefresh[key] != nil {
+		return
 	}
-	var timer *time.Timer
-	timer = time.AfterFunc(1500*time.Millisecond, func() {
-		h.sentMutex.Lock()
-		if h.sentRefresh[key] != timer {
-			h.sentMutex.Unlock()
-			return
-		}
-		delete(h.sentRefresh, key)
-		h.sentMutex.Unlock()
+	h.recentRefresh[key] = time.AfterFunc(1500*time.Millisecond, func() {
 		if p.ctx.Err() == nil {
-			h.archive(p, productCommand{Thread: key})
+			h.archive(p, productCommand{Thread: key, Quiet: true})
 		}
+		h.refreshMutex.Lock()
+		delete(h.recentRefresh, key)
+		h.refreshMutex.Unlock()
 	})
-	h.sentRefresh[key] = timer
 }
 
 // Acknowledged own changes are reflected locally; external-client confirmation
@@ -411,7 +404,7 @@ func (h *productHost) richOperation(ctx context.Context, client *messagix.Client
 		code = ""
 		h.acceptedOwnPatch(cmd, true, reply.Timestamp.UnixMilli())
 		if cmd.Operation == "media" || cmd.Operation == "reply" || cmd.Operation == "sticker" {
-			h.refreshSentHistory(p, target)
+			h.refreshRecentHistory(p, target)
 		}
 	}
 }

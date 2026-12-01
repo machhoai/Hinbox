@@ -211,6 +211,68 @@ mod tests {
             historical: false,
         }
     }
+    #[test]
+    fn link_replay_repairs_the_original_row_and_scopes_the_thumbnail() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&temp.path().join("db.sqlite3")).unwrap();
+        let mut vault = Vault::new(temp.path().join("vault")).unwrap();
+        let account = db
+            .provider_account("messenger", "self", "Synthetic")
+            .unwrap();
+        let mut m = event("link");
+        m.content_type = "unsupported".into();
+        m.body = "[Nội dung chưa hỗ trợ]".into();
+        db.ingest_live(&account, &uuid::Uuid::new_v4().to_string(), &[m.clone()])
+            .unwrap();
+        let (id, conversation): (String, String) = db
+            .connection
+            .query_row(
+                "SELECT id,conversation_id FROM messages WHERE source_id='link'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        m.content_type = "text".into();
+        m.body = "https://example.org/story".into();
+        let row = RichMessage {
+            message: m,
+            reply_source: None,
+            context: json!({"linkPreviews":[
+                {"url":"javascript:alert(1)"},
+                {"url":"https://example.org/story","title":"Story","thumbnailKey":"link-preview:0"}
+            ]}),
+            attachments: vec![IncomingAttachment {
+                source_key: "link-preview:0".into(),
+                name: "Preview".into(),
+                kind: "image".into(),
+                mime: None,
+                size: None,
+                descriptor: json!({"type":"url","url":"https://example.fbcdn.net/image"}),
+            }],
+        };
+        for _ in 0..2 {
+            db.ingest_rich_metadata(&account, std::slice::from_ref(&row), &mut vault)
+                .unwrap();
+        }
+        let updated = db.messages(&conversation).unwrap();
+        assert_eq!(updated.len(), 1);
+        assert_eq!(updated[0].id, id);
+        assert_eq!(updated[0].body, row.message.body);
+        let view = &updated[0].rich;
+        assert!(view.attachments.is_empty());
+        assert_eq!(view.link_previews.len(), 1);
+        assert_eq!(
+            view.link_previews[0].thumbnail.as_ref().unwrap().state,
+            "pending"
+        );
+        assert_eq!(db.message_link(&id, 0).unwrap().as_str(), row.message.body);
+        assert!(db.message_link(&id, 1).is_err());
+        db.connection
+            .execute("UPDATE messages SET recalled=1 WHERE id=?1", [&id])
+            .unwrap();
+        assert!(db.message_link(&id, 0).is_err());
+        assert!(db.rich_view(&id).unwrap().link_previews.is_empty());
+    }
     fn input(cid: &str, target: &str, operation: &str) -> OperationInput {
         OperationInput {
             files: vec![],
@@ -423,13 +485,107 @@ pub struct IncomingAttachment {
 pub struct RichView {
     pub context_available: bool,
     pub attachments: Vec<AttachmentView>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub link_previews: Vec<LinkPreview>,
     pub reactions: Vec<ReactionView>,
     pub reply_to: Option<String>,
     pub reply_text: Option<String>,
     pub edited: bool,
     pub recalled: bool,
 }
-#[derive(Serialize)]
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LinkPreview {
+    pub url: String,
+    pub title: String,
+    pub description: String,
+    pub thumbnail_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thumbnail: Option<AttachmentView>,
+}
+
+fn link_url(value: &str) -> Option<tauri::Url> {
+    if value.len() > 2048 || value.chars().any(char::is_control) {
+        return None;
+    }
+    let url = tauri::Url::parse(value).ok()?;
+    (matches!(url.scheme(), "http" | "https")
+        && url.has_host()
+        && url.username().is_empty()
+        && url.password().is_none())
+    .then_some(url)
+}
+
+fn displayed_links(stored: Option<String>, body: Option<String>) -> Vec<LinkPreview> {
+    if let Some(previews) = stored.and_then(|data| serde_json::from_str(&data).ok()) {
+        return previews;
+    }
+    body.and_then(|text| {
+        let url = text.trim();
+        if url.chars().any(char::is_whitespace) {
+            return None;
+        }
+        link_url(url).map(|_| LinkPreview {
+            url: url.into(),
+            title: String::new(),
+            description: String::new(),
+            thumbnail_id: None,
+            thumbnail: None,
+        })
+    })
+    .into_iter()
+    .collect()
+}
+
+fn link_previews(row: &RichMessage, plan: &RichMetadataPlan) -> Vec<LinkPreview> {
+    let Some(previews) = row.context.get("linkPreviews").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut seen = std::collections::HashSet::new();
+    previews
+        .iter()
+        .take(4)
+        .filter_map(|preview| {
+            let url = link_url(preview.get("url")?.as_str()?)?.to_string();
+            if !seen.insert(url.clone()) {
+                return None;
+            }
+            let text = |key: &str, limit| {
+                preview
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .trim()
+                    .chars()
+                    .filter(|ch| !ch.is_control())
+                    .take(limit)
+                    .collect()
+            };
+            let thumbnail_id = preview
+                .get("thumbnailKey")
+                .and_then(Value::as_str)
+                .and_then(|key| {
+                    row.attachments
+                        .iter()
+                        .zip(&plan.attachment_ids)
+                        .find(|(a, _)| {
+                            a.kind == "image"
+                                && key == a.source_key
+                                && key.starts_with("link-preview:")
+                        })
+                })
+                .map(|(_, id)| id.clone());
+            Some(LinkPreview {
+                url,
+                title: text("title", 256),
+                description: text("description", 1024),
+                thumbnail_id,
+                thumbnail: None,
+            })
+        })
+        .collect()
+}
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AttachmentView {
     pub error_code: Option<String>,
@@ -530,21 +686,26 @@ fn bounded(value: &str, max: usize) -> bool {
 }
 impl Database {
     pub fn rich_view(&self, id: &str) -> Result<RichView, CoreError> {
-        let mut q=self.connection.prepare("SELECT id,filename,kind,mime,size,state,cache_key,(SELECT error_code FROM operations WHERE operation='download' AND target_id=attachments.id ORDER BY created_at DESC,id DESC LIMIT 1) FROM attachments WHERE message_id=?1 ORDER BY id")?;
-        let attachments = q
+        let mut q=self.connection.prepare("SELECT id,filename,kind,mime,size,state,cache_key,(SELECT error_code FROM operations WHERE operation='download' AND target_id=attachments.id ORDER BY created_at DESC,id DESC LIMIT 1),coalesce(source_key LIKE 'link-preview:%',0) FROM attachments WHERE message_id=?1 ORDER BY id")?;
+        let (thumbnails, attachments): (Vec<_>, Vec<_>) = q
             .query_map([id], |r| {
-                Ok(AttachmentView {
-                    id: r.get(0)?,
-                    name: r.get(1)?,
-                    kind: r.get(2)?,
-                    mime: r.get(3)?,
-                    size: r.get(4)?,
-                    state: r.get(5)?,
-                    file_id: r.get(6)?,
-                    error_code: r.get(7)?,
-                })
+                Ok((
+                    AttachmentView {
+                        id: r.get(0)?,
+                        name: r.get(1)?,
+                        kind: r.get(2)?,
+                        mime: r.get(3)?,
+                        size: r.get(4)?,
+                        state: r.get(5)?,
+                        file_id: r.get(6)?,
+                        error_code: r.get(7)?,
+                    },
+                    r.get::<_, bool>(8)?,
+                ))
             })?
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>()?
+            .into_iter()
+            .partition(|(_, preview)| *preview);
         let mut q=self.connection.prepare("SELECT reaction,count(*),max(mine) FROM reactions WHERE message_id=?1 AND reaction<>'' GROUP BY reaction ORDER BY reaction")?;
         let mut reactions = Vec::new();
         for row in q.query_map([id], |r| {
@@ -571,11 +732,15 @@ impl Database {
         if zalo {
             reactions = self.zalo_reactions(id)?;
         }
-        let (edited, recalled): (bool, bool) = self.connection.query_row(
-            "SELECT edited,recalled FROM messages WHERE id=?1",
-            [id],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
+        let (edited, recalled, previews, link_body): (bool, bool, Option<String>, Option<String>) =
+            self.connection.query_row(
+                "SELECT m.edited,m.recalled,CASE WHEN m.recalled=0 AND m.edited=0 THEN p.data END,
+                    CASE WHEN m.recalled=0 AND m.fixture=0 AND m.content_type='text' AND
+                     (ltrim(m.body) LIKE 'https://%' OR ltrim(m.body) LIKE 'http://%') THEN m.body END
+             FROM messages m LEFT JOIN message_link_previews p ON p.message_id=m.id WHERE m.id=?1",
+                [id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )?;
         let reply:Option<(Option<String>,Option<String>)>=self.connection.query_row("SELECT target.id,target.body FROM message_contexts x JOIN messages m ON m.id=x.message_id LEFT JOIN messages target ON target.conversation_id=m.conversation_id AND target.source_id=x.reply_source WHERE x.message_id=?1 AND x.reply_source IS NOT NULL",[id],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         let (reply_to, reply_text) = reply
             .map(|(id, text)| {
@@ -585,13 +750,23 @@ impl Database {
                 )
             })
             .unwrap_or_default();
+        let mut link_previews = displayed_links(previews, link_body);
+        for (file, _) in thumbnails {
+            if let Some(preview) = link_previews
+                .iter_mut()
+                .find(|preview| preview.thumbnail_id.as_deref() == Some(&file.id))
+            {
+                preview.thumbnail = Some(file);
+            }
+        }
         Ok(RichView {
             context_available: self.connection.query_row(
                 "SELECT EXISTS(SELECT 1 FROM message_contexts WHERE message_id=?1)",
                 [id],
                 |r| r.get(0),
             )?,
-            attachments,
+            attachments: attachments.into_iter().map(|(file, _)| file).collect(),
+            link_previews,
             reactions,
             reply_to,
             reply_text,
@@ -692,7 +867,25 @@ impl Database {
                     self.connection.execute("UPDATE messages SET sender_name=?2 WHERE id=?1 AND self_sent=0 AND (sender_name='' OR sender_name IN ('Thành viên','Người gửi chưa rõ','Người gửi chưa có tên') OR sender_name LIKE 'Thành viên %')",params![mid,name])?;
                 }
             }
-            self.connection.execute("UPDATE messages SET content_type=CASE WHEN ?2='unsupported' AND content_type!='unsupported' THEN content_type ELSE ?2 END,body=CASE WHEN content_type='unsupported' AND recalled=0 AND edited=0 AND body IN ('[Nội dung chưa hỗ trợ]','[Nội dung lịch sử chưa hỗ trợ]') AND ?3 NOT IN ('[Nội dung chưa hỗ trợ]','[Nội dung lịch sử chưa hỗ trợ]') THEN ?3 ELSE body END WHERE id=?1",params![mid,m.content_type,m.body])?;
+            let repaired = self.connection.execute(
+                "UPDATE messages SET body=?2 WHERE id=?1 AND recalled=0 AND edited=0 AND body<>?2
+                 AND ((content_type='unsupported' AND body IN ('[Nội dung chưa hỗ trợ]','[Nội dung lịch sử chưa hỗ trợ]'))
+                      OR (?3='call' AND content_type IN ('unsupported','call')))
+                 AND ?2 NOT IN ('','[Nội dung chưa hỗ trợ]','[Nội dung lịch sử chưa hỗ trợ]')",
+                params![mid, m.body, m.content_type],
+            )?;
+            self.connection.execute(
+                "UPDATE messages SET content_type=?2 WHERE id=?1 AND content_type<>?2 AND recalled=0 AND edited=0
+                 AND ?2<>'unsupported' AND NOT (?2='text' AND content_type IN ('system','call'))",
+                params![mid, m.content_type],
+            )?;
+            if repaired != 0 {
+                self.connection.execute(
+                    "UPDATE conversations SET preview=?2 WHERE id=(SELECT conversation_id FROM messages WHERE id=?1)
+                     AND ?1=(SELECT id FROM messages WHERE conversation_id=conversations.id ORDER BY source_time DESC,id DESC LIMIT 1)",
+                    params![mid, m.body],
+                )?;
+            }
             if m.kind == "group"
                 && m.content_type == "text"
                 && let Ok(mentions) = serde_json::from_value::<Vec<crate::mentions::Mention>>(
@@ -709,12 +902,40 @@ impl Database {
                 let key = format!("attachment-{id}");
                 self.connection.execute("INSERT INTO attachments(id,message_id,kind,mime,size,state,source_key,filename,private_key,updated_at) VALUES(?1,?2,?3,?4,?5,'pending',?6,?7,?8,unixepoch()) ON CONFLICT(message_id,source_key) DO UPDATE SET mime=CASE WHEN attachments.state='ready' THEN attachments.mime ELSE coalesce(excluded.mime,attachments.mime) END,size=CASE WHEN attachments.state='ready' THEN attachments.size ELSE coalesce(excluded.size,attachments.size) END,filename=CASE WHEN attachments.state='ready' THEN attachments.filename ELSE excluded.filename END,private_key=excluded.private_key,updated_at=excluded.updated_at",params![id,mid,a.kind,a.mime,a.size,a.source_key,crate::media_store::safe_name(&a.name),key])?;
             }
+            let previews = link_previews(row, plan);
+            if !previews.is_empty() {
+                let data = serde_json::to_string(&previews).map_err(|_| CoreError::Protocol)?;
+                self.connection.execute(
+                    "INSERT INTO message_link_previews(message_id,data)
+                     SELECT id,?2 FROM messages WHERE id=?1 AND edited=0 AND recalled=0
+                     ON CONFLICT(message_id) DO UPDATE SET data=excluded.data WHERE message_link_previews.data<>excluded.data",
+                    params![mid, data],
+                )?;
+            }
             self.apply_stored_patches(account, &m.thread_id, &m.kind, &m.source_id)?;
             if m.self_sent {
                 self.connection.execute("UPDATE operations SET state='accepted',error_code=NULL WHERE state='unknown' AND provider_id=?1 AND conversation_id=(SELECT conversation_id FROM messages WHERE id=?2)",params![m.source_id,mid])?;
             }
         }
         Ok(())
+    }
+    pub fn message_link(&self, id: &str, index: usize) -> Result<tauri::Url, CoreError> {
+        let (stored, body): (Option<String>, Option<String>) = self
+            .connection
+            .query_row(
+                "SELECT CASE WHEN m.edited=0 THEN p.data END,
+                    CASE WHEN m.content_type='text' THEN m.body END
+                 FROM messages m LEFT JOIN message_link_previews p ON p.message_id=m.id
+                 WHERE m.id=?1 AND m.recalled=0 AND m.fixture=0",
+                [id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .ok_or(CoreError::Invalid)?;
+        displayed_links(stored, body)
+            .get(index)
+            .and_then(|preview| link_url(&preview.url))
+            .ok_or(CoreError::Invalid)
     }
     pub fn ingest_patches(&mut self, account: &str, patches: &[Patch]) -> Result<(), CoreError> {
         if patches.len() > 100 {

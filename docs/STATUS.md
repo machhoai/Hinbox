@@ -1,5 +1,129 @@
 # Tiến độ Hinbox
 
+## Sửa lịch sử cuộc gọi trước G4.10, 01/12/2026
+
+- Dòng gọi nhỡ trong chat cá nhân hiển thị người nhỡ và người gọi theo chiều tin. Đã kiểm tra dòng **Quốc Hoài đã nhỡ cuộc gọi thoại từ bạn** trong bản desktop.
+- Cuộc gọi có thời lượng luôn kèm loại thoại/video, ví dụ **Gọi thoại 0:14**. Messenger E2EE đọc số giây từ dữ liệu cuộc gọi. Có thể tải lại lịch sử Messenger để bổ sung thời lượng cho bản ghi cũ.
+- Đã đối chiếu và sửa 2.940 bản ghi Zalo đã nhập từ điện thoại theo đúng tài khoản, hội thoại, ID, thời điểm và người gửi. Có 34 bản ghi trước đó chỉ ghi `0:14`. Lần nhập sau đọc loại và thời lượng từ dữ liệu gốc.
+
+## Hiển thị nội dung tin nhắn trước G4.10, 01/12/2026
+
+- Timeline hiển thị riêng bản ghi gọi thoại/video, thời lượng hoặc trạng thái nếu có, cùng các thông báo hệ thống. Messenger thường giữ nguyên văn thông báo do nguồn trả. Messenger E2EE đọc đổi chủ đề, biệt danh, tên nhóm và ghim/bỏ ghim từ lịch sử đã giải mã. Zalo đọc bản ghi cuộc gọi và mẫu thông báo có sẵn từ nguồn.
+- Thẻ link có tên, mô tả và thumbnail nếu có ảnh tải được qua đường media hiện dùng. Ảnh được tải theo vùng nhìn, lưu trong cache và tách khỏi thư viện ảnh của hội thoại. Link dạng văn bản cũng mở được qua trình duyệt mặc định bằng thao tác bấm.
+- Schema 21 bổ sung bảng thẻ link. Nút **Tải lại nội dung tin cũ** yêu cầu trang lịch sử gần đây khi hội thoại Messenger có dòng chưa hỗ trợ. Hinbox bổ sung metadata theo ID nguồn khi nhận lại tin và giữ dòng dự phòng nếu nguồn chưa cung cấp nội dung.
+- Nghiệm thu trên hồ sơ hằng ngày: thumbnail của link Messenger hiện trong timeline Nhóm Hoài test và đã vào cache. Tải lại hội thoại E2EE Quốc Hoài ghi nhận 43 thẻ link/chia sẻ và hiển thị thông báo đổi chủ đề. Còn 3 tin trong kho cục bộ của hội thoại này ở dạng chưa hỗ trợ.
+- Đối chiếu mẫu đã lưu của Zalo qua bộ xử lý mới có 10 cuộc gọi có thời lượng, 2 cuộc gọi nhỡ và 2 thẻ link. Một thẻ có thumbnail đi qua đường media của Zalo. Kiểm thử Go, Rust và `pnpm check` đạt. Còn đối chiếu cuộc gọi và đổi biệt danh Messenger trên dữ liệu thật, mở link từ desktop và hiển thị mẫu Zalo sau khi kết nối lại.
+
+## G4.9 — Tự áp dụng nền và làm mới theo sự kiện, 01/12/2026
+
+- Nền Messenger tự hiện khi mở hội thoại có dữ liệu. Timeline không còn nút bật/tắt nền.
+- Hinbox dùng ảnh trong SQLite khi mở lại chat. Mã cập nhật cache chỉ tăng khi connector nhận sự kiện đổi chủ đề của hội thoại hoặc khi phiên Messenger chuyển sang trạng thái đã kết nối. Hoạt động đọc tin và tin nhắn thường không yêu cầu tải lại nền.
+- Khi kiểm tra lại sau khi kết nối hoặc khởi động, nếu mã chủ đề vẫn khớp cache thì connector không tải định nghĩa và ảnh lần nữa. Lượt thử trên The Odyssey xác nhận phản hồi mã không đổi và không trả lại ảnh. Còn nghiệm thu đổi và đặt lại chủ đề trên Messenger chính chủ.
+- Bản native sau khi khởi động lại tự hiện The Odyssey trong hội thoại thử, với schema 20. Go tests, kiểm tra Rust, TypeScript, ESLint và 9 kiểm thử giao diện đạt.
+
+## G4.9 — Đọc nền Messenger E2EE theo JID, 01/12/2026
+
+- Xác minh dữ liệu khởi tạo trang Messenger E2EE chứa ánh xạ JID sang khóa hội thoại Web và trường có tên `theme_fbid` trên hàng hội thoại tương ứng. Connector đọc trường có tên để giữ ánh xạ độc lập với vị trí trường theme của bản SDK.
+- Lượt đọc trên hồ sơ thật lấy được ảnh JPEG của The Odyssey và hai điểm màu gradient. Ảnh vượt giới hạn 2 MiB ban đầu. Giới hạn mới là 2.500.000 byte mỗi biến thể, giữ hai biến thể đã mã hóa dưới trần IPC 8 MiB. Bài kiểm thử xác nhận ghép đúng JID và giữ tín hiệu đặt lại khi nguồn trả mã 0. Còn đối soát đổi/đặt lại trực tiếp, nhóm E2EE và nghiệm thu sau reconnect.
+- Đã xác nhận trên Hinbox desktop ảnh The Odyssey hiển thị trong timeline hội thoại thử ở giao diện tối. WebView dùng URL blob cục bộ cho ảnh. Khi một biến thể thiếu ảnh, Hinbox dùng ảnh của biến thể còn lại trong cùng chủ đề.
+
+## G4.9 — Đối chiếu The Odyssey trên Messenger E2EE, 01/12/2026
+
+- Messenger Web trả định nghĩa **The Odyssey** cho hội thoại thử, với ảnh nền và hai điểm màu gradient.
+- Đường dẫn E2EE đang hoạt động trên Web dùng khóa khác với phần số trong JID Hinbox lưu. Đọc metadata trực tiếp bằng khóa Web cũng chưa trả nền cho connector. Chưa xác định nguồn gắn mã chủ đề với hội thoại E2EE theo cách có thể đồng bộ tự động.
+
+## G4.9 — Bản thử hiển thị nền Messenger, 01/12/2026
+
+- Hinbox đọc mã chủ đề theo hội thoại và lấy định nghĩa Messenger theo mã đã đối chiếu. Timeline dùng gradient nền và ảnh tĩnh khi nguồn trả dữ liệu phù hợp. Chọn biến thể sáng/tối khi có và dùng nền Hinbox nếu không có dữ liệu nền.
+- Nút **Nền Messenger** trong tiêu đề chat lưu lựa chọn bật/tắt trên máy. Schema 19 giữ cache theo ID hội thoại. App đọc cache trước và kiểm tra lại định kỳ khi đang mở hội thoại.
+- Phiên thật khớp mã định nghĩa cho 2 nhóm Messenger thường, trong đó 1 nhóm trả dữ liệu dựng nền và có cả hai biến thể sáng/tối. Bản desktop đã hiện nút điều khiển và lưu được phản hồi cache qua IPC.
+- G4.9 còn nghiệm thu hiển thị ảnh trên hội thoại thật, đổi/đặt lại chủ đề từ Messenger, độ bao phủ E2EE và đồng bộ sự kiện. Luồng hiện tại làm mới bằng truy vấn theo chu kỳ.
+- Khi hội thoại E2EE được báo không đổi nền, kiểm tra lại phiên thật xác nhận nguồn chưa trả ảnh hoặc gradient. Nút nay ghi **Bật nền** hoặc **Tắt nền** và có trạng thái riêng khi chưa nhận được dữ liệu.
+
+## G4.9 — Xác minh nguồn dữ liệu của bộ chọn chủ đề, 26/11/2026
+
+- Đã mở bộ chọn chủ đề từ một hội thoại có đường dẫn Messenger thường. Messenger Web gọi `MWPThreadThemeQuery_AllThemesQuery` với `version` để đọc danh mục và `MWPThreadThemeProviderQuery` với `id` để đọc định nghĩa. Cả hai trả HTTP 200.
+- Phản hồi có biến thể `NORMAL` và `DARK`, màu hex, gradient nền, gradient bong bóng và tài nguyên nền. URL ảnh quan sát được thuộc CDN Messenger. Mã định nghĩa trả về khớp tham số `id` và phản hồi có trường `normal_theme_id`. Chưa xác nhận tham số `id` tương đương `ThemeFbid` cho các hội thoại có chủ đề tùy chỉnh.
+- Phiên theo dõi WebSocket 150 giây kết thúc với 0 giao dịch cập nhật chủ đề. Chưa có ca đổi hoặc đặt lại được xác nhận trong cửa sổ đo. Go tests đạt.
+
+## G4.9 — Bắt đầu xác minh chủ đề Messenger, 26/11/2026
+
+- Bắt đầu G4.9 trước khi tiếp tục G4.8. Probe chỉ đọc của connector kiểm tra ánh xạ mã theme theo loại hội thoại và đếm metadata nguồn.
+- Bootstrap quan sát 8 nhóm thường, 6 hội thoại cá nhân thường và 15 hội thoại cá nhân E2EE. Có 2 nhóm thường mang mã theme. Sau lượt WebSocket, tổng mẫu là 9 nhóm thường, 15 cá nhân thường và 30 cá nhân E2EE, với 3 nhóm thường mang mã theme. Chưa có mẫu nhóm E2EE.
+- Lượt này chưa nhận được định nghĩa theme, gradient hoặc sự kiện đổi chủ đề. Giao diện Hinbox chưa áp dụng chủ đề. [Hợp đồng connector](g4/CONNECTOR-CONTRACT.md#g49--nền-và-chủ-đề-messenger)
+- Phiên Messenger Web tách riêng hiển thị yêu cầu khôi phục lịch sử bằng PIN. Chưa mở được bộ chọn theme để đối chiếu. Kiểm thử Go của connector đạt sau khi thêm probe.
+
+## G4.8 — Bắt đầu rà soát thao tác hộp thư đặc biệt, 26/11/2026
+
+- Tạm hoãn các phần còn lại của G4.7 theo yêu cầu. G4.8 bắt đầu từ ba hộp Messenger đã có bản thử đọc.
+- Rà soát ban đầu xác định `AcceptMessageRequestTask` và `DeleteThreadTask` trong bản `messagix` đang ghim. Cần xác minh phạm vi và hệ quả trên nền tảng trước khi bật thao tác. Luồng Người lạ Zalo chờ nguồn phân loại hội thoại đã xác minh.
+
+## G4.7 — Đọc lịch sử Messenger trực tiếp theo hội thoại, 25/11/2026
+
+- Tin nhắn chờ, Spam và Lưu trữ có nút **Đọc lịch sử từ Messenger** cho hội thoại thường, kể cả khi máy chưa lưu tin. Connector kiểm tra hội thoại còn xuất hiện trong đúng hộp trước mỗi lượt đọc. Mỗi trang lọc theo đúng hội thoại, bỏ nội dung đã thu hồi và chỉ báo hết khi nhận được tín hiệu nguồn.
+- Phiên thật cho một hội thoại Spam và một hội thoại Lưu trữ trả 20 tin ở trang đầu và 20 tin ở trang kế, không trùng ID. Hội thoại Tin nhắn chờ thử trả 1 tin và có tín hiệu hết lịch sử. Phản hồi Spam và Lưu trữ có metadata đính kèm, hiện hiển thị chỉ báo tệp.
+- G4.7 còn tải và mở media nhận trực tiếp, lịch sử E2EE theo hộp, đối soát đồng bộ khi hội thoại chuyển hộp và nguồn metadata Người lạ Zalo.
+
+## G4.7 — Đọc lịch sử và tệp hiện có trong hộp Messenger, 25/11/2026
+
+- Tin nhắn chờ, Spam và Lưu trữ có thể mở lịch sử cục bộ khi khớp đúng tài khoản, mã hội thoại và loại chat. Hinbox dùng định danh Messenger E2EE đã ánh xạ và giữ hội thoại gốc. Phần xem lịch sử có phân trang và dùng trình xem tệp hiện có.
+- Đối chiếu hồ sơ thật tìm được lịch sử cho 6 trong 16 hội thoại Tin nhắn chờ, gồm 1 hội thoại E2EE và 1 hội thoại có tệp. Chưa tìm được lịch sử cục bộ khớp 4 hội thoại Spam hoặc 37 hội thoại Lưu trữ trong hồ sơ này.
+- Go tests, bản build native, TypeScript, ESLint và 6 kiểm thử giao diện đều đạt. Kiểm thử giao diện xác nhận mở lịch sử E2EE cục bộ, đọc trang cũ và hiển thị trình xem ảnh. Lượt mở bản native mới bị chặn bởi chính sách thực thi, nên chưa xác nhận thao tác xem tệp trên native bằng dữ liệu thật.
+- G4.7 còn luồng lấy thêm lịch sử và media từ Messenger, cập nhật khi hội thoại chuyển hộp và nguồn metadata Người lạ Zalo.
+
+## G4.7 — Kiểm tra đồng bộ Người lạ Zalo, 25/11/2026
+
+- Zalo Web chính chủ hiển thị 2 hàng hội thoại khi mở **Tin nhắn từ người lạ**. Lượt mở chỉ ghi nhận cập nhật đã xem hộp và trạng thái chưa đọc. Hai hàng vẫn hiện trong 8 giây mô phỏng offline và sau khi bật mạng lại. Chưa quan sát được WebSocket mới hoặc truy vấn làm mới metadata trong lượt đo này.
+- Đã xác nhận từ mã nguồn Web rằng Sync v2 trả `respondedByMe` trong danh sách hội thoại chung. Bộ lọc đọc danh sách đã dựng cục bộ và điều chỉnh theo cấu hình. Hinbox chạy lại lịch sử cá nhân và nhóm khi socket kết nối, chưa có luồng đọc metadata tương đương.
+- Đã chạy 16 kiểm thử SDK, lịch sử và chuẩn hóa. Mô phỏng mất kết nối trên listener xác nhận lần kết nối sau đợi khóa mới, bỏ lô cũ và bắt đầu lại truy vấn lịch sử. Hộp Người lạ chưa đủ căn cứ để bật trong Hinbox.
+
+## G4.7 — Đối chiếu nguồn Người lạ Zalo, 25/11/2026
+
+- Phiên Zalo Web đăng nhập thành công. Lượt quan sát ghi nhận đồng bộ tin chung qua WebSocket và một yêu cầu cập nhật trạng thái đã xem mục. Chưa thấy truy vấn trả riêng danh sách Người lạ, cursor hoặc dấu hết trang cho hộp này.
+- Mã Web dựng danh sách từ metadata hội thoại. Luồng đồng bộ hội thoại của Web có trạng thái đã trả lời và phân trang danh sách hội thoại chung. Phân loại còn phụ thuộc quan hệ, trạng thái bên ngoài hộp và cấu hình hiển thị.
+- Đã đối chiếu schema của bản chuyển lịch sử Zalo từng nhập ở G3.5. Bản mẫu có 308 cơ sở dữ liệu cá nhân và 88 cơ sở dữ liệu nhóm với các bảng tin nhắn, dữ liệu API và dấu nhập. Chưa có bảng metadata xác nhận hộp Người lạ. Hinbox chưa bật danh sách vì chưa có nguồn xác định hội thoại thuộc hộp.
+
+## G4.7 — Bản thử Lưu trữ Messenger, 25/11/2026
+
+- Hinbox có mục **Lưu trữ Messenger** với danh sách và bản xem trước. Mở mục tương ứng trong menu Messenger Web phát truy vấn cho parent `-10`. Bộ đọc khớp parent với cả phạm vi phân trang và bản ghi hội thoại.
+- Lượt trực tiếp đọc 37 hội thoại thường. Nhóm 1 báo hết ở trang 8 và nhóm 95 báo hết ở trang 1. Messenger trả văn bản xem trước cho 22 hội thoại. Bản native hiển thị 20 mục ban đầu, mở được bản xem trước và hiện đủ 37 mục sau khi chọn **Xem thêm**. Mẫu này chưa có bản ghi E2EE trong phạm vi Lưu trữ.
+- Với **Tin nhắn từ người lạ Zalo**, mã Zalo Web cho thấy bộ lọc dựa trên metadata hội thoại, gồm quan hệ, trạng thái bên ngoài hộp và đã trả lời. SDK đang ghim chưa cung cấp đủ metadata đó qua lịch sử chung. Chưa đủ dữ liệu để phân loại danh sách trong Hinbox và kiểm chứng độ bao phủ sau offline.
+- G4.7 tiếp tục mở cho Người lạ Zalo, lịch sử và media theo hội thoại, độ bao phủ E2EE và đồng bộ sự kiện chuyển hộp.
+
+## G4.7 — Bản thử Spam Messenger, 25/11/2026
+
+- Hinbox có nút **Spam Messenger** để đọc danh sách và mở phần văn bản đi kèm. Connector nhận diện các hội thoại mang nhãn `other` thuộc parent `-2` và giữ trạng thái một phần khi thiếu bằng chứng phân loại hoặc tín hiệu hết trang.
+- Đối chiếu phiên thật cho thấy 4 hội thoại thường trên nguồn chính chủ và 4 hội thoại trong Hinbox. Hai nhóm đồng bộ 1 và 95 đều báo hết ngay trang đầu. Bản native mở được phần xem trước.
+- G4.7 còn hộp Lưu trữ Messenger và Tin nhắn từ người lạ Zalo. Lịch sử đầy đủ, nội dung E2EE, media và đồng bộ chuyển hộp còn chờ kiểm chứng. Mẫu Spam hiện tại chỉ có một trang và chưa có hội thoại E2EE.
+
+## G4.7 — Bản thử Messenger Tin nhắn chờ, 25/11/2026
+
+- Đã xác minh phân trang chỉ đọc với parent `-1` và nhãn `pending`. Sync group 1 trả ba trang có dữ liệu rồi báo hết ở lượt thứ tư. Sync group 95 báo hết ở trang đầu. Bộ đọc tổng hợp 16 mục trong mẫu, gồm một hội thoại có ánh xạ E2EE.
+- Hinbox có nút **Tin nhắn chờ Messenger** trong danh sách hội thoại. Bộ đọc chạy khi mở hoặc làm mới hộp, loại các bản ghi ngoài `pending` và chỉ báo đã đọc đến cuối khi có tín hiệu kết thúc cho cả hai nhóm đồng bộ. Giao diện cho xem phần văn bản có trong phản hồi danh sách. Việc kiểm chứng lịch sử đầy đủ, nội dung E2EE và media còn mở.
+- Bản dựng native đã mở hộp trên phiên thật, hiện đủ 16 mục và mở được phần xem trước. Bộ kiểm thử Go của sidecar, kiểm tra kiểu frontend và bản dựng Rust đều đạt.
+
+## G4.7 — Quan sát ứng dụng chính chủ, 18/11/2026
+
+- **Messenger Tin nhắn chờ.** Khi mở mục trên Facebook Web, đã thấy WebSocket gửi truy vấn có parent key, khóa hội thoại tham chiếu, thời điểm tham chiếu và cursor. Phản hồi ghép được nhãn `pending` với parent `-1`, sync group 1 báo còn trang và 95 báo đã hết. Chưa quan sát được yêu cầu trang tiếp theo có tham chiếu mới cho đúng phạm vi.
+- **Messenger Spam.** Khi bấm tab Spam bên trong Tin nhắn chờ, giao diện phát truy vấn mới với parent `-2` cho cả sync group 1 và 95. Hai phản hồi cùng parent đều báo hết trang trong mẫu này. Chưa có mẫu nhiều trang hoặc bằng chứng độ bao phủ E2EE riêng.
+- **Messenger Lưu trữ.** Đường dẫn web ứng viên trả HTTP 200 và có phản hồi đồng bộ, nhưng mẫu bắt được mang nhãn `pending`. Chưa ghép được truy vấn và phản hồi mang nhãn `archived`.
+- **Zalo Tin nhắn từ người lạ.** Đã mở được danh sách chính chủ sau khi người dùng đăng nhập. Zalo PC bật bộ lọc **Người lạ**. Khi cuộn tiếp ở cuối danh sách quan sát được, giao diện giữ nguyên và không hiện nút tải thêm. Chưa thu được truy vấn, cursor hay tín hiệu hết trang ở tầng giao thức. [Chi tiết đối chiếu](g4/CONNECTOR-CONTRACT.md#g47--hộp-thư-đặc-biệt)
+
+## G4.7 — Bắt đầu kiểm chứng hộp thư đặc biệt, 17/11/2026
+
+- G4.6 đã có bản thử. Theo thống nhất với người dùng, nghiệm thu gửi và thông báo sẽ thực hiện sau. G4.7 bắt đầu trong khi G4.6 vẫn chờ nghiệm thu.
+- Đã thêm probe chỉ đọc Messenger `--g47-mailboxes` để thống kê nhãn thư mục từ bootstrap, tách luồng thường và bản ghi ánh xạ E2EE. Lượt chạy trên phiên thật trả 14 hội thoại thường, 15 bản ghi ánh xạ E2EE và hai bản ghi phạm vi phân trang mang nhãn `inbox`. Bootstrap chưa cung cấp mẫu lưu trữ, chờ hoặc spam trong lượt này. Bộ kiểm thử Go đạt.
+- Zalo SDK đã khóa có API danh sách lưu trữ. Chưa xác định được nguồn riêng cho hộp Tin nhắn từ người lạ trong API và kiểu sự kiện đã rà. Bước tiếp theo là đối chiếu luồng đọc đúng hộp trên ứng dụng chính chủ, xác minh truy vấn và phân trang trước khi nối danh sách trong Hinbox. [Hợp đồng connector](g4/CONNECTOR-CONTRACT.md#g47--hộp-thư-đặc-biệt)
+
+Lượt kiểm chứng phân trang tiếp theo cho thấy sync group 1 và 95 đều trả phản hồi thiếu bản ghi phạm vi, rồi dừng vì khóa phân trang lặp. Bootstrap web thử cho Lưu trữ và Tin nhắn chờ chỉ trả nhãn `inbox`. Hai đường dẫn ứng viên cho Spam không tải được qua parser. Ba hộp Messenger vẫn chưa có nguồn đọc và dấu hết trang được xác nhận. Với Zalo, phân trang lịch sử qua `lastId` áp dụng chung theo loại chat, chưa có selector người lạ.
+
+## G4.6 — Hoàn thiện dữ liệu mention trong bản nháp và outbox, 17/11/2026
+
+- Bộ chọn `@` đã hoàn thành. Khi mở lại bản nháp nhóm, Hinbox đọc nội dung và metadata mention từ cùng một bản ghi SQLite và kiểm tra lại vùng UTF-16 trước khi khôi phục.
+- Outbox kiểm tra lại từng UID theo danh sách thành viên đã đồng bộ ngay trước khi chuyển tin cho connector. Nếu thành viên đã rời nhóm, dữ liệu mention sai hoặc kiểu mention không còn được hỗ trợ, tin chuyển sang thất bại. Hàng đợi tiếp tục xử lý các tin hợp lệ. Tin có kết quả gửi chưa rõ tiếp tục dùng quy tắc đối soát hiện có.
+- `pnpm check` đạt với 132 kiểm thử UI và 28 kiểm thử G4. Rust đạt 92 kiểm thử. Bản thử native kết nối cả hai nền tảng và đọc được cấu trúc bản nháp mention trong hai nhóm đã chỉ định. Lượt này không gửi tin thật.
+- G4.6 còn chờ nghiệm thu gửi từ Hinbox và quan sát thông báo bên nhận. Ca thử ưu tiên là một tin tiếng Việt có emoji trước hai mention, sau đó thử **Mọi người** trên Zalo và Messenger thường với các vai trò nhóm có thể kiểm tra. E2EE cần nhóm thử riêng cho mention cá nhân. [Hợp đồng connector](g4/CONNECTOR-CONTRACT.md#mention-g46--đối-chiếu-nguồn-và-kiểm-thử-offline-16112026)
+
 ## G4.6 — Bản thử mention Zalo và Messenger, 16/11/2026
 
 - **Kiểm chứng connector.** SDK Zalo mã hóa mention cá nhân, nhiều người và toàn nhóm qua `mentions`, với UID `-1` cho toàn nhóm. Messenger thường dùng `MentionData` và vùng UTF-16. Helper tạo vị trí của upstream dùng byte Go, nên Hinbox tính vùng UTF-16 riêng. Với E2EE, đã đối chiếu danh sách JID và lệnh `EVERYONE` trong protobuf. Các fixture dùng tiếng Việt và emoji. [Hợp đồng connector](g4/CONNECTOR-CONTRACT.md#mention-g46--đối-chiếu-nguồn-và-kiểm-thử-offline-16112026)

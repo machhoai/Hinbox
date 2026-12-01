@@ -1,5 +1,6 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { ConnectionPanel } from "./components/ConnectionPanel";
+import { MessengerMailbox } from "./components/MessengerMailbox";
 import { MessengerPanel } from "./components/MessengerPanel";
 import { UpcomingPlatforms } from "./components/UpcomingPlatforms";
 import { NotificationSettings } from "./components/NotificationSettings";
@@ -10,7 +11,7 @@ import type { Connection } from "./contracts";
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { watchDatabase } from "./database-updates";
 import { retainData, retainSnapshot } from "./poll-data";
-import { MessageCircle, Search, X, Options, ChatBubbles, Users } from "./icons";
+import { AlertCircle, MessageCircle, Search, X, Options, ChatBubbles, Users } from "./icons";
 import { PlatformFilters } from "./components/PlatformFilters";
 import { WindowTitleBar } from "./components/WindowTitleBar";
 import { ThemeSwitcher, ConversationRow } from "./components/DesignSystem";
@@ -19,6 +20,7 @@ import { ConversationInfo } from "./components/ConversationInfo";
 import { ContactsPane } from "./components/ContactsPane";
 import type { OpenContact } from "./contacts-api";
 import { useThemePreference, setThemePreference } from "./theme";
+import { useMessengerTheme } from "./messenger-theme";
 import { useUI } from "./store";
 import { api, errorText } from "./api";
 import type { Conversation } from "./contracts";
@@ -28,6 +30,8 @@ export default function App() {
     const [showContacts, setShowContacts] = useState(false);
     const [openedContact, setOpenedContact] = useState<OpenContact | null>(null);
     const inboxLoadLock = useRef(false);
+    const inboxOptions = useRef<HTMLDivElement>(null);
+    const inboxOptionsButton = useRef<HTMLButtonElement>(null);
     const searchPageRequest = useRef("");
     const [inboxPages, setInboxPages] = useState(1);
     const [loadingInbox, setLoadingInbox] = useState(false);
@@ -41,7 +45,7 @@ export default function App() {
     const [snapshot, setSnapshot] = useState<Snapshot | null>(null),
         [error, setError] = useState(""),
         [showSystem, setShowSystem] = useState(false),
-        [infoOpen, setInfoOpen] = useState(() => window.innerWidth >= 1180);
+        [infoOpen, setInfoOpen] = useState(false);
     const { selected, select, filter, setFilter, query, setQuery } = useUI();
     const [pinned, setPinned] = useState<string[]>(() => {
         try {
@@ -213,13 +217,23 @@ export default function App() {
         (openedContact?.conversation.id === selected
             ? openedContact.conversation
             : list[0]);
+    const messengerTheme = useMessengerTheme(
+        current?.platform === "messenger" && !current.fixture
+            ? current.id
+            : null,
+    );
+    const conversationTheme = !showSystem && !showContacts ? messengerTheme?.style : undefined;
     useEffect(() => {
         if (current && selected === null) select(current.id);
     }, [current, selected, select]);
     return (
         <main className="flex h-dvh min-h-[640px] flex-col overflow-hidden bg-[var(--surface)] text-[var(--ink)]">
             <WindowTitleBar onError={onError} />
-            <div className="relative flex min-h-0 flex-1 gap-2 bg-[var(--glass-rail)] pb-1 pr-1">
+            <div
+                style={conversationTheme}
+                data-conversation-palette={conversationTheme?.["--messenger-tint-light"] ? "" : undefined}
+                className="conversation-workspace relative flex min-h-0 flex-1 gap-2 bg-[var(--glass-rail)] pb-1 pr-1"
+            >
                 <nav
                     aria-label="Điều hướng chính"
                     className="flex w-[84px] shrink-0 flex-col items-center bg-[var(--glass-rail)] px-2 pr-0 text-white/70"
@@ -266,10 +280,13 @@ export default function App() {
                         <ThemeSwitcher value={theme} onChange={setThemePreference} />
                     </div>
                 </nav>
-                <div className="flex min-w-0 flex-1 overflow-hidden rounded-xl bg-[var(--surface)]">
+                <div
+                    data-conversation-background={conversationTheme?.["--messenger-background-light"] ? "" : undefined}
+                    className="conversation-frame flex min-w-0 flex-1 overflow-hidden rounded-xl bg-[var(--surface)]"
+                >
                     <section
                         aria-label="Danh sách hội thoại"
-                        className="flex w-[320px] shrink-0 flex-col bg-[var(--surface)] p-3 max-[1250px]:w-[280px] max-[1100px]:w-[250px]"
+                        className="conversation-sidebar flex min-h-0 w-[320px] shrink-0 flex-col bg-[var(--surface)] p-3 max-[1250px]:w-[280px] max-[1100px]:w-[250px]"
                     >
                         <div className="sr-only">
                             <h2 className="text-base font-bold tracking-[-0.5px]">
@@ -281,7 +298,7 @@ export default function App() {
                                     : "Chưa kết nối"}
                             </span>
                         </div>
-                        <label className="mb-1 flex items-center gap-2 rounded-xl bg-[var(--selected)] px-3 py-3">
+                        <label className="mb-1 flex shrink-0 items-center gap-2 rounded-xl bg-[var(--selected)] px-3 py-3">
                             <Search size={17} className="text-[var(--ink-muted)]" />
                             <input
                                 aria-label="Tìm hội thoại"
@@ -291,25 +308,71 @@ export default function App() {
                                 className="w-full min-w-0 bg-transparent text-[11px] outline-none placeholder:text-[var(--ink-muted)]"
                             />
                         </label>
-                        <PlatformFilters
-                            value={filter}
-                            onChange={(value) => {
-                                setFilter(value);
-                                setShowSystem(false);
-                                setShowContacts(false);
+                        <div className="mb-1 flex shrink-0 items-center gap-1.5 py-1.5">
+                            <PlatformFilters
+                                value={filter}
+                                onChange={(value) => {
+                                    setFilter(value);
+                                    setShowSystem(false);
+                                    setShowContacts(false);
+                                }}
+                            />
+                            <button
+                                ref={inboxOptionsButton}
+                                type="button"
+                                popoverTarget="inbox-options"
+                                aria-label={unreadOnly ? "Tùy chọn hộp thư, đang lọc chưa đọc" : "Tùy chọn hộp thư"}
+                                title="Tùy chọn hộp thư"
+                                className={`inbox-options-trigger relative grid size-11 shrink-0 place-items-center rounded-[10px] outline-offset-[-2px] ring-1 ring-inset hover:bg-[var(--brand-soft)] ${unreadOnly ? "bg-[var(--selected)] text-[var(--brand)] ring-[var(--brand)]" : "bg-[var(--surface-raised)] text-[var(--ink-muted)] ring-[var(--divider)]"}`}
+                            >
+                                <Options size={18} aria-hidden="true" />
+                                {unreadOnly && <span aria-hidden="true" className="absolute top-2 right-2 size-1.5 rounded-full bg-current" />}
+                            </button>
+                        </div>
+                        <div
+                            ref={inboxOptions}
+                            id="inbox-options"
+                            popover="auto"
+                            role="group"
+                            aria-label="Tùy chọn hộp thư"
+                            className="inbox-options rounded-xl border border-[var(--divider)] bg-[var(--surface-raised)] p-1.5 text-[var(--ink)] shadow-xl"
+                            onToggle={(event) => {
+                                if (event.newState === "open") {
+                                    event.currentTarget.querySelector("button")?.focus();
+                                }
                             }}
-                        />
-                        <button
-                            type="button"
-                            aria-pressed={unreadOnly}
-                            onClick={() => setUnreadOnly(!unreadOnly)}
-                            className="mb-2 rounded-xl bg-[var(--selected)] px-3 py-2 text-left text-sm text-[var(--ink)]"
                         >
-                            {unreadOnly ? "Đang lọc: chưa đọc" : "Chỉ hiện chưa đọc"}
-                        </button>
+                            <button
+                                type="button"
+                                aria-label="Chỉ hiện chưa đọc"
+                                aria-pressed={unreadOnly}
+                                onClick={() => {
+                                    setUnreadOnly(!unreadOnly);
+                                    inboxOptions.current?.hidePopover();
+                                }}
+                                className="inbox-shortcut"
+                            >
+                                <MessageCircle size={16} aria-hidden="true" />
+                                <span>Chưa đọc</span>
+                            </button>
+                            {isTauri() && (["pending", "spam", "archived"] as const).map((folder) => (
+                                <MessengerMailbox
+                                    key={`${folder}:${messenger?.phase}`}
+                                    folder={folder}
+                                    connected={messenger?.phase === "connected"}
+                                    onOpen={() => {
+                                        inboxOptions.current?.hidePopover();
+                                        inboxOptionsButton.current?.focus();
+                                    }}
+                                />
+                            ))}
+                        </div>
                         <div
                             data-inbox-scroll
-                            className="min-h-0 flex-1 space-y-1 overflow-y-auto"
+                            tabIndex={0}
+                            role="group"
+                            aria-label="Hội thoại"
+                            className="inbox-scroll min-h-0 min-w-0 flex-1 space-y-1 overflow-x-hidden overflow-y-auto overscroll-y-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--brand)]"
                             onScroll={(event) => {
                                 const node = event.currentTarget;
                                 if (
@@ -353,50 +416,6 @@ export default function App() {
                         </div>
                     </section>
                     <div className="relative flex min-w-0 flex-1 flex-col">
-                        {error ? (
-                            <div
-                                role="alert"
-                                className="flex items-center gap-2 bg-[var(--danger-surface)] px-4 py-2 text-xs text-[var(--danger)]"
-                            >
-                                <span className="flex-1">{error}</span>
-                                <button
-                                    aria-label="Đóng thông báo lỗi"
-                                    onClick={() => setError("")}
-                                >
-                                    <X size={15} />
-                                </button>
-                            </div>
-                        ) : null}
-                        {!showSystem &&
-                            isTauri() &&
-                            [connection, messenger].some(
-                                (account) => account?.phase === "auth_required",
-                            ) ? (
-                            <div
-                                role="status"
-                                className="flex items-center gap-3 bg-[var(--surface)] px-4 py-1 text-sm"
-                            >
-                                <span className="flex-1 text-[var(--ink-muted)]">
-                                    Đăng nhập{" "}
-                                    {[
-                                        connection?.phase === "auth_required" ? "Zalo" : null,
-                                        messenger?.phase === "auth_required" ? "Messenger" : null,
-                                    ]
-                                        .filter(Boolean)
-                                        .join(" và ")}{" "}
-                                    để nhận tin nhắn.
-                                </span>
-                                <button
-                                    className="min-h-11 rounded-xl px-4 font-semibold text-[var(--brand)] hover:bg-[var(--surface-hover)]"
-                                    onClick={() => {
-                                        setShowSystem(true);
-                                        setShowContacts(false);
-                                    }}
-                                >
-                                    Đăng nhập
-                                </button>
-                            </div>
-                        ) : null}
                         {showContacts ? (
                             <ContactsPane
                                 connected={connection?.phase === "connected"}
@@ -461,6 +480,8 @@ export default function App() {
                             <ConversationPane
                                 key={current.id}
                                 conversation={current}
+                                quickEmoji={messengerTheme?.quickEmoji}
+                                quickEmojiImage={messengerTheme?.quickImage}
                                 canSend={
                                     !current.fixture &&
                                     (openedContact?.conversation.id !== current.id ||
@@ -519,6 +540,24 @@ export default function App() {
                                 </button>
                             </section>
                         )}
+                        {error ? (
+                            <div
+                                className={`absolute right-4 left-4 z-30 ml-auto flex max-h-[40%] max-w-sm items-start gap-2 overflow-y-auto rounded-xl border border-[var(--divider)] bg-[var(--surface-raised)] p-2 text-[var(--ink)] shadow-xl ${current && !showSystem && !showContacts ? "bottom-24" : "bottom-4"}`}
+                            >
+                                <AlertCircle size={18} aria-hidden="true" className="mt-3 ml-2 text-[var(--danger)]" />
+                                <p role="alert" className="min-w-0 flex-1 py-2.5 text-sm leading-5 wrap-anywhere">
+                                    {error}
+                                </p>
+                                <button
+                                    type="button"
+                                    aria-label="Đóng thông báo lỗi"
+                                    onClick={() => setError("")}
+                                    className="grid size-11 shrink-0 place-items-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--surface-hover)] focus-visible:-outline-offset-2"
+                                >
+                                    <X size={16} aria-hidden="true" />
+                                </button>
+                            </div>
+                        ) : null}
                     </div>
                 </div>
                 {current && !showSystem && !showContacts && infoOpen ? (

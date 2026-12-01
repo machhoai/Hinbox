@@ -50,6 +50,58 @@ const mapping = {
   "share.file": "file",
   "chat.sticker": "sticker",
 };
+
+function webLink(value) {
+  if (typeof value !== "string" || value.length > 2048 || /[\r\n\t]/.test(value))
+    return null;
+  try {
+    const url = new URL(value);
+    return ["http:", "https:"].includes(url.protocol) &&
+      !url.username && !url.password ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+function callRecord(action, content, parameters) {
+  const type = Number(parameters.calltype) === 1 ? "video" : "thoại";
+  if (action === "recommened.misscall") {
+    // Zalo uses the same action for missed, declined and cancelled calls.
+    const reason = Number(parameters.reason);
+    if (reason === 3) return `Cuộc gọi ${type} bị từ chối`;
+    if (reason === 4 || reason === 5) return `Cuộc gọi ${type} đã hủy`;
+    if (reason === 1) return `Cuộc gọi ${type} · Máy bận`;
+    return `Cuộc gọi ${type} nhỡ`;
+  }
+  const seconds = Number(parameters.duration ?? content.duration);
+  if (Number.isSafeInteger(seconds) && seconds > 0) {
+    const tail = String(seconds % 60).padStart(2, "0");
+    const minutes = Math.floor(seconds / 60);
+    const clock = minutes < 60 ? `${minutes}:${tail}` :
+      `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}:${tail}`;
+    return `Gọi ${type} ${clock}`;
+  }
+  if (action === "recommened.receivecall") return `Cuộc gọi ${type} đến`;
+  if (action === "recommened.calling") return `Cuộc gọi ${type} đi`;
+  return `Cuộc gọi ${type}`;
+}
+
+function noticeText(content, parameters, names, ownId) {
+  const template = parameters.msg?.vi ?? parameters.msg?.en;
+  if (typeof template === "string" && template.trim()) {
+    const text = template.replace(/%(\d+)\$s/g, (placeholder, position) => {
+      const item = parameters.highLightsV2?.[Number(position) - 1];
+      if (item?.type !== 0) return placeholder;
+      if (ownId && String(item.uid) === String(ownId)) return "Bạn";
+      const name = (!item.ignoreNickname && names?.get(`user:${item.uid}`)) || item.dpn;
+      return typeof name === "string" && name.trim() ? name : placeholder;
+    });
+    if (!/%\d+\$s/.test(text)) return text;
+  }
+  return typeof content.title === "string" && !/%\d+\$s/.test(content.title)
+    ? content.title : "";
+}
+
 export function richZaloMessage(
   message,
   names,
@@ -60,10 +112,11 @@ export function richZaloMessage(
   if (!base) return null;
   const d = message.data;
   const content = d.content;
-  let parameters = {};
+  let parameters =
+    content?.params && typeof content.params === "object" ? content.params : {};
   if (typeof content?.params === "string" && content.params.length < 16384) {
     try {
-      parameters = JSON.parse(content.params);
+      parameters = JSON.parse(content.params) ?? {};
     } catch {
       /* Optional metadata. */
     }
@@ -104,6 +157,51 @@ export function richZaloMessage(
   }
   if (Buffer.byteLength(JSON.stringify(context)) > 60000) context.quote = null;
   const attachments = [];
+  const action = content?.action;
+  if (d.msgType === "chat.recommended" && [
+    "recommened.misscall", "recommened.calling", "recommened.receivecall", "recommened.calltime",
+  ].includes(action)) {
+    base.contentType = "call";
+    base.body = callRecord(action, content, parameters);
+  }
+  if (action === "msginfo.actionlist" && typeof content === "object") {
+    const notice = noticeText(content, parameters, names, ownId);
+    if (notice.trim()) {
+      base.contentType = "system";
+      base.body = Array.from(notice.trim()).slice(0, 8000).join("");
+    }
+  }
+  if (d.msgType === "chat.link" || (d.msgType === "chat.recommended" && action === "recommened.link")) {
+    const url = webLink(content?.href ?? content);
+    if (url) {
+      const preview = {
+        url,
+        title: typeof parameters.mediaTitle === "string" && parameters.mediaTitle.trim()
+          ? parameters.mediaTitle.slice(0, 256) : typeof content?.title === "string" && !webLink(content.title)
+            ? content.title.slice(0, 256) : "",
+        description: typeof content?.description === "string" ? content.description.slice(0, 1024) : "",
+      };
+      if (typeof content?.thumb === "string" && content.thumb.length <= 4096) {
+        try {
+          const thumbnail = mediaURL(content.thumb, "zalo");
+          preview.thumbnailKey = "link-preview:0";
+          attachments.push({
+            sourceKey: preview.thumbnailKey,
+            name: "Ảnh xem trước",
+            kind: "image",
+            mime: null,
+            size: null,
+            descriptor: { type: "url", url: thumbnail },
+          });
+        } catch {
+          // A text preview still works if the platform did not supply a CDN thumbnail.
+        }
+      }
+      context.linkPreviews = [preview];
+      base.contentType = "text";
+      if (typeof content !== "string") base.body = url;
+    }
+  }
   const kind = mapping[d.msgType];
   if (kind && content && typeof content === "object") {
     let url = content.href;

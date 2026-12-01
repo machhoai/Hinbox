@@ -56,6 +56,12 @@ pub(crate) fn valid(body: &str, mentions: &[Mention]) -> bool {
         })
 }
 
+#[derive(Default, Serialize)]
+pub struct MentionDraft {
+    pub body: String,
+    pub mentions: Vec<Mention>,
+}
+
 impl Database {
     pub(crate) fn save_draft_mentions(
         &mut self,
@@ -81,20 +87,21 @@ impl Database {
         Ok(())
     }
 
-    pub(crate) fn draft_mentions(&self, id: &str) -> Result<Vec<Mention>, CoreError> {
+    pub(crate) fn mention_draft(&self, id: &str) -> Result<MentionDraft, CoreError> {
         if id.len() > 128 {
             return Err(CoreError::Invalid);
         }
-        let data: Option<String> = self
-            .connection
-            .query_row(
-                "SELECT data FROM draft_mentions WHERE conversation_id=?1",
-                [id],
-                |r| r.get(0),
-            )
-            .optional()?;
-        Ok(data
-            .and_then(|data| serde_json::from_str(&data).ok())
-            .unwrap_or_default())
+        let row: Option<(String, Option<String>)> = self.connection.query_row(
+            "SELECT d.body,m.data FROM drafts d LEFT JOIN draft_mentions m USING(conversation_id) WHERE d.conversation_id=?1",
+            [id], |r| Ok((r.get(0)?, r.get(1)?)),
+        ).optional()?;
+        let Some((body, data)) = row else {
+            return Ok(MentionDraft::default());
+        };
+        let mentions = data
+            .and_then(|data| serde_json::from_str::<Vec<Mention>>(&data).ok())
+            .filter(|mentions| valid(&body, mentions))
+            .unwrap_or_default();
+        Ok(MentionDraft { body, mentions })
     }
 }

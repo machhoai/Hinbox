@@ -213,7 +213,10 @@ export function ConversationRow({
         </div>
     );
 }
-function MentionText({ message }: { message: Message }) {
+function MentionText({ message, renderText }: {
+    message: Message;
+    renderText: (text: string) => ReactNode;
+}) {
     let previous = 0;
     const fragments = message.mentions?.map(({ pos, len, uid }) => {
         const plain = message.body.slice(previous, pos);
@@ -224,14 +227,14 @@ function MentionText({ message }: { message: Message }) {
             : label;
         return (
             <Fragment key={pos}>
-                <EmojiText text={plain} />
+                {renderText(plain)}
                 <strong className="rounded bg-black/10 px-0.5 font-bold" title={uid === "-1" ? "Nhắc đến mọi người" : message.mentionNames?.[uid] ?? "Nhắc đến thành viên"}>
                     <EmojiText text={displayLabel} />
                 </strong>
             </Fragment>
         );
     });
-    return <>{fragments}<EmojiText text={message.body.slice(previous)} /></>;
+    return <>{fragments}{renderText(message.body.slice(previous))}</>;
 }
 
 export function MessageBubble({
@@ -241,6 +244,7 @@ export function MessageBubble({
     status,
     group = false,
     position = "single",
+    onOpenLink,
 }: {
     message: Message;
     children?: ReactNode;
@@ -248,14 +252,59 @@ export function MessageBubble({
     status?: string;
     group?: boolean;
     position?: BubblePosition;
+    onOpenLink?: (index: number) => void;
 }) {
     const body = children ? messageBody(message) : message.body;
     const standaloneMedia = !!children && isStandaloneMedia(message);
+    const previews = message.rich?.linkPreviews;
+    const linkPattern = /(https?:\/\/[^\s<>"']+)/gi;
+    function matchLink(part: string) {
+        const exact = previews?.findIndex((preview) => preview.url === part) ?? -1;
+        if (exact >= 0) return { url: part, index: exact };
+        const url = part.replace(/[),.!?;]+$/u, "");
+        const normalized = URL.canParse(url) ? new URL(url).href : url;
+        return {
+            url,
+            index: previews?.findIndex((preview) => preview.url === url || preview.url === normalized) ?? -1,
+        };
+    }
+    function renderLink(url: string, index: number) {
+        if (!/^https?:\/\//i.test(url)) return url;
+        return (
+            <a
+                href={url}
+                className="underline decoration-current/60 underline-offset-2 hover:decoration-current focus-visible:outline-2 focus-visible:outline-current"
+                onClick={(event) => {
+                    event.preventDefault();
+                    onOpenLink?.(index);
+                }}
+            >
+                {url}
+            </a>
+        );
+    }
+    function renderText(text: string) {
+        if (!onOpenLink || !previews?.length) return <EmojiText text={text} />;
+        return text.split(linkPattern).map((part, index) => {
+            if (index % 2 === 0) return <EmojiText key={index} text={part} />;
+            const match = matchLink(part);
+            if (match.index < 0) return part;
+            return (
+                <Fragment key={index}>
+                    {renderLink(match.url, match.index)}
+                    {part.slice(match.url.length)}
+                </Fragment>
+            );
+        });
+    }
+    const inlineLinks = onOpenLink && previews?.length
+        ? new Set([...body.matchAll(linkPattern)].map(([part]) => matchLink(part).index))
+        : null;
     return (
         <article
             data-bubble-position={position}
             title={new Date(message.sourceTime).toLocaleString("vi-VN")}
-            className={`relative w-fit max-w-3/5 rounded-[18px] ${standaloneMedia ? "text-[var(--ink)]" : "px-4 py-2"} ${message.selfSent ? `ml-auto max-w-[min(100%,450px)] ${standaloneMedia ? "" : "bg-[var(--message-self)] text-white"}` : `max-w-[min(100%,430px)] ${standaloneMedia ? "" : "bg-[var(--brand-soft)] text-[var(--ink)]"}`} ${message.selfSent ? (position === "first" ? "rounded-br-[5px]" : position === "middle" ? "rounded-tr-[5px] rounded-br-[5px]" : position === "last" ? "rounded-tr-[5px]" : "") : position === "first" ? "rounded-bl-[5px]" : position === "middle" ? "rounded-tl-[5px] rounded-bl-[5px]" : position === "last" ? "rounded-tl-[5px]" : ""}`}
+            className={`relative w-fit max-w-3/5 rounded-[18px] ${standaloneMedia ? "text-[var(--ink)]" : "px-4 py-2"} ${message.selfSent ? `ml-auto max-w-[min(100%,450px)] ${standaloneMedia ? "" : "outgoing-message"}` : `max-w-[min(100%,430px)] ${standaloneMedia ? "" : "incoming-message"}`} ${message.selfSent ? (position === "first" ? "rounded-br-[5px]" : position === "middle" ? "rounded-tr-[5px] rounded-br-[5px]" : position === "last" ? "rounded-tr-[5px]" : "") : position === "first" ? "rounded-bl-[5px]" : position === "middle" ? "rounded-tl-[5px] rounded-bl-[5px]" : position === "last" ? "rounded-tl-[5px]" : ""}`}
         >
             {sender ? (
                 <p className="text-[13px] w-fit truncate font-bold text-[var(--ink)] mb-1.5">
@@ -264,36 +313,39 @@ export function MessageBubble({
             ) : null}
             {body || message.rich?.recalled ? (
                 <p
-                    className={`whitespace-pre-wrap break-words text-[14px] leading-[1.5] ${message.rich?.recalled && children ? "sr-only" : ""}`}
+                    className={`whitespace-pre-wrap wrap-anywhere text-[14px] leading-[1.5] ${message.rich?.recalled && children ? "sr-only" : ""}`}
                 >
                     {body === message.body && !message.rich?.recalled && !message.rich?.edited && message.mentions?.length ? (
-                        <MentionText message={message} />
-                    ) : <EmojiText text={message.rich?.recalled ? "Tin nhắn đã được thu hồi" : body} />}
+                        <MentionText message={message} renderText={renderText} />
+                    ) : message.rich?.recalled ? "Tin nhắn đã được thu hồi" : renderText(body)}
                 </p>
             ) : null}
+            {inlineLinks && !message.rich?.recalled && previews?.map((preview, index) =>
+                inlineLinks.has(index) ? null : (
+                    <p key={preview.url} className="wrap-anywhere text-[14px] leading-[1.5]">
+                        {renderLink(preview.url, index)}
+                    </p>
+                ),
+            )}
             {children}
-            <footer
-                className={
-                    position !== "single" && !message.selfSent && !message.fixture
-                        ? "sr-only"
-                        : "mt-1.5 flex items-center justify-end gap-3"
-                }
-            >
-                {message.selfSent && !message.fixture ? (
-                    <MessageStatus
-                        group={group}
-                        state={status ?? message.deliveryState ?? "sent"}
-                    />
-                ) : null}
-                <time
-                    className={`text-[10px] ${message.selfSent && !standaloneMedia ? "text-white" : "text-[var(--ink-subtle)]"}`}
-                >
-                    {new Date(message.sourceTime).toLocaleTimeString("vi-VN", {
-                        hour: "2-digit",
-                        minute: "2-digit",
-                    })}
-                </time>
-            </footer>
+            {position === "single" || position === "last" ? (
+                <footer className="mt-1 flex items-center justify-end gap-1.5">
+                    {message.selfSent && !message.fixture ? (
+                        <MessageStatus
+                            group={group}
+                            state={status ?? message.deliveryState ?? "sent"}
+                        />
+                    ) : null}
+                    <time
+                        className={`text-[10px] ${standaloneMedia ? "text-[var(--ink-subtle)]" : message.selfSent ? "" : "text-[var(--conversation-incoming-text,var(--ink-subtle))]"}`}
+                    >
+                        {new Date(message.sourceTime).toLocaleTimeString("vi-VN", {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                        })}
+                    </time>
+                </footer>
+            ) : null}
         </article>
     );
 }

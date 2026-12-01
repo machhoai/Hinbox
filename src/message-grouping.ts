@@ -22,8 +22,8 @@ export function joinsMessages(
   if (
     previous.rich?.recalled ||
     current.rich?.recalled ||
-    ["system", "unsupported"].includes(previous.contentType) ||
-    ["system", "unsupported"].includes(current.contentType)
+    ["system", "call", "unsupported"].includes(previous.contentType) ||
+    ["system", "call", "unsupported"].includes(current.contentType)
   )
     return false;
   if (current.selfSent) return true;

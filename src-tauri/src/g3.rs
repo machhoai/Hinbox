@@ -82,6 +82,49 @@ pub fn g3_set_retention(
     Ok(())
 }
 #[tauri::command]
+pub async fn g3_open_message_link(
+    version: u8,
+    message_id: String,
+    index: usize,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), AppError> {
+    check_version(version)?;
+    let url = state
+        .db
+        .lock()
+        .map_err(|_| CoreError::Storage)?
+        .message_link(&message_id, index)?;
+    #[cfg(windows)]
+    {
+        use windows::{
+            Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL},
+            core::{HSTRING, PCWSTR, w},
+        };
+        let url = HSTRING::from(url.as_str());
+        // The URL was loaded from this message and validated as HTTP(S).
+        let result = unsafe {
+            ShellExecuteW(
+                None,
+                w!("open"),
+                &url,
+                PCWSTR::null(),
+                PCWSTR::null(),
+                SW_SHOWNORMAL,
+            )
+        };
+        if result.0 as isize <= 32 {
+            return Err(CoreError::Storage.into());
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = url;
+        Err(CoreError::Invalid.into())
+    }
+}
+
+#[tauri::command]
 pub async fn g3_reveal(
     version: u8,
     attachment_id: String,

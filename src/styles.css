@@ -84,3 +84,145 @@
     }
   }
 }
+.inbox-options-trigger {
+  anchor-name: --inbox-options-trigger;
+}
+
+.inbox-options {
+  position-anchor: --inbox-options-trigger;
+  inset: auto;
+  top: calc(anchor(bottom) + 6px);
+  right: anchor(right);
+  margin: 0;
+  width: 12rem;
+}
+
+.inbox-shortcut {
+  @apply flex min-h-11 w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] leading-tight font-semibold text-[var(--ink)] hover:bg-[var(--brand-soft)] focus-visible:-outline-offset-2;
+}
+
+.inbox-shortcut span {
+  @apply min-w-0 wrap-anywhere;
+}
+
+.inbox-shortcut[aria-pressed="true"] {
+  @apply bg-[var(--selected)] text-[var(--brand)] ring-[var(--brand)];
+}
+
+.inbox-scroll {
+  scrollbar-width: none;
+}
+
+.inbox-scroll::-webkit-scrollbar {
+  display: none;
+}
+
+.inbox-scroll button:focus-visible {
+  outline-offset: -2px;
+}
+
+.conversation-workspace {
+  --conversation-background: var(--messenger-background-light);
+  --conversation-tint: var(--messenger-tint-light);
+  --conversation-bubble: var(--messenger-bubble-light);
+  --conversation-bubble-text: var(
+    --messenger-outgoing-text-light,
+    var(--conversation-default-bubble-text, white)
+  );
+  --conversation-incoming-text: var(--messenger-incoming-text-light);
+  --conversation-incoming-bubble: var(--messenger-incoming-bubble-light);
+  --conversation-composer: var(
+    --messenger-composer-light,
+    var(--conversation-composer-fallback)
+  );
+  --conversation-composer-input: var(--messenger-composer-input-light);
+  --conversation-action: color-mix(
+    in srgb,
+    var(--conversation-tint),
+    var(--ink) 55%
+  );
+}
+
+[data-theme="dark"] .conversation-workspace {
+  --conversation-background: var(--messenger-background-dark);
+  --conversation-tint: var(--messenger-tint-dark);
+  --conversation-bubble: var(--messenger-bubble-dark);
+  --conversation-bubble-text: var(
+    --messenger-outgoing-text-dark,
+    var(--conversation-default-bubble-text, white)
+  );
+  --conversation-incoming-text: var(--messenger-incoming-text-dark);
+  --conversation-incoming-bubble: var(--messenger-incoming-bubble-dark);
+  --conversation-composer: var(
+    --messenger-composer-dark,
+    var(--conversation-composer-fallback)
+  );
+  --conversation-composer-input: var(--messenger-composer-input-dark);
+}
+
+.conversation-workspace[data-conversation-palette]
+  :is(.conversation-sidebar, .conversation-pane) {
+  --surface: color-mix(
+    in srgb,
+    var(--conversation-tint) 8%,
+    var(--conversation-base)
+  );
+  --surface-raised: color-mix(
+    in srgb,
+    var(--conversation-tint) 12%,
+    var(--conversation-raised)
+  );
+  --brand-soft: color-mix(
+    in srgb,
+    var(--conversation-tint) 13%,
+    var(--conversation-base)
+  );
+  --selected: color-mix(
+    in srgb,
+    var(--conversation-tint) 22%,
+    var(--conversation-base)
+  );
+  --brand: var(--conversation-action);
+}
+
+.conversation-workspace[data-conversation-palette] {
+  --conversation-default-bubble-text: #000;
+  --conversation-base: var(--surface);
+  --conversation-raised: var(--surface-raised);
+  --conversation-composer-fallback: color-mix(
+    in srgb,
+    var(--conversation-tint) 18%,
+    var(--conversation-base)
+  );
+}
+
+[data-theme="dark"] .conversation-workspace[data-conversation-palette] {
+  --conversation-default-bubble-text: #fff;
+}
+
+.conversation-workspace[data-conversation-palette]
+  .conversation-send[data-compose-content] {
+  background: var(--conversation-bubble);
+  color: var(--conversation-bubble-text);
+}
+
+.outgoing-message {
+  background-color: var(--conversation-bubble, var(--message-self));
+  color: var(--conversation-bubble-text, white);
+}
+
+.incoming-message {
+  background-color: var(--conversation-incoming-bubble, var(--brand-soft));
+  color: var(--conversation-incoming-text, var(--ink));
+}
+
+.conversation-frame[data-conversation-background] {
+  background-image: var(--conversation-background);
+  background-position: center;
+  background-size: cover;
+}
+
+.conversation-frame[data-conversation-background]
+  :is(.conversation-sidebar, .conversation-pane) {
+  background-color: transparent;
+}

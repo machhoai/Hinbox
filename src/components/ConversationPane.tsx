@@ -10,6 +10,7 @@ import {
     Send,
     Sticker,
     Ticket,
+    ThumbsUp,
     X,
 } from "../icons";
 import { MessageBubble, Avatar } from "./DesignSystem";
@@ -32,23 +33,33 @@ import {
     type Capabilities,
     type RichOperation,
 } from "../rich-api";
+import { useVisibleMedia } from "../visible-media";
+import { MessageContextMenu } from "./MessageContextMenu";
+import { callMessageBody } from "../message-presentation";
+
 export const ConversationPane = memo(function ConversationPane({
     conversation,
     onError,
     infoOpen = false,
     onToggleInfo,
     canSend = false,
+    quickEmoji,
+    quickEmojiImage,
 }: {
     conversation: Conversation;
     onError: (message: string) => void;
     infoOpen?: boolean;
     onToggleInfo?: () => void;
     canSend?: boolean;
+    quickEmoji?: string;
+    quickEmojiImage?: string;
 }) {
+    const messengerConversation = conversation.platform === "messenger" && !conversation.fixture;
     const sendingLock = useRef(false);
     const draftValue = useRef("");
     const mentionsRef = useRef<Mention[]>([]);
     const [mentions, setMentions] = useState<Mention[]>([]);
+    const [draft, setDraft] = useState("");
     const mentionGroup = conversation.kind === "group" && !conversation.fixture;
     function replaceMentions(next: Mention[]) {
         mentionsRef.current = next;
@@ -95,19 +106,15 @@ export const ConversationPane = memo(function ConversationPane({
         const rows = await richApi.operations(conversation.id);
         setOperations(current => retainData(current, rows));
     }, [conversation.id]);
-    const quoteMessage = useCallback((row: Message, edit = false) => {
-        setQuote({ message: row, edit });
-        requestId.current = null;
-        if (edit) { setDraft(row.body); draftValue.current = row.body; replaceMentions([]); }
-        document.getElementById("draft")?.focus();
-    }, []);
-    async function send() {
+    const hasContent = !!(draft.trim() || files.length || selectedSticker);
+    const quickSymbol = quickEmoji ?? "👍";
+    async function send(quick = false) {
         if (
             !canSend ||
             !ready ||
             mediaBusy ||
             sendingLock.current ||
-            (!draft.trim() && !files.length && !selectedSticker)
+            (quick ? hasContent || !!quote?.edit : !hasContent)
         )
             return;
         if ((files.length || selectedSticker) && quote?.edit) {
@@ -122,7 +129,7 @@ export const ConversationPane = memo(function ConversationPane({
         follow();
         sendingLock.current = true;
         setSubmitting(true);
-        const body = draft;
+        const body = quick ? quickSymbol : draft;
         if (body.trim() && (!requestId.current || requestId.current.body !== body))
             requestId.current = { id: crypto.randomUUID(), body };
         const textRequestId = requestId.current?.id;
@@ -193,12 +200,12 @@ export const ConversationPane = memo(function ConversationPane({
                     await api.queueText(conversation.id, body, textRequestId!, selectedMentions);
                 } else await api.queueText(conversation.id, body, textRequestId!);
                 if (requestId.current?.id === textRequestId) requestId.current = null;
-                if (draftValue.current === body && mentionsRef.current === selectedMentions) {
+                if (!quick && draftValue.current === body && mentionsRef.current === selectedMentions) {
                     setDraft("");
                     draftValue.current = "";
                     replaceMentions([]);
                 }
-                await save(draftValue.current, mentionsRef.current);
+                if (!quick) await save(draftValue.current, mentionsRef.current);
             }
             await Promise.all([
                 api.outbox(conversation.id).then(setOutbox),
@@ -211,6 +218,12 @@ export const ConversationPane = memo(function ConversationPane({
             setSubmitting(false);
         }
     }
+    const quoteMessage = useCallback((row: Message, edit = false) => {
+        setQuote({ message: row, edit });
+        requestId.current = null;
+        if (edit) { setDraft(row.body); draftValue.current = row.body; replaceMentions([]); }
+        document.getElementById("draft")?.focus();
+    }, []);
     const [loadingOlder, setLoadingOlder] = useState(false);
     const [historyNotice, setHistoryNotice] = useState("");
     const olderRequest = useRef<AbortController | null>(null);
@@ -277,7 +290,6 @@ export const ConversationPane = memo(function ConversationPane({
         }
     }
     const [messages, setMessages] = useState<Message[]>([]),
-        [draft, setDraft] = useState(""),
         [ready, setReady] = useState(false),
         [searching, setSearching] = useState(false),
         [query, setQuery] = useState("");
@@ -301,11 +313,12 @@ export const ConversationPane = memo(function ConversationPane({
         let active = true;
         const request = Promise.all([
             api.messages(conversation.id),
-            api.draft(conversation.id),
-            mentionGroup ? api.draftMentions(conversation.id) : Promise.resolve([]),
+            mentionGroup
+                ? api.mentionDraft(conversation.id)
+                : api.draft(conversation.id).then((body) => ({ body, mentions: [] })),
         ]);
         request
-            .then(([rows, text, savedMentions]) => {
+            .then(([rows, { body: text, mentions: savedMentions }]) => {
                 if (active) {
                     setMessages([...rows]);
                     setDraft(text);
@@ -341,6 +354,21 @@ export const ConversationPane = memo(function ConversationPane({
         });
         return () => { active = false; stop(); };
     }, [conversation.id, conversation.fixture, ready]);
+    useEffect(() => {
+        if (!messengerConversation || !canSend) return;
+        function refreshRecentMessages() {
+            if (document.visibilityState === "visible") {
+                void api.refreshRecentMessengerMessages(conversation.id).catch(() => { });
+            }
+        }
+        refreshRecentMessages();
+        const timer = setInterval(refreshRecentMessages, 5000);
+        document.addEventListener("visibilitychange", refreshRecentMessages);
+        return () => {
+            clearInterval(timer);
+            document.removeEventListener("visibilitychange", refreshRecentMessages);
+        };
+    }, [conversation.id, messengerConversation, canSend]);
     async function save(body: string, selected: Mention[] = []) {
         try {
             if (selected.length) await api.saveDraft(conversation.id, body, selected);
@@ -358,9 +386,9 @@ export const ConversationPane = memo(function ConversationPane({
     return (
         <section
             aria-label={`Hội thoại ${conversation.title}`}
-            className="flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--surface)]"
+            className="conversation-pane flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--surface)]"
         >
-            <header className="flex shrink-0 items-center justify-between gap-3 px-4 py-1 max-[1100px]:px-4">
+            <header className="flex shrink-0 items-center justify-between gap-3 px-4 py-2 max-[1100px]:px-4">
                 <Avatar
                     name={conversation.title}
                     platform={conversation.platform}
@@ -371,11 +399,8 @@ export const ConversationPane = memo(function ConversationPane({
                     <h1 className="truncate text-[29px] leading-normal font-semibold tracking-[-1px] max-[1100px]:text-xl">
                         <EmojiText text={conversation.title} />
                     </h1>
-                    <p className="text-[13px] text-[var(--ink-muted)]">
-                        {`${conversation.kind === "group" ? "Nhóm" : "Cá nhân"}`}
-                    </p>
                 </div>
-                <div className="flex shrink-0 items-center gap-1 text-[var(--ink-muted)]">
+                <div className="flex shrink-0 items-center gap-1 text-[var(--conversation-action,var(--ink-muted))]">
                     <button
                         aria-label="Tìm kiếm trong tin nhắn"
                         aria-expanded={searching}
@@ -399,7 +424,7 @@ export const ConversationPane = memo(function ConversationPane({
                         aria-label="Thông tin hội thoại"
                         aria-expanded={infoOpen}
                         onClick={onToggleInfo}
-                        className={`rounded-full p-2 hover:bg-[var(--selected)] ${infoOpen ? "text-[var(--brand)]" : ""}`}
+                        className={`rounded-full p-2 hover:bg-[var(--selected)] ${infoOpen ? "text-[var(--conversation-action,var(--brand))]" : ""}`}
                     >
                         <MoreVertical size={21} />
                     </button>
@@ -486,20 +511,18 @@ export const ConversationPane = memo(function ConversationPane({
                                     (index === 0 && !visible.length) ? (
                                     <MessageDateSeparator time={item.createdAt ?? 0} />
                                 ) : null}
-                                <div className="mt-3 flex justify-end">
-                                    <MessageBubble
-                                        group={conversation.kind === "group"}
-                                        status={item.state}
-                                        message={{
-                                            id: item.id,
-                                            body: item.body,
-                                            sourceTime: item.createdAt ?? 0,
-                                            selfSent: true,
-                                            fixture: false,
-                                            contentType: "text",
-                                        }}
-                                    />
-                                </div>
+                                <OutboxMessage
+                                    item={item}
+                                    group={conversation.kind === "group"}
+                                    onAction={async (action) => {
+                                        try {
+                                            await api.updateOutbox(conversation.id, item.id, action);
+                                            setOutbox(await api.outbox(conversation.id));
+                                        } catch (error) {
+                                            onError(errorText(error));
+                                        }
+                                    }}
+                                />
                             </Fragment>
                         ))}
                     {!visible.length && ready ? (
@@ -512,8 +535,8 @@ export const ConversationPane = memo(function ConversationPane({
                     {null}
                 </div>
             </div>
-            <div className="shrink-0 px-6 pb-2 pt-3 max-[1100px]:px-3">
-                <div className="rounded-[18px] bg-[var(--brand-soft)] px-3 py-1">
+            <div className="flex shrink-0 items-end gap-2 px-6 pb-2 pt-3 max-[1100px]:px-3">
+                <div className="conversation-composer min-w-0 flex-1 rounded-[18px] px-3 py-1">
                     {operations
                         .filter(
                             (o) =>
@@ -574,6 +597,116 @@ export const ConversationPane = memo(function ConversationPane({
                             </button>
                         </div>
                     ) : null}
+                    <div className="min-w-0">
+                        {!conversation.fixture ? (
+                            <MediaComposer
+                                key={conversation.id}
+                                files={files}
+                                onFilesChange={setFiles}
+                                onBusyChange={setMediaBusy}
+                                disabled={
+                                    !canSend ||
+                                    !capabilities?.media ||
+                                    submitting ||
+                                    !!quote?.edit
+                                }
+                                onError={onError}
+                            >
+                                {!conversation.fixture ? (
+                                    <div className="flex items-center gap-1 text-xs text-[var(--ink)]">
+                                        <ExpressionPicker
+                                            key={conversation.id}
+                                            disabled={!ready || submitting}
+                                            gifDisabled={
+                                                !canSend ||
+                                                !capabilities?.media ||
+                                                submitting ||
+                                                mediaBusy ||
+                                                !!quote?.edit ||
+                                                files.length >= 10
+                                            }
+                                            onGifSend={async (file, signal) => {
+                                                signal.throwIfAborted();
+                                                if (files.length >= 10)
+                                                    throw Error("Chỉ có thể đính kèm tối đa 10 tệp.");
+                                                setFiles((current) =>
+                                                    [...current, file].slice(0, 10),
+                                                );
+                                            }}
+                                            gifAddToComposer
+                                            onSelect={(emoji) => {
+                                                const text = (draft + emoji).slice(0, 8000);
+                                                updateDraft(text);
+                                            }}
+                                        />
+                                        {capabilities?.sticker ? (
+                                            <details className="relative">
+                                                <summary
+                                                    aria-label="Nhãn dán đã nhận"
+                                                    title="Nhãn dán"
+                                                    className="grid size-9 cursor-pointer place-items-center rounded-xl text-[var(--conversation-action,var(--ink-muted))] hover:bg-[var(--selected)]"
+                                                >
+                                                    <Ticket size={19} />
+                                                </summary>
+                                                <div className="absolute bottom-full left-0 z-20 mb-2 flex max-h-48 w-72 flex-wrap gap-2 overflow-y-auto rounded-2xl bg-[var(--surface)] p-3 shadow-xl">
+                                                    {messages
+                                                        .filter(
+                                                            (m) =>
+                                                                m.contentType === "sticker" &&
+                                                                m.rich?.contextAvailable &&
+                                                                !m.rich.recalled,
+                                                        )
+                                                        .slice(-20)
+                                                        .map((m) => (
+                                                            <button
+                                                                key={m.id}
+                                                                disabled={!canSend || submitting}
+                                                                aria-label="Chọn nhãn dán đã nhận"
+                                                                className="grid min-h-12 min-w-12 place-items-center rounded-lg bg-[var(--surface)] p-2 disabled:opacity-40"
+                                                                onClick={(event) => {
+                                                                    setSelectedSticker(m);
+                                                                    selectedStickerRequest.current =
+                                                                        crypto.randomUUID();
+                                                                    event.currentTarget
+                                                                        .closest("details")
+                                                                        ?.removeAttribute("open");
+                                                                }}
+                                                            >
+                                                                {m.rich?.attachments[0]?.fileId ? (
+                                                                    <img
+                                                                        className="size-12 object-contain"
+                                                                        src={mediaThumbnailURL(
+                                                                            m.rich.attachments[0].fileId,
+                                                                            m.rich.attachments[0].id,
+                                                                        )}
+                                                                        alt="Nhãn dán"
+                                                                        loading="lazy"
+                                                                        decoding="async"
+                                                                    />
+                                                                ) : (
+                                                                    "Gửi nhãn dán"
+                                                                )}
+                                                            </button>
+                                                        ))}
+                                                    {!messages.some(
+                                                        (m) =>
+                                                            m.contentType === "sticker" &&
+                                                            m.rich?.contextAvailable &&
+                                                            !m.rich.recalled,
+                                                    ) ? (
+                                                        <p className="max-w-60 text-[var(--ink-muted)]">
+                                                            Chưa có nhãn dán trong phần lịch sử đã tải. Nhận
+                                                            hoặc tải lại lịch sử để chọn.
+                                                        </p>
+                                                    ) : null}
+                                                </div>
+                                            </details>
+                                        ) : null}
+                                    </div>
+                                ) : null}
+                            </MediaComposer>
+                        ) : null}
+                    </div>
                     <ComposerInput
                         value={draft}
                         disabled={!ready}
@@ -589,139 +722,162 @@ export const ConversationPane = memo(function ConversationPane({
                         onChange={updateDraft}
                         onSend={() => void send()}
                     />
-                    <div className="flex items-end gap-2">
-                        <div className="min-w-0 flex-1">
-                            {!conversation.fixture ? (
-                                <MediaComposer
-                                    key={conversation.id}
-                                    files={files}
-                                    onFilesChange={setFiles}
-                                    onBusyChange={setMediaBusy}
-                                    disabled={
-                                        !canSend ||
-                                        !capabilities?.media ||
-                                        submitting ||
-                                        !!quote?.edit
-                                    }
-                                    onError={onError}
-                                >
-                                    {!conversation.fixture ? (
-                                        <div className="flex items-center gap-1 text-xs text-[var(--ink)]">
-                                            <ExpressionPicker
-                                                key={conversation.id}
-                                                disabled={!ready || submitting}
-                                                gifDisabled={
-                                                    !canSend ||
-                                                    !capabilities?.media ||
-                                                    submitting ||
-                                                    mediaBusy ||
-                                                    !!quote?.edit ||
-                                                    files.length >= 10
-                                                }
-                                                onGifSend={async (file, signal) => {
-                                                    signal.throwIfAborted();
-                                                    if (files.length >= 10)
-                                                        throw Error("Chỉ có thể đính kèm tối đa 10 tệp.");
-                                                    setFiles((current) =>
-                                                        [...current, file].slice(0, 10),
-                                                    );
-                                                }}
-                                                gifAddToComposer
-                                                onSelect={(emoji) => {
-                                                    const text = (draft + emoji).slice(0, 8000);
-                                                    updateDraft(text);
-                                                }}
-                                            />
-                                            {capabilities?.sticker ? (
-                                                <details className="relative">
-                                                    <summary
-                                                        aria-label="Nhãn dán đã nhận"
-                                                        title="Nhãn dán"
-                                                        className="grid size-9 cursor-pointer place-items-center rounded-xl text-[var(--ink-muted)] hover:bg-[var(--selected)]"
-                                                    >
-                                                        <Ticket size={19} />
-                                                    </summary>
-                                                    <div className="absolute bottom-full left-0 z-20 mb-2 flex max-h-48 w-72 flex-wrap gap-2 overflow-y-auto rounded-2xl bg-[var(--surface)] p-3 shadow-xl">
-                                                        {messages
-                                                            .filter(
-                                                                (m) =>
-                                                                    m.contentType === "sticker" &&
-                                                                    m.rich?.contextAvailable &&
-                                                                    !m.rich.recalled,
-                                                            )
-                                                            .slice(-20)
-                                                            .map((m) => (
-                                                                <button
-                                                                    key={m.id}
-                                                                    disabled={!canSend || submitting}
-                                                                    aria-label="Chọn nhãn dán đã nhận"
-                                                                    className="grid min-h-12 min-w-12 place-items-center rounded-lg bg-[var(--surface)] p-2 disabled:opacity-40"
-                                                                    onClick={(event) => {
-                                                                        setSelectedSticker(m);
-                                                                        selectedStickerRequest.current =
-                                                                            crypto.randomUUID();
-                                                                        event.currentTarget
-                                                                            .closest("details")
-                                                                            ?.removeAttribute("open");
-                                                                    }}
-                                                                >
-                                                                    {m.rich?.attachments[0]?.fileId ? (
-                                                                        <img
-                                                                            className="size-12 object-contain"
-                                                                            src={mediaThumbnailURL(
-                                                                                m.rich.attachments[0].fileId,
-                                                                                m.rich.attachments[0].id,
-                                                                            )}
-                                                                            alt="Nhãn dán"
-                                                                            loading="lazy"
-                                                                            decoding="async"
-                                                                        />
-                                                                    ) : (
-                                                                        "Gửi nhãn dán"
-                                                                    )}
-                                                                </button>
-                                                            ))}
-                                                        {!messages.some(
-                                                            (m) =>
-                                                                m.contentType === "sticker" &&
-                                                                m.rich?.contextAvailable &&
-                                                                !m.rich.recalled,
-                                                        ) ? (
-                                                            <p className="max-w-60 text-[var(--ink-muted)]">
-                                                                Chưa có nhãn dán trong phần lịch sử đã tải. Nhận
-                                                                hoặc tải lại lịch sử để chọn.
-                                                            </p>
-                                                        ) : null}
-                                                    </div>
-                                                </details>
-                                            ) : null}
-                                        </div>
-                                    ) : null}
-                                </MediaComposer>
-                            ) : null}
-                        </div>
-                        <button
-                            type="button"
-                            disabled={
-                                !canSend ||
-                                !ready ||
-                                submitting ||
-                                mediaBusy ||
-                                (!draft.trim() && !files.length && !selectedSticker)
-                            }
-                            aria-label="Gửi"
-                            title="Gửi · Enter"
-                            onClick={() => void send()}
-                            className="mb-1 grid size-9 shrink-0 place-items-center rounded-xl bg-[var(--brand)] text-[var(--on-brand)] disabled:opacity-40"
-                        >
-                            <Send size={19} />
-                        </button>
-                    </div>
                 </div>
+                <button
+                    type="button"
+                    disabled={!canSend || !ready || submitting || mediaBusy || (!hasContent && !!quote?.edit)}
+                    aria-label={hasContent ? "Gửi" : `Gửi nhanh ${quickSymbol}`}
+                    title={hasContent ? "Gửi · Enter" : `Gửi nhanh ${quickSymbol}`}
+                    onClick={() => void send(!hasContent)}
+                    data-compose-content={hasContent ? "" : undefined}
+                    className={`conversation-send mb-1 grid size-11 shrink-0 place-items-center rounded-xl disabled:opacity-40 ${hasContent ? "bg-[var(--brand)] text-[var(--on-brand)] hover:brightness-95" : "text-[var(--conversation-action,var(--brand))] hover:bg-[var(--selected)]"}`}
+                >
+                    {hasContent ? <Send size={22} aria-hidden="true" /> : quickEmojiImage ? (
+                        <img src={quickEmojiImage} alt="" className="size-7 object-contain" />
+                    ) : quickEmoji ? (
+                        <span aria-hidden="true" className="text-[25px] leading-none"><EmojiText text={quickEmoji} /></span>
+                    ) : <ThumbsUp size={23} aria-hidden="true" />}
+                </button>
             </div>
         </section>
     );
 });
+
+type LinkPreview = NonNullable<NonNullable<Message["rich"]>["linkPreviews"]>[number];
+
+function OutboxMessage({
+    item,
+    group,
+    onAction,
+}: {
+    item: OutboxItem;
+    group: boolean;
+    onAction: (action: "retry" | "delete") => Promise<void>;
+}) {
+    const trigger = useRef<HTMLButtonElement>(null);
+    const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+    const [busy, setBusy] = useState(false);
+    const close = useCallback(() => setMenu(null), []);
+    const manageable = item.state === "failed" || item.state === "unknown";
+    const menuItem =
+        "block min-h-11 w-full rounded-xl px-3 text-left text-sm hover:bg-[var(--selected)]";
+
+    async function run(action: "retry" | "delete") {
+        setBusy(true);
+        close();
+        try {
+            await onAction(action);
+        } finally {
+            setBusy(false);
+        }
+    }
+
+    return (
+        <div
+            className="mt-3 flex items-center justify-end gap-1 [&>article]:ml-0 [&>article]:min-w-0"
+            onContextMenu={
+                manageable && !busy ? (event) => {
+                    event.preventDefault();
+                    trigger.current?.focus({ preventScroll: true });
+                    setMenu({ x: event.clientX, y: event.clientY });
+                } : undefined
+            }
+        >
+            {manageable ? (
+                <button
+                    ref={trigger}
+                    type="button"
+                    aria-label="Thao tác tin nhắn chưa gửi"
+                    title="Thao tác tin nhắn chưa gửi"
+                    aria-haspopup="menu"
+                    aria-expanded={menu !== null}
+                    aria-disabled={busy}
+                    className="grid size-11 shrink-0 place-items-center rounded-xl text-[var(--ink-muted)] hover:bg-[var(--selected)] aria-disabled:opacity-40"
+                    onClick={(event) => {
+                        if (busy) return;
+                        const rect = event.currentTarget.getBoundingClientRect();
+                        setMenu({ x: rect.left, y: rect.bottom });
+                    }}
+                >
+                    <MoreVertical size={18} aria-hidden="true" />
+                </button>
+            ) : null}
+            <MessageBubble
+                group={group}
+                status={item.state}
+                message={{
+                    id: item.id,
+                    body: item.body,
+                    sourceTime: item.createdAt ?? 0,
+                    selfSent: true,
+                    fixture: false,
+                    contentType: "text",
+                }}
+            />
+            {manageable && menu ? (
+                <MessageContextMenu x={menu.x} y={menu.y} onClose={close}>
+                    {item.state === "failed" && item.providerId === null ? (
+                        <button
+                            type="button"
+                            role="menuitem"
+                            className={menuItem}
+                            onClick={() => void run("retry")}
+                        >
+                            Gửi lại
+                        </button>
+                    ) : null}
+                    <button
+                        type="button"
+                        role="menuitem"
+                        className={`${menuItem} text-[var(--danger)]`}
+                        onClick={() => void run("delete")}
+                    >
+                        Xóa
+                    </button>
+                </MessageContextMenu>
+            ) : null}
+        </div>
+    );
+}
+
+function MessageLinkThumbnail({
+    preview,
+    conversationId,
+    onOpen,
+}: {
+    preview: LinkPreview;
+    conversationId: string;
+    onOpen: () => void;
+}) {
+    const image = preview.thumbnail;
+    const visibleRef = useVisibleMedia(conversationId, image?.id ?? "", image?.state === "pending", true);
+    const src = image?.state === "ready" && image.fileId
+        ? mediaThumbnailURL(image.fileId, image.id)
+        : undefined;
+    const [failedSrc, setFailedSrc] = useState<string>();
+    if (image?.state === "pending") {
+        return <span ref={visibleRef} aria-hidden="true" className="absolute size-px" />;
+    }
+    if (!src || src === failedSrc) return null;
+    return (
+        <button
+            type="button"
+            title={preview.url}
+            aria-label="Mở liên kết từ ảnh xem trước"
+            onClick={onOpen}
+            className="mt-2 block w-52 max-w-full overflow-hidden rounded-lg hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
+        >
+            <img
+                src={src}
+                alt=""
+                loading="lazy"
+                decoding="async"
+                className="block max-h-36 w-full object-contain"
+                onError={() => setFailedSrc(src)}
+            />
+        </button>
+    );
+}
 
 const TimelineRow = memo(function TimelineRow({
     message,
@@ -762,62 +918,84 @@ const TimelineRow = memo(function TimelineRow({
 }) {
     const sender =
         message.senderName || (kind === "user" ? title : "Người gửi chưa rõ");
+    const notice = !message.rich?.recalled && ["system", "call"].includes(message.contentType);
+    const openLink = (index: number) =>
+        void richApi.openMessageLink(message.id, index).catch((error) => onError(errorText(error)));
     return (
         <Fragment key={message.id}>
             {showDate ? (
                 <MessageDateSeparator time={message.sourceTime} />
             ) : null}
-            <div
-                id={`message-${message.id}`}
-                data-message-group-position={position}
-                className={`flex items-end gap-2.5 ${first ? "" : previous ? "mt-[3px]" : "mt-3"} ${message.selfSent ? "flex-row-reverse" : ""}`}
-            >
-                {!message.selfSent ? (
-                    next ? (
-                        <div className={"w-8 shrink-0"} />
-                    ) : (
-                        <Avatar
-                            name={sender}
-                            platform={platform}
-                            conversationId={
-                                fixture ? undefined : conversationId
-                            }
-                            messageId={message.id}
-                            senderKey={message.senderKey ?? undefined}
-                            size={"bubble"}
-                        />
-                    )
-                ) : null}
-                <div
-                    className={`flex min-w-0 flex-1 flex-col ${message.selfSent ? "items-end" : "items-start"}`}
-                >
-                    {!previous && !message.selfSent ? (
-                        <p
-                            data-sender-label
-                            className="mb-1 ml-3 max-w-full truncate text-xs font-medium text-[var(--ink-muted)]"
-                        >
-                            <EmojiText text={sender} />
-                        </p>
-                    ) : null}
-                    <MessageBubble
-                        message={message}
-                        group={kind === "group"}
-                        position={position}
-                    >
-                        {!fixture ? (
-                            <RichMessage
-                                platform={platform}
-                            conversationId={conversationId}
-                                message={message}
-                                capabilities={capabilities}
-                                onAction={action}
-                                onError={onError}
-                                onQuote={quoteMessage}
-                            />
-                        ) : null}
-                    </MessageBubble>
+            {notice ? (
+                <div id={`message-${message.id}`} className="mx-auto my-3 flex w-fit max-w-[90%] items-center gap-2 rounded-xl bg-[var(--surface)] px-3 py-2 text-center text-xs text-[var(--ink-muted)]">
+                    {message.contentType === "call" ? <Phone size={15} className="shrink-0" aria-hidden="true" /> : null}
+                    <span className="min-w-0 break-words"><EmojiText text={message.contentType === "call" ? callMessageBody(message, kind, title) : message.body} /></span>
+                    <time className="shrink-0 text-[10px]" title="Giờ ghi nhận" dateTime={new Date(message.sourceTime).toISOString()}>
+                        {new Date(message.sourceTime).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}
+                    </time>
                 </div>
-            </div>
+            ) : (
+                <div
+                    id={`message-${message.id}`}
+                    data-message-group-position={position}
+                    className={`flex items-end gap-2.5 ${first ? "" : previous ? "mt-[3px]" : "mt-3"} ${message.selfSent ? "flex-row-reverse" : ""}`}
+                >
+                    {!message.selfSent ? (
+                        next ? (
+                            <div className={"w-8 shrink-0"} />
+                        ) : (
+                            <Avatar
+                                name={sender}
+                                platform={platform}
+                                conversationId={
+                                    fixture ? undefined : conversationId
+                                }
+                                messageId={message.id}
+                                senderKey={message.senderKey ?? undefined}
+                                size={"bubble"}
+                            />
+                        )
+                    ) : null}
+                    <div
+                        className={`flex min-w-0 flex-1 flex-col ${message.selfSent ? "items-end" : "items-start"}`}
+                    >
+                        {!previous && !message.selfSent ? (
+                            <p
+                                data-sender-label
+                                className="mb-1 ml-3 max-w-full truncate text-xs font-medium text-[var(--ink-muted)]"
+                            >
+                                <EmojiText text={sender} />
+                            </p>
+                        ) : null}
+                        <MessageBubble
+                            message={message}
+                            group={kind === "group"}
+                            position={position}
+                            onOpenLink={fixture ? undefined : openLink}
+                        >
+                            {!fixture && !message.rich?.recalled && message.rich?.linkPreviews?.map((preview, index) => preview.thumbnail ? (
+                                <MessageLinkThumbnail
+                                    key={preview.url}
+                                    preview={preview}
+                                    conversationId={conversationId}
+                                    onOpen={() => openLink(index)}
+                                />
+                            ) : null)}
+                            {!fixture ? (
+                                <RichMessage
+                                    platform={platform}
+                                    conversationId={conversationId}
+                                    message={message}
+                                    capabilities={capabilities}
+                                    onAction={action}
+                                    onError={onError}
+                                    onQuote={quoteMessage}
+                                />
+                            ) : null}
+                        </MessageBubble>
+                    </div>
+                </div>
+            )}
         </Fragment>
     );
 });

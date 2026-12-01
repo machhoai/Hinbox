@@ -92,6 +92,9 @@ export const mediaURL = (id: string) => convertFileSrc(id, "uim");
 export const mediaThumbnailURL = (id: string, attachmentId: string) =>
   `${mediaURL(id)}/thumbnail/${encodeURIComponent(attachmentId)}`;
 export const richApi = {
+  openMessageLink: async (messageId: string, index: number) => {
+    await invoke("g3_open_message_link", { version: 1, messageId, index });
+  },
   visibleMedia: async (
     conversationId: string | null,
     attachmentIds: string[],

@@ -95,7 +95,7 @@ type encryptedProbe struct {
 	pinAttempted    bool
 }
 
-func startEncrypted(ctx context.Context, meta *messagix.Client, userID int64, snapshot []byte, history *securehistory.Device, gate *faultDialer) (*encryptedProbe, error) {
+func startEncrypted(ctx context.Context, meta *messagix.Client, userID int64, snapshot []byte, history *securehistory.Device, gate *faultDialer, configure func(*encryptedProbe)) (*encryptedProbe, error) {
 	db, err := memoryDB(ctx, snapshot)
 	if err != nil {
 		return nil, err
@@ -138,6 +138,9 @@ func startEncrypted(ctx context.Context, meta *messagix.Client, userID int64, sn
 		targets: make(map[string]waTypes.JID), history: history}
 	_, _ = rand.Read(result.key[:])
 	client.AddEventHandler(result.event)
+	if configure != nil {
+		configure(result)
+	}
 	result.checkpoint()
 	if err = client.Connect(); err != nil {
 		result.close()

@@ -7,6 +7,39 @@ KINDS = {0: "text", 3: "image", 4: "image", 6: "audio", 19: "video", 22: "file"}
 HOSTS = ("zadn.vn", "zdn.vn", "dlfl.vn", "zaloapp.com", "zalo.me", "zaloapp.com.vn")
 
 
+def mobile_call(net):
+    """Decode the call action and call parameters from a type-12 mobile row."""
+    try:
+        content = optional(net, 6)
+        if content is None:
+            return None
+        action = optional(content, 45)
+        if action not in (b"recommened.calltime", b"recommened.misscall",
+                          b"recommened.receivecall", b"recommened.calling"):
+            return None
+        raw = optional(content, 46)
+        if not raw or len(raw) > 16384:
+            return None
+        params = json.loads(raw)
+    except (ValueError, UnicodeError):
+        return None
+    if not isinstance(params, dict) or type(params.get("calltype")) is not int or params["calltype"] not in (0, 1):
+        return None
+    medium = "video" if params["calltype"] == 1 else "thoại"
+    if action == b"recommened.misscall":
+        status = {1: " · Máy bận", 3: " bị từ chối", 4: " đã hủy", 5: " đã hủy"}
+        reason = params.get("reason")
+        return f"Cuộc gọi {medium}" + (status.get(reason, " nhỡ") if type(reason) is int else " nhỡ")
+    seconds = params.get("duration")
+    if type(seconds) is int and 0 < seconds <= 9007199254740991:
+        minutes, remainder = divmod(seconds, 60)
+        hours, minutes = divmod(minutes, 60)
+        clock = f"{hours}:{minutes:02}:{remainder:02}" if hours else f"{minutes}:{remainder:02}"
+        return f"Gọi {medium} {clock}"
+    direction = {b"recommened.receivecall": " đến", b"recommened.calling": " đi"}.get(action, "")
+    return f"Cuộc gọi {medium}{direction}"
+
+
 def safe_media_url(value):
     if not isinstance(value, str) or len(value) > 8192:
         raise ValueError("INVALID_MEDIA_URL")
@@ -26,6 +59,8 @@ def decode(row):
     # Special control/system variants are not normal text or media.
     if int.from_bytes(one(header, 30), "big") != 0:
         raise ValueError("SPECIAL_MESSAGE_EXCLUDED")
+    if row["MsgType"] == 12 and (call := mobile_call(net)):
+        return {"body": call, "contentType": "call", "attachments": [], "mediaState": "none"}
     kind = KINDS.get(row["MsgType"], "unsupported")
     body = row["MsgContent"] if kind == "text" else {
         "image": "[Hình ảnh]", "video": "[Video]", "audio": "[Âm thanh]", "file": "[Tệp đính kèm]",

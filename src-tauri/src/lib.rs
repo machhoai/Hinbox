@@ -12,6 +12,8 @@ mod image_decode;
 mod live;
 mod media_store;
 mod mentions;
+mod messenger_mailbox;
+mod messenger_theme;
 mod mobile_archive;
 mod mobile_import;
 mod mobile_sync;
@@ -58,6 +60,7 @@ pub(crate) struct AppState {
     messenger: live::LiveManager,
     notifications: notifications::Notifications,
     mobile_sync: mobile_sync::MobileSync,
+    messenger_mailbox: tokio::sync::Mutex<()>,
     phone_lookup: Mutex<Option<phone_lookup::PhoneLookupGrant>>,
 }
 
@@ -168,6 +171,22 @@ fn get_outbox(
         .map_err(Into::into)
 }
 #[tauri::command]
+fn update_outbox(
+    version: u8,
+    conversation_id: String,
+    id: String,
+    action: outbox::OutboxAction,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), AppError> {
+    check_version(version)?;
+    state
+        .db
+        .lock()
+        .map_err(|_| CoreError::Storage)?
+        .update_outbox(&conversation_id, &id, action)
+        .map_err(Into::into)
+}
+#[tauri::command]
 async fn get_messenger_connection(
     version: u8,
     state: tauri::State<'_, AppState>,
@@ -245,6 +264,28 @@ async fn fetch_messenger_history(
     state
         .messenger
         .submit(serde_json::json!({"version":2,"kind":"history","threadId":thread,"before":before,"beforeId":before_id}))
+        .await
+        .map_err(Into::into)
+}
+
+#[tauri::command]
+async fn refresh_recent_messenger_messages(
+    version: u8,
+    conversation_id: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), AppError> {
+    check_version(version)?;
+    let thread = state
+        .db
+        .lock()
+        .map_err(|_| CoreError::Storage)?
+        .messenger_thread(&conversation_id)?;
+    if !thread.contains('@') {
+        return Ok(());
+    }
+    state
+        .messenger
+        .submit(serde_json::json!({"version":2,"kind":"refresh_recent_history","threadId":thread}))
         .await
         .map_err(Into::into)
 }
@@ -467,17 +508,17 @@ fn save_draft(
         .map_err(Into::into)
 }
 #[tauri::command]
-fn get_draft_mentions(
+fn get_mention_draft(
     version: u8,
     conversation_id: String,
     state: tauri::State<'_, AppState>,
-) -> Result<Vec<mentions::Mention>, AppError> {
+) -> Result<mentions::MentionDraft, AppError> {
     check_version(version)?;
     state
         .db
         .lock()
         .map_err(|_| CoreError::Storage)?
-        .draft_mentions(&conversation_id)
+        .mention_draft(&conversation_id)
         .map_err(Into::into)
 }
 pub fn run() {
@@ -516,6 +557,7 @@ pub fn run() {
                 notifications: notifications::start(app.handle().clone(),root.join("notifications.enabled"),notify_rx,db.clone()),
                 mobile_sync: mobile_sync::MobileSync::default(),
                 phone_lookup: Mutex::new(None),
+                messenger_mailbox: tokio::sync::Mutex::new(()),
             };
             #[cfg(debug_assertions)]
             {let diagnostic_root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.g2");
@@ -530,6 +572,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            messenger_mailbox::read_messenger_mailbox,
+            messenger_mailbox::read_messenger_mailbox_history,
+            messenger_theme::read_messenger_theme,
+            messenger_theme::messenger_theme_generation,
             contacts::get_contact_accounts,
             contacts::get_contact_page,
             contacts::refresh_contacts,
@@ -545,7 +591,7 @@ pub fn run() {
             phone_lookup::get_zalo_phone_avatar,
             avatars::get_avatar,
             mobile_sync::get_mobile_sync,mobile_sync::start_mobile_sync,mobile_sync::cancel_mobile_sync,mobile_sync::apply_mobile_sync,mobile_sync::resume_mobile_sync,mobile_archive::get_mobile_archive,
-            g3::read_conversation,g3::g3_visible_media,g3::g3_attachment,g3::g3_set_retention,g3::g3_reveal,
+            g3::read_conversation,g3::g3_visible_media,g3::g3_attachment,g3::g3_set_retention,g3::g3_reveal,g3::g3_open_message_link,
             g3::g3_pick_media,g3::g3_stage_blob,g3::g3_capabilities,g3::g3_queue,g3::g3_operations,g3::g3_cancel,g3::g3_export,g3::g3_cache_status,g3::g3_clear_cache,g3::g3_stage_fixture,
             get_snapshot,
             get_ui_revision,
@@ -559,12 +605,13 @@ pub fn run() {
             get_notification_diagnostics,
             set_notification_preview,
             get_outbox,
+            update_outbox,
             get_messages,
             get_message_page,
             get_shared_media_page,
             mark_read_local,
             get_draft,
-            get_draft_mentions,
+            get_mention_draft,
             save_draft,
             get_connection,
             get_messenger_connection,
@@ -572,6 +619,7 @@ pub fn run() {
             disconnect_messenger,
             restore_messenger_history,
             fetch_messenger_history,
+            refresh_recent_messenger_messages,
             connect_zalo,
             sync_zalo,
             disconnect_zalo

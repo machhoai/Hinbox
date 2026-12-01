@@ -18,7 +18,7 @@ export function PlatformFilters({
         <div
             role="group"
             aria-label="Lọc theo nền tảng"
-            className="mb-1 flex shrink-0 items-center gap-1.5 overflow-x-auto px-0.5 py-1.5"
+            className="grid min-w-0 flex-1 grid-cols-3 gap-1.5"
         >
             {platforms.map((platform) => (
                 <button
@@ -28,7 +28,7 @@ export function PlatformFilters({
                     title={platform.name}
                     aria-pressed={value === platform.id}
                     onClick={() => onChange(platform.id)}
-                    className={`inline-flex min-h-9 shrink-0 grow items-center justify-center gap-1 rounded-[10px] px-1.5 text-[11px] font-semibold whitespace-nowrap transition-colors ${value === platform.id ? "bg-[var(--selected)] text-[var(--brand)] ring-1 ring-inset ring-[var(--brand)]" : "bg-[var(--surface-raised)] text-[var(--ink-muted)] ring-1 ring-inset ring-[var(--divider)] hover:bg-[var(--brand-soft)]"}`}
+                    className={`inline-flex min-h-11 min-w-0 items-center justify-center rounded-[10px] px-1.5 outline-offset-[-2px] transition-colors ${value === platform.id ? "bg-[var(--selected)] text-[var(--brand)] ring-1 ring-inset ring-[var(--brand)]" : "bg-[var(--surface-raised)] text-[var(--ink-muted)] ring-1 ring-inset ring-[var(--divider)] hover:bg-[var(--brand-soft)]"}`}
                 >
                     {"logo" in platform ? (
                         <img

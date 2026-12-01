@@ -18,10 +18,10 @@ export const ConversationInfo = memo(function ConversationInfo({
   return (
     <aside
       aria-label="Thông tin hội thoại"
-      className="flex min-h-0 w-[280px] shrink-0 flex-col gap-2 overflow-y-auto max-[1179px]:absolute max-[1179px]:inset-y-1 max-[1179px]:right-1 max-[1179px]:z-30 max-[1179px]:rounded-[28px] max-[1179px]:bg-[var(--glass-rail)] max-[1179px]:p-1 max-[1179px]:shadow-2xl"
+      className="flex min-h-0 w-[280px] shrink-0 flex-col gap-2 overflow-hidden max-[1179px]:absolute max-[1179px]:inset-y-1 max-[1179px]:right-1 max-[1179px]:z-30 max-[1179px]:rounded-[28px] max-[1179px]:bg-[var(--glass-rail)] max-[1179px]:p-1 max-[1179px]:shadow-2xl"
     >
-      <section className="shrink-0 rounded-[28px] bg-[var(--surface-raised)] px-5 pb-4 pt-5 text-[var(--ink)]">
-        <header className="mb-4 flex items-center justify-between gap-2">
+      <section className="flex min-h-0 flex-1 flex-col rounded-[28px] bg-[var(--surface-raised)] px-5 pb-3 pt-5 text-[var(--ink)]">
+        <header className="mb-4 flex shrink-0 items-center justify-between gap-2">
           <h2 className="text-[22px] font-semibold tracking-[-0.7px]">
             {conversation.kind === "group"
               ? "Thông tin nhóm"
@@ -35,7 +35,7 @@ export const ConversationInfo = memo(function ConversationInfo({
             <X size={16} />
           </button>
         </header>
-        <div className="mb-5 flex items-center gap-3">
+        <div className="mb-5 flex shrink-0 items-center gap-3">
           <Avatar
             name={conversation.title}
             platform={conversation.platform}
@@ -46,20 +46,30 @@ export const ConversationInfo = memo(function ConversationInfo({
             <EmojiText text={conversation.title} />
           </strong>
         </div>
-        <h3 className="mb-2 text-[13px] font-bold">Nội dung đã chia sẻ</h3>
-        {(["image", "video", "file", "audio", "sticker"] as const).map(
-          (kind) => (
-            <SharedMediaGroup
-              key={`${conversation.id}:${kind}`}
-              conversationId={conversation.id}
-              kind={kind}
-            />
-          ),
-        )}
+        <h3 className="mb-2 shrink-0 text-[13px] font-bold">Nội dung đã chia sẻ</h3>
+        <div
+          role="region"
+          aria-label="Nội dung đã chia sẻ"
+          tabIndex={0}
+          className="min-h-0 flex-1 overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--brand)]"
+        >
+          {(["image", "video", "file", "audio", "sticker"] as const).map(
+            (kind) => (
+              <SharedMediaGroup
+                key={`${conversation.id}:${kind}`}
+                conversationId={conversation.id}
+                kind={kind}
+              />
+            ),
+          )}
+        </div>
       </section>
-      <section className="min-h-0 shrink-0 grow rounded-[28px] bg-[var(--selected)] px-5 py-5 text-[var(--ink)]">
-        <div className="mb-4 flex items-center justify-between gap-2">
-          <h3 className="text-[14px] font-bold">{"Thành viên"}</h3>
+      <section
+        aria-label="Thành viên"
+        className={`flex min-h-0 shrink-0 flex-col rounded-[28px] bg-[var(--selected)] px-5 py-3 text-[var(--ink)] ${membersOpen ? "basis-[clamp(10rem,38%,21rem)]" : ""}`}
+      >
+        <div className="flex shrink-0 items-center justify-between gap-2">
+          <h3 className="text-[14px] font-bold">Thành viên</h3>
           <button
             aria-label={
               membersOpen
@@ -78,11 +88,7 @@ export const ConversationInfo = memo(function ConversationInfo({
             key={conversation.id}
             conversationId={conversation.id}
           />
-        ) : (
-          <p className="text-xs text-[var(--ink-muted)]">
-            Danh sách đang thu gọn.
-          </p>
-        )}
+        ) : null}
       </section>
     </aside>
   );
@@ -120,9 +126,12 @@ function ConversationMembers({ conversationId }: { conversationId: string }) {
     ),
   );
   return (
-    <div className="space-y-2 text-sm">
+    <div
+      aria-busy={members === null && !failed}
+      className="mt-2 flex min-h-0 flex-1 flex-col gap-2 text-sm"
+    >
       {!!members?.length && (
-        <label className="block text-[var(--ink-muted)]">
+        <label className="block shrink-0 text-[var(--ink-muted)]">
           Tìm thành viên
           <input
             type="search"
@@ -135,7 +144,8 @@ function ConversationMembers({ conversationId }: { conversationId: string }) {
       {matches?.length ? (
         <ul
           aria-label="Thành viên đã đồng bộ"
-          className="max-h-64 space-y-1 overflow-auto"
+          tabIndex={0}
+          className="min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--brand)]"
         >
           {matches.map((member) => (
             <li key={member.sourceId} className="break-words px-1 py-1">
@@ -148,15 +158,15 @@ function ConversationMembers({ conversationId }: { conversationId: string }) {
             </li>
           ))}
         </ul>
+      ) : members === null && !failed ? (
+        <div aria-hidden="true" className="h-5 w-2/3 rounded-md bg-[var(--surface)]" />
       ) : (
         <p role="status" className="text-[var(--ink-muted)]">
           {failed
             ? "Chưa đọc được thành viên đã lưu."
-            : members === null
-              ? "Đang đọc thành viên…"
-              : members.length
-                ? "Không có thành viên khớp tên."
-                : "Chưa có thành viên được đồng bộ."}
+            : members?.length
+              ? "Không có thành viên khớp tên."
+              : "Chưa có thành viên được đồng bộ."}
         </p>
       )}
     </div>

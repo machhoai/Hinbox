@@ -1,6 +1,13 @@
 use crate::{database::Database, domain::DraftInput, error::CoreError};
 use rusqlite::{OptionalExtension, params};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum OutboxAction {
+    Retry,
+    Delete,
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -17,7 +24,7 @@ pub struct Dispatch {
     pub body: String,
     pub thread: String,
     pub kind: String,
-    pub mentions: Option<String>,
+    pub mentions: Vec<crate::mentions::Mention>,
 }
 impl Database {
     pub fn outbox_pending(&self, id: &str) -> Result<bool, CoreError> {
@@ -75,28 +82,8 @@ impl Database {
                 Err(CoreError::Invalid)
             };
         }
-        if !mentions.is_empty() {
-            let (platform, thread, kind, own): (String, String, String, String) = tx.query_row(
-                "SELECT a.platform,c.source_id,c.kind,a.source_id FROM conversations c JOIN accounts a ON a.id=c.account_id WHERE c.id=?1",
-                [&input.conversation_id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
-            let mode = crate::mentions::mode(&platform, &thread, &kind);
-            if mode == "none" {
-                return Err(CoreError::Invalid);
-            }
-            let mut member = tx.prepare(
-                "SELECT EXISTS(SELECT 1 FROM conversations c JOIN conversation_members m ON m.account_id=c.account_id AND m.thread_id=c.source_id AND m.kind=c.kind WHERE c.id=?1 AND m.source_id=?2)")?;
-            for mention in mentions {
-                if if mention.uid == "-1" {
-                    mode != "full"
-                } else {
-                    mention.uid == own
-                        || !member.query_row(params![input.conversation_id, mention.uid], |r| {
-                            r.get::<_, bool>(0)
-                        })?
-                } {
-                    return Err(CoreError::Invalid);
-                }
-            }
+        if !mention_targets_valid(&tx, &input.conversation_id, mentions)? {
+            return Err(CoreError::Invalid);
         }
         let id = uuid::Uuid::new_v4().to_string();
         tx.execute("INSERT INTO outbox(id,conversation_id,client_id,body,state,created_at) VALUES(?1,?2,?3,?4,'queued',unixepoch()*1000)", params![id,input.conversation_id,client_id,input.body])?;
@@ -130,17 +117,66 @@ impl Database {
         })?
         .collect::<Result<Vec<_>, _>>()?)
     }
+    pub(crate) fn update_outbox(
+        &self,
+        conversation: &str,
+        id: &str,
+        action: OutboxAction,
+    ) -> Result<(), CoreError> {
+        if conversation.is_empty() || conversation.len() > 128 || uuid::Uuid::parse_str(id).is_err()
+        {
+            return Err(CoreError::Invalid);
+        }
+        let changed = match action {
+            OutboxAction::Retry => self.connection.execute(
+                "UPDATE outbox SET state='queued',created_at=unixepoch()*1000
+                 WHERE id=?1 AND conversation_id=?2 AND state='failed' AND provider_id IS NULL
+                 AND EXISTS(SELECT 1 FROM conversations c
+                            JOIN accounts a ON a.id=c.account_id
+                            JOIN session_references s ON s.account_id=a.id
+                            WHERE c.id=?2 AND c.fixture=0 AND a.platform IN ('messenger','zalo')
+                            AND s.vault_key=a.platform||'-primary')",
+                params![id, conversation],
+            )?,
+            OutboxAction::Delete => self.connection.execute(
+                "DELETE FROM outbox WHERE id=?1 AND conversation_id=?2 AND state IN ('failed','unknown')",
+                params![id, conversation],
+            )?,
+        };
+        if changed == 0 {
+            return Err(CoreError::Invalid);
+        }
+        Ok(())
+    }
     pub fn claim_text(&mut self, account: &str) -> Result<Option<Dispatch>, CoreError> {
         let tx = self.connection.transaction()?;
-        let item = tx.query_row("SELECT o.id,o.body,c.source_id,c.kind,m.data FROM outbox o JOIN conversations c ON c.id=o.conversation_id LEFT JOIN outbox_mentions m ON m.outbox_id=o.id WHERE c.account_id=?1 AND o.state='queued' ORDER BY o.created_at,o.id LIMIT 1", [account], |r| Ok(Dispatch {id:r.get(0)?,body:r.get(1)?,thread:r.get(2)?,kind:r.get(3)?,mentions:r.get(4)?})).optional()?;
-        if let Some(item) = &item {
-            tx.execute(
-                "UPDATE outbox SET state='sending' WHERE id=?1 AND state='queued'",
-                [&item.id],
-            )?;
+        loop {
+            let row = tx.query_row(
+                "SELECT o.id,o.body,c.source_id,c.kind,m.data,c.id FROM outbox o JOIN conversations c ON c.id=o.conversation_id LEFT JOIN outbox_mentions m ON m.outbox_id=o.id WHERE c.account_id=?1 AND o.state='queued' ORDER BY o.created_at,o.id LIMIT 1",
+                [account],
+                |r| Ok((Dispatch {id:r.get(0)?,body:r.get(1)?,thread:r.get(2)?,kind:r.get(3)?,mentions:Vec::new()}, r.get::<_,Option<String>>(4)?, r.get::<_,String>(5)?)),
+            ).optional()?;
+            let Some((mut item, stored, conversation)) = row else {
+                tx.commit()?;
+                return Ok(None);
+            };
+            if let Some(data) = stored {
+                let mentions = serde_json::from_str::<Vec<crate::mentions::Mention>>(&data).ok();
+                if let Some(mentions) = mentions
+                    && !mentions.is_empty()
+                    && crate::mentions::valid(&item.body, &mentions)
+                    && mention_targets_valid(&tx, &conversation, &mentions)?
+                {
+                    item.mentions = mentions;
+                } else {
+                    tx.execute("UPDATE outbox SET state='failed' WHERE id=?1", [&item.id])?;
+                    continue;
+                }
+            }
+            tx.execute("UPDATE outbox SET state='sending' WHERE id=?1", [&item.id])?;
+            tx.commit()?;
+            return Ok(Some(item));
         }
-        tx.commit()?;
-        Ok(item)
     }
     pub fn settle_text(
         &self,
@@ -160,6 +196,37 @@ impl Database {
         self.connection.execute("UPDATE outbox SET state='accepted' WHERE id=?1 AND state='unknown' AND conversation_id IN (SELECT id FROM conversations WHERE account_id=?2) AND EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=outbox.conversation_id AND m.source_id=outbox.provider_id AND m.self_sent=1)",params![id,account])?;
         Ok(())
     }
+}
+
+fn mention_targets_valid(
+    connection: &rusqlite::Connection,
+    conversation: &str,
+    mentions: &[crate::mentions::Mention],
+) -> Result<bool, CoreError> {
+    if mentions.is_empty() {
+        return Ok(true);
+    }
+    let (platform, thread, kind, own): (String, String, String, String) = connection.query_row(
+        "SELECT a.platform,c.source_id,c.kind,a.source_id FROM conversations c JOIN accounts a ON a.id=c.account_id WHERE c.id=?1",
+        [conversation], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
+    let mode = crate::mentions::mode(&platform, &thread, &kind);
+    if mode == "none" {
+        return Ok(false);
+    }
+    let mut member = connection.prepare(
+        "SELECT EXISTS(SELECT 1 FROM conversations c JOIN conversation_members m ON m.account_id=c.account_id AND m.thread_id=c.source_id AND m.kind=c.kind WHERE c.id=?1 AND m.source_id=?2)")?;
+    for mention in mentions {
+        let valid = if mention.uid == "-1" {
+            mode == "full"
+        } else {
+            mention.uid != own
+                && member.query_row(params![conversation, mention.uid], |r| r.get::<_, bool>(0))?
+        };
+        if !valid {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -225,7 +292,7 @@ mod tests {
         db.save_draft_mentions(input(), &mentions).unwrap();
         drop(db);
         let mut db = Database::open(&path).unwrap();
-        assert_eq!(db.draft_mentions(&id).unwrap()[0].uid, "101");
+        assert_eq!(db.mention_draft(&id).unwrap().mentions[0].uid, "101");
         let key = uuid::Uuid::new_v4().to_string();
         mentions[0].uid = "102".into();
         assert!(
@@ -247,11 +314,32 @@ mod tests {
             queued
         );
         assert!(db.queue_text(input(), &key).is_err());
-        assert!(db.draft_mentions(&id).unwrap().is_empty());
+        assert!(db.mention_draft(&id).unwrap().mentions.is_empty());
         let item = db.claim_text(&account).unwrap().unwrap();
         assert_eq!(
-            item.mentions.as_deref(),
-            Some(serde_json::to_string(&mentions).unwrap().as_str())
+            serde_json::to_string(&item.mentions).unwrap(),
+            serde_json::to_string(&mentions).unwrap()
+        );
+        let pending = db
+            .queue_text_with_mentions(input(), &uuid::Uuid::new_v4().to_string(), &mentions)
+            .unwrap();
+        db.connection.execute("DELETE FROM conversation_members WHERE account_id=?1 AND thread_id='123' AND source_id='101'", [&account]).unwrap();
+        let plain = db
+            .queue_text(input(), &uuid::Uuid::new_v4().to_string())
+            .unwrap();
+        // Ensure the invalid mention is examined before the valid item.
+        db.connection
+            .execute("UPDATE outbox SET created_at=0 WHERE id=?1", [&pending])
+            .unwrap();
+        assert_eq!(db.claim_text(&account).unwrap().unwrap().id, plain);
+        assert_eq!(
+            db.outbox(&id)
+                .unwrap()
+                .iter()
+                .find(|row| row.id == pending)
+                .unwrap()
+                .state,
+            "failed"
         );
     }
     #[test]
@@ -326,6 +414,29 @@ mod tests {
                 .unwrap()
                 .echoed
         );
+        assert!(db.update_outbox(&cid, &id, OutboxAction::Retry).is_err());
+        assert!(db.update_outbox(&cid, &sent, OutboxAction::Delete).is_err());
+        let failed = db
+            .queue_text(input(&cid), &uuid::Uuid::new_v4().to_string())
+            .unwrap();
+        db.claim_text(&account).unwrap().unwrap();
+        db.settle_text(&account, &failed, "failed", None).unwrap();
+        assert!(
+            db.update_outbox("other-conversation", &failed, OutboxAction::Delete)
+                .is_err()
+        );
+        db.update_outbox(&cid, &failed, OutboxAction::Retry)
+            .unwrap();
+        assert!(
+            db.update_outbox(&cid, &failed, OutboxAction::Retry)
+                .is_err()
+        );
+        assert_eq!(db.claim_text(&account).unwrap().unwrap().id, failed);
+        db.settle_text(&account, &failed, "failed", None).unwrap();
+        db.update_outbox(&cid, &failed, OutboxAction::Delete)
+            .unwrap();
+        db.update_outbox(&cid, &id, OutboxAction::Delete).unwrap();
+        assert_eq!(db.outbox(&cid).unwrap().len(), 1);
         db.seed_fixture().unwrap();
         assert!(
             db.queue_text(input("fixture-z-user"), &uuid::Uuid::new_v4().to_string())

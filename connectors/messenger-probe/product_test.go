@@ -114,3 +114,31 @@ func TestReconnectSchedulesOneReadOnlyCatchupWithoutBlockingEvents(t *testing.T)
 		t.Fatal("per-thread completion must not end the global loading barrier")
 	}
 }
+
+func TestActivityTargetsRecentEncryptedHistoryByCanonicalJID(t *testing.T) {
+	h := productHost{catalog: newCatalog()}
+	h.catalog.threads[1] = conversation{Type: table.ENCRYPTED_OVER_WA_ONE_TO_ONE, JID: 101}
+	h.catalog.threads[2] = conversation{Type: table.ENCRYPTED_OVER_WA_GROUP, JID: 202}
+	h.catalog.threads[3] = conversation{Type: table.ONE_TO_ONE, JID: 303}
+	h.catalog.threads[4] = conversation{Type: table.ENCRYPTED_OVER_WA_ONE_TO_ONE}
+	h.catalog.threads[5] = conversation{Type: table.ENCRYPTED_OVER_WA_ONE_TO_ONE, JID: 505}
+	h.catalog.threads[6] = h.catalog.threads[1]
+	rows := &table.LSTable{
+		LSRefreshLastActivityTimestamp: []*table.LSRefreshLastActivityTimestamp{{ThreadKey: 1}, {ThreadKey: 3}, {ThreadKey: 4}},
+		LSUpdateThreadSnippetFromLastMessageV2: []*table.LSUpdateThreadSnippetFromLastMessageV2{
+			{ThreadKey: 1}, {ThreadKey: 6},
+		},
+		LSUpdateOrInsertThread: []*table.LSUpdateOrInsertThread{
+			{ThreadKey: 2, LastActivityTimestampMs: 110},
+			{ThreadKey: 5, LastActivityTimestampMs: 90},
+		},
+	}
+	targets := h.encryptedHistoryTargets(rows, 100)
+	if len(targets) != 2 {
+		t.Fatalf("got %d history requests, want one per affected encrypted conversation", len(targets))
+	}
+	got := map[waTypes.JID]bool{targets[0]: true, targets[1]: true}
+	if !got[waTypes.NewJID("101", waTypes.MessengerServer)] || !got[waTypes.NewJID("202", waTypes.GroupServer)] {
+		t.Fatal("history requests did not use the mapped personal and group JIDs")
+	}
+}

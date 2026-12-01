@@ -33,6 +33,7 @@ export function SharedMediaGroup({
     rowsRef.current = rows;
   }, [rows]);
   const [busy, setBusy] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState(false);
   const [preview, setPreview] = useState<
     NonNullable<Message["rich"]>["attachments"][number] | null
@@ -59,6 +60,7 @@ export function SharedMediaGroup({
         older ? cursor.current : null,
       );
       if (token !== generation.current) return;
+      setLoaded(true);
       setRows((current) => {
         const merged = new Map(current.map((m) => [m.id, m]));
         for (const message of page) merged.set(message.id, message);
@@ -151,6 +153,7 @@ export function SharedMediaGroup({
     const node = list.current;
     if (
       open &&
+      loaded &&
       !busy &&
       !error &&
       node &&
@@ -159,7 +162,7 @@ export function SharedMediaGroup({
       !ended.current
     )
       void loadRef.current(true);
-  }, [open, busy, error, revision]);
+  }, [open, loaded, busy, error, revision]);
   const items = rows.flatMap((m) =>
     m.rich?.recalled
       ? []
@@ -167,6 +170,7 @@ export function SharedMediaGroup({
           .filter((a) => a.kind === kind && a.state !== "recalled")
           .map((file) => ({ file, messageId: m.id })),
   );
+  const initialLoading = !loaded && (!error || busy);
   return (
     <>
       <details
@@ -185,6 +189,7 @@ export function SharedMediaGroup({
         <ul
           ref={list}
           aria-label={label}
+          aria-busy={initialLoading}
           onScroll={(event) => {
             const node = event.currentTarget;
             if (node.scrollHeight - node.scrollTop - node.clientHeight < 64)
@@ -237,16 +242,17 @@ export function SharedMediaGroup({
               </button>
             </MediaTile>
           ))}
-          {busy ? (
+          {initialLoading ? (
             <li
-              role="status"
-              className="col-span-full py-2 text-center text-xs text-[var(--ink-muted)]"
+              aria-hidden="true"
+              className="col-span-full flex h-8 items-center"
             >
-              Đang tải…
+              <span className="h-3 w-2/3 rounded-full bg-[var(--selected)]" />
             </li>
           ) : error ? (
             <li className="col-span-full">
               <button
+                disabled={busy}
                 onClick={() => void load(cursor.current !== null)}
                 className="w-full rounded-lg p-2 text-xs text-[var(--ink-muted)]"
               >

@@ -137,8 +137,9 @@ export function MediaComposer({
       }
     }
   }
-  const tool =
-    "grid size-9 shrink-0 place-items-center rounded-xl text-[var(--ink-muted)] hover:bg-[var(--selected)] disabled:opacity-40";
+  const toolBase =
+    "grid size-9 shrink-0 place-items-center rounded-xl hover:bg-[var(--selected)] disabled:opacity-40";
+  const tool = `${toolBase} text-[var(--conversation-action,var(--ink-muted))]`;
   return (
     <>
       {files.length ? (
@@ -255,7 +256,7 @@ export function MediaComposer({
             (!recording && files.length >= 10)
           }
           onClick={() => (recording ? recorder.current?.stop() : void start())}
-          className={`${tool} ${recording ? "text-[var(--danger)]" : ""}`}
+          className={recording ? `${toolBase} text-[var(--danger)]` : tool}
         >
           {recording ? <Square size={18} /> : <Mic size={19} />}
         </button>

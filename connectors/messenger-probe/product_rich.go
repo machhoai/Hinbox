@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"go.mau.fi/mautrix-meta/pkg/messagix/table"
+	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waConsumerApplication"
 	"go.mau.fi/whatsmeow/proto/waMediaTransport"
 	waTypes "go.mau.fi/whatsmeow/types"
@@ -180,7 +181,21 @@ func (h *productHost) encryptedContent(target waTypes.JID, id, title string, ts 
 	contentType := "unsupported"
 	attachments := []productAttachment{}
 	context := map[string]any{"sender": sender, "self": self}
-	if text := content.GetMessageText(); text != nil {
+	messageText := content.GetMessageText()
+	if extended := content.GetExtendedTextMessage(); extended != nil {
+		messageText = extended.GetText()
+		address := extended.GetCanonicalURL()
+		if webLink(address) == "" {
+			address = extended.GetMatchedText()
+		}
+		preview, thumbs := encryptedLinkPreview(address, extended.GetTitle(), extended.GetDescription(), []*waCommon.SubProtocol{extended.GetThumbnail()})
+		if preview.URL != "" {
+			context["linkPreviews"] = []productLinkPreview{preview}
+			attachments = thumbs
+			body, contentType = preview.URL, "text"
+		}
+	}
+	if text := messageText; text != nil && text.GetText() != "" {
 		body = text.GetText()
 		contentType = "text"
 		if kind == "group" {
@@ -205,6 +220,18 @@ func (h *productHost) encryptedContent(target waTypes.JID, id, title string, ts 
 	}
 	h.richMessage(target.String(), id, kind, title, body, contentType, ts, self, historical, h.senderName(sender), context, attachments, reply)
 }
+func (h *productHost) encryptedMessage(evt *events.FBMessage, target waTypes.JID, id, title string, ts int64, self, historical bool, sender string) {
+	reply := evt.FBApplication.GetMetadata().GetQuotedMessage().GetStanzaID()
+	if body, kind, previews, attachments := encryptedCard(evt.GetArmadillo().GetPayload().GetContent()); kind != "" {
+		context := map[string]any{"sender": sender, "self": self}
+		if len(previews) > 0 {
+			context["linkPreviews"] = previews
+		}
+		h.richMessage(target.String(), id, targetKind(target), title, body, kind, ts, self, historical, h.senderName(sender), context, attachments, reply)
+		return
+	}
+	h.encryptedContent(target, id, title, ts, self, historical, sender, evt.GetConsumerApplication().GetPayload().GetContent(), reply)
+}
 func (h *productHost) encryptedRich(evt *events.FBMessage) {
 	target := evt.Info.Chat
 	name := "Hội thoại Messenger"
@@ -220,7 +247,7 @@ func (h *productHost) encryptedRich(evt *events.FBMessage) {
 		h.commit("patches", map[string]any{"patches": []productPatch{{Thread: target.String(), Kind: targetKind(target), Source: revoke.GetKey().GetID(), Operation: "recall", Timestamp: evt.Info.Timestamp.UnixMilli()}}})
 		return
 	}
-	h.encryptedContent(target, string(evt.Info.ID), name, evt.Info.Timestamp.UnixMilli(), evt.Info.IsFromMe, false, evt.Info.Sender.String(), evt.GetConsumerApplication().GetPayload().GetContent(), evt.FBApplication.GetMetadata().GetQuotedMessage().GetStanzaID())
+	h.encryptedMessage(evt, target, string(evt.Info.ID), name, evt.Info.Timestamp.UnixMilli(), evt.Info.IsFromMe, false, evt.Info.Sender.String())
 }
 func (h *productHost) openPatches(data *table.LSTable) {
 	patches := []productPatch{}
