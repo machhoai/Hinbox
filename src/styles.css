@@ -114,6 +114,194 @@
     outline-offset: -2px;
 }
 
+.welcome-pane {
+    container-type: inline-size;
+    display: grid;
+    flex: 1;
+    min-height: 0;
+    overflow: auto;
+    padding: clamp(16px, 3vw, 48px);
+    background: var(--surface);
+}
+
+.welcome-hero {
+    display: grid;
+    align-items: center;
+    width: min(100%, 74rem);
+    margin: auto;
+    overflow: hidden;
+    border: 1px solid var(--divider);
+    border-radius: var(--radius-xl);
+    background:
+        radial-gradient(ellipse at 92% 52%, var(--selected), transparent 62%),
+        var(--surface-raised);
+    box-shadow: var(--shadow-float);
+}
+
+.welcome-copy {
+    padding: clamp(1.25rem, 5cqi, 4rem);
+}
+
+.welcome-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    color: var(--ink);
+    font-size: 0.875rem;
+    font-weight: 800;
+}
+
+.welcome-brand-mark {
+    display: grid;
+    width: 36px;
+    height: 36px;
+    place-items: center;
+    border-radius: 12px;
+    background: var(--brand-soft);
+    color: var(--brand);
+}
+
+.welcome-brand-mark::before {
+    width: 24px;
+    height: 24px;
+    background: currentColor;
+    mask: url("/logo/hinbox-mark-white.svg") center / contain no-repeat;
+    content: "";
+}
+
+.welcome-copy h1 {
+    margin-top: 1.25rem;
+    color: var(--ink);
+    font-size: clamp(1.75rem, 5cqi, 3.5rem);
+    font-weight: 800;
+    line-height: 1.12;
+    letter-spacing: -0.045em;
+    text-wrap: balance;
+}
+
+.welcome-copy h1 span {
+    display: block;
+    color: var(--brand);
+}
+
+.welcome-copy p {
+    max-width: 35ch;
+    margin-top: 1rem;
+    color: var(--ink-muted);
+    font-size: 1rem;
+    line-height: 1.6;
+}
+
+.welcome-action:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: 4px;
+}
+
+.welcome-preview {
+    position: relative;
+    display: grid;
+    min-height: 15rem;
+    place-items: center;
+    padding: 1.5rem;
+    background:
+        radial-gradient(ellipse at 78% 75%, var(--zalo-surface), transparent 62%),
+        radial-gradient(ellipse at 38% 12%, var(--messenger-surface), transparent 61%),
+        radial-gradient(ellipse at 50% 48%, var(--canvas), transparent 70%);
+}
+
+.welcome-preview-orbit {
+    position: absolute;
+    width: min(86%, 23rem);
+    aspect-ratio: 1.35;
+    transform: rotate(-27deg);
+    border: 1px solid color-mix(in srgb, var(--brand) 36%, transparent);
+    border-radius: 50%;
+    box-shadow: 0 0 0 12px color-mix(in srgb, var(--brand) 8%, transparent);
+}
+
+.welcome-preview-card {
+    display: grid;
+    width: min(100%, 17rem);
+    gap: 8px;
+    padding: 12px;
+}
+
+.welcome-preview-card:not([data-glass-ready]) {
+    border-color: var(--glass-border);
+}
+
+.welcome-preview-header,
+.welcome-preview-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.welcome-preview-header {
+    padding: 4px 8px;
+    color: var(--brand);
+}
+
+.welcome-preview-header span,
+.welcome-preview-lines span {
+    display: block;
+    height: 5px;
+    border-radius: var(--radius-pill);
+    background: color-mix(in srgb, var(--brand) 42%, var(--divider));
+}
+
+.welcome-preview-header span {
+    width: 35%;
+}
+
+.welcome-preview-row {
+    padding: 9px;
+    border: 1px solid var(--divider);
+    border-radius: 13px;
+    background: color-mix(in srgb, var(--surface-raised) 76%, transparent);
+}
+
+.welcome-preview-lines {
+    display: grid;
+    flex: 1;
+    gap: 6px;
+}
+
+.welcome-preview-lines span:first-child {
+    width: 60%;
+}
+
+.welcome-preview-lines span:last-child {
+    width: 84%;
+    background: var(--divider);
+}
+
+.welcome-preview-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--brand);
+}
+
+@container (min-width: 34rem) {
+    .welcome-hero {
+        min-height: clamp(22rem, 44cqi, 34rem);
+        grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+    }
+
+    .welcome-copy {
+        padding-right: 0;
+    }
+
+    .welcome-preview {
+        align-self: stretch;
+        background:
+            radial-gradient(ellipse at 78% 68%, var(--zalo-surface), transparent 60%),
+            radial-gradient(ellipse at 48% 34%, var(--messenger-surface), transparent 58%),
+            radial-gradient(ellipse at 50% 48%, var(--canvas), transparent 70%);
+    }
+}
+
 /* .platform-glass-filter::after {
     position: absolute;
     inset: 4px;

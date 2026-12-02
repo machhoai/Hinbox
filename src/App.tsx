@@ -23,6 +23,7 @@ import {
     GlassDropdownMenuTrigger,
 } from "./components/liquid-glass/glass-dropdown-menu";
 import { WindowTitleBar } from "./components/WindowTitleBar";
+import { WelcomePane } from "./components/WelcomePane";
 import { ThemeSwitcher, ConversationPin, ConversationRowContent } from "./components/DesignSystem";
 import { ConversationPane } from "./components/ConversationPane";
 import { ConversationInfo } from "./components/ConversationInfo";
@@ -43,6 +44,7 @@ export default function App() {
     const [openedContact, setOpenedContact] = useState<OpenContact | null>(null);
     const inboxLoadLock = useRef(false);
     const inboxOptionsButton = useRef<HTMLButtonElement>(null);
+    const focusSystemFromWelcome = useRef(false);
     const searchPageRequest = useRef("");
     const [inboxPages, setInboxPages] = useState(1);
     const [loadingInbox, setLoadingInbox] = useState(false);
@@ -98,6 +100,12 @@ export default function App() {
     const toggleInfo = useCallback(() => setInfoOpen(value => !value), []);
     const closeInfo = useCallback(() => setInfoOpen(false), []);
     const onError = useCallback((message: string) => setError(message), []);
+    const focusSystemHeading = useCallback((heading: HTMLHeadingElement | null) => {
+        if (heading && focusSystemFromWelcome.current) {
+            focusSystemFromWelcome.current = false;
+            heading.focus();
+        }
+    }, []);
     useEffect(() => {
         const read = (event: Event) => {
             const id = (event as CustomEvent<string>).detail;
@@ -442,7 +450,7 @@ export default function App() {
                             <section className="min-h-0 flex-1 overflow-auto p-2">
                                 <span className="flex gap-2 mt-2">
                                     <Options size={30} className="mb-5 text-[var(--brand)]" />
-                                    <h1 className="text-2xl font-semibold">Hệ thống</h1>
+                                    <h1 ref={focusSystemHeading} tabIndex={-1} className="text-2xl font-semibold">Hệ thống</h1>
                                 </span>
                                 <section aria-label="Kết nối tài khoản" className="">
                                     <h2 className="text-lg font-bold">Kết nối tài khoản</h2>
@@ -520,30 +528,14 @@ export default function App() {
                                 </button>
                             </section>
                         ) : (
-                            <section className="flex flex-1 flex-col items-center justify-center px-12 text-center">
-                                <div className="mb-6 grid size-20 place-items-center rounded-[28px] bg-[var(--selected)] text-[var(--brand)]">
-                                    <MessageCircle size={36} />
-                                </div>
-                                <h1 className="text-2xl font-semibold tracking-tight">
-                                    Mọi cuộc trò chuyện,
-                                    <br />
-                                    một không gian.
-                                </h1>
-                                <p className="mt-4 max-w-xs text-xs leading-6 text-[var(--ink-muted)]">
-                                    Đăng nhập Messenger hoặc Zalo để nhận và trả lời tin nhắn của
-                                    bạn.
-                                </p>
-                                <button
-                                    onClick={() => {
-                                        setShowSystem(true);
-                                        setFilter("all");
-                                        setQuery("");
-                                    }}
-                                    className="mt-6 rounded-[12px] bg-[var(--brand)] px-5 py-3 text-xs font-bold text-[var(--on-brand)]"
-                                >
-                                    Đăng nhập tài khoản
-                                </button>
-                            </section>
+                            <WelcomePane
+                                onSignIn={() => {
+                                    focusSystemFromWelcome.current = true;
+                                    setShowSystem(true);
+                                    setFilter("all");
+                                    setQuery("");
+                                }}
+                            />
                         )}
                         {error ? (
                             <div

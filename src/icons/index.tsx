@@ -6,6 +6,7 @@ import {
   mail,
   settings,
   caretBack,
+  caretForward,
   flask,
   close,
   checkmarkCircle,
@@ -98,6 +99,7 @@ export const Search = icon(search, "search");
 export const Inbox = icon(mail, "mail");
 export const Settings = icon(settings, "settings");
 export const ChevronLeft = icon(caretBack, "caret-back");
+export const ChevronRight = icon(caretForward, "caret-forward");
 export const FlaskConical = icon(flask, "flask");
 export const X = icon(close, "close");
 export const Check = icon(checkmarkCircle, "checkmark-circle");
