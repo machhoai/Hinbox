@@ -1,14 +1,15 @@
 import { useAvatar } from "../avatar";
+import { zaloDisplayMarks, zaloParts } from "../zalo-format";
 import { mediaURL } from "../rich-api";
 import { MessageStatus } from "./MessageStatus";
-import { EmojiText } from "./Emoji";
+import { Emoji, EmojiText } from "./Emoji";
 import { conversationPreview } from "../conversation-preview";
 import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from "react";
-import { Fragment } from "react";
+import { Fragment, memo } from "react";
 import { Sun, Moon, Monitor, Star } from "../icons";
 import type { Conversation, Message } from "../contracts";
 import type { BubblePosition } from "../message-grouping";
-import { isStandaloneMedia, messageBody } from "../message-presentation";
+import { isStandaloneMedia, messageBody, standaloneMessageEmoji } from "../message-presentation";
 import messengerLogo from "../assets/platforms/messenger.svg";
 import zaloLogo from "../assets/platforms/zalo.svg";
 export type ThemeChoice = "light" | "dark" | "system";
@@ -116,7 +117,7 @@ export function Avatar({
             ref={avatarRef}
             title={avatarHint}
             aria-hidden="true"
-            className={`grid relative shrink-0 place-items-center ${size === "bubble" ? "size-8 rounded-full text-[10px]" : "rounded-[11px]"} font-semibold tracking-tight ${size === "small" ? "size-11 text-[12px]" : size === "bubble" ? "" : "size-14 text-base"} ${platform === "zalo" ? "bg-[var(--zalo-surface)] text-[var(--zalo-ink)]" : "bg-[var(--messenger-surface)] text-[var(--messenger-ink)]"}`}
+            className={`grid relative shrink-0 place-items-center ${size === "bubble" ? "size-8 rounded-full text-[10px]" : "rounded-md"} font-semibold tracking-tight ${size === "small" ? "size-11 text-[12px]" : size === "bubble" ? "" : "size-14 text-base"} ${platform === "zalo" ? "bg-[var(--zalo-surface)] text-[var(--zalo-ink)]" : "bg-[var(--messenger-surface)] text-[var(--messenger-ink)]"}`}
         >
             {avatarFile ? (
                 <img
@@ -142,75 +143,64 @@ export function Avatar({
         </div>
     );
 }
-export function ConversationRow({
+export const ConversationRowContent = memo(function ConversationRowContent({
     conversation: c,
     selected,
-    onSelect,
-    pinned = false,
-    onPin,
 }: {
     conversation: Conversation;
     selected: boolean;
-    onSelect: () => void;
-    pinned?: boolean;
-    onPin?: () => void;
 }) {
     return (
-        <div
-            className={`group relative flex items-center rounded-[12px] transition-colors duration-200 ${selected ? "bg-[var(--selected)]" : "hover:bg-[var(--brand-soft)]"}`}
-        >
-            <button
-                aria-current={selected ? "true" : undefined}
-                onClick={onSelect}
-                className="flex min-w-0 flex-1 items-center gap-3 py-2.5 pl-2.5 pr-1 text-left"
-            >
-                <Avatar
-                    name={c.title}
-                    conversationId={c.fixture ? undefined : c.id}
-                    platform={c.platform}
-                />
-
-                <div className="min-w-0 flex-1">
-                    <div className="mb-1 flex items-center justify-between gap-2">
-                        <strong className="truncate text-[14px] font-semibold text-[var(--ink)]">
-                            <EmojiText text={c.title} />
-                        </strong>
-                        <time className="shrink-0 text-[11px] text-[var(--ink-subtle)]">
-                            {new Date(c.updatedAt).toLocaleTimeString("vi-VN", {
-                                hour: "2-digit",
-                                minute: "2-digit",
-                            })}
-                        </time>
-                    </div>
-                    <div className="flex items-center gap-2">
-                        <p
-                            className={`min-w-0 flex-1 truncate text-[12px] ${selected ? "text-[var(--brand)]" : "text-[var(--ink-muted)]"}`}
-                        >
-                            <EmojiText text={conversationPreview(c)} />
-                        </p>
-                        {c.unread > 0 ? (
-                            <span className="grid min-w-5 place-items-center rounded-full bg-[var(--signal)] px-1.5 py-0.5 text-[10px] text-white">
-                                {c.unread}
-                            </span>
-                        ) : null}
-                    </div>
-                    <span className="mt-0.5 block text-[10px] text-[var(--ink-subtle)]">
-                        {c.platform === "messenger" ? "Messenger" : "Zalo"}
-                    </span>
+        <>
+            <Avatar
+                name={c.title}
+                conversationId={c.fixture ? undefined : c.id}
+                platform={c.platform}
+            />
+            <div className="min-w-0 flex-1">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                    <strong className="truncate text-[14px] font-semibold text-[var(--ink)]">
+                        <EmojiText text={c.title} />
+                    </strong>
+                    <time className="shrink-0 text-[11px] text-[var(--ink-subtle)]">
+                        {new Date(c.updatedAt).toLocaleTimeString("vi-VN", {
+                            hour: "2-digit",
+                            minute: "2-digit",
+                        })}
+                    </time>
                 </div>
-            </button>
-            {onPin ? (
-                <button
-                    aria-label={`${pinned ? "Bỏ ghim" : "Ghim"} hội thoại ${c.title}`}
-                    aria-pressed={pinned}
-                    onClick={onPin}
-                    title={pinned ? "Bỏ ghim" : "Ghim hội thoại"}
-                    className={`mr-1.5 grid size-7 shrink-0 place-items-center rounded-lg text-[var(--brand)] hover:bg-[var(--brand-soft)] ${pinned ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}
-                >
-                    <Star size={16} className={pinned ? "fill-[var(--brand)]" : ""} />
-                </button>
-            ) : null}
-        </div>
+                <div className="flex items-center gap-2">
+                    <p
+                        className={`min-w-0 flex-1 truncate text-[12px] ${selected ? "text-[var(--brand)]" : "text-[var(--ink-muted)]"}`}
+                    >
+                        <EmojiText text={conversationPreview(c)} />
+                    </p>
+                    {c.unread > 0 ? (
+                        <span className="grid min-w-5 place-items-center rounded-full bg-[var(--signal)] px-1.5 py-0.5 text-[10px] text-white">
+                            {c.unread}
+                        </span>
+                    ) : null}
+                </div>
+                <span className="mt-0.5 block text-[10px] text-[var(--ink-subtle)]">
+                    {c.platform === "messenger" ? "Messenger" : "Zalo"}
+                </span>
+            </div>
+        </>
+    );
+});
+
+export function ConversationPin({ title, pinned, onPin }: { title: string; pinned: boolean; onPin: () => void }) {
+    return (
+        <button
+            type="button"
+            aria-label={`${pinned ? "Bỏ ghim" : "Ghim"} hội thoại ${title}`}
+            aria-pressed={pinned}
+            onClick={onPin}
+            title={pinned ? "Bỏ ghim" : "Ghim hội thoại"}
+            className={`grid size-7 shrink-0 place-items-center rounded-lg text-[var(--brand)] hover:bg-[var(--brand-soft)] ${pinned ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}
+        >
+            <Star size={16} className={pinned ? "fill-[var(--brand)]" : ""} />
+        </button>
     );
 }
 function MentionText({ message, renderText }: {
@@ -241,21 +231,23 @@ export function MessageBubble({
     message,
     children,
     sender,
-    status,
-    group = false,
     position = "single",
     onOpenLink,
+    pendingStyles,
 }: {
     message: Message;
     children?: ReactNode;
     sender?: string;
-    status?: string;
-    group?: boolean;
     position?: BubblePosition;
     onOpenLink?: (index: number) => void;
+    pendingStyles?: NonNullable<Message["rich"]>["zaloStyles"];
 }) {
     const body = children ? messageBody(message) : message.body;
     const standaloneMedia = !!children && isStandaloneMedia(message);
+    const styles = body === message.body ? pendingStyles ?? message.rich?.zaloStyles : undefined;
+    const standaloneEmoji = styles?.length ? undefined : standaloneMessageEmoji(message);
+    const withoutSurface = standaloneMedia || standaloneEmoji !== undefined;
+    const hasReactions = children && !message.fixture && !message.rich?.recalled && !!message.rich?.reactions.length;
     const previews = message.rich?.linkPreviews;
     const linkPattern = /(https?:\/\/[^\s<>"']+)/gi;
     function matchLink(part: string) {
@@ -297,6 +289,21 @@ export function MessageBubble({
             );
         });
     }
+    function renderZaloText() {
+        if (!styles?.length) return null;
+        let offset = 0;
+        const mentions = message.mentions ?? [];
+        return zaloParts(body, styles, [], mentions.flatMap(({ pos, len }) => [pos, pos + len])).map(({ text, marks, prefix, indent }, index) => {
+            const start = offset;
+            offset += text.length;
+            const mention = mentions.find(({ pos, len }) => pos <= start && offset <= pos + len);
+            return <span key={index} data-draft-format={zaloDisplayMarks(marks).join(" ")} data-list-prefix={prefix || undefined}
+                style={indent ? { marginInlineStart: indent } : undefined} className={mention ? "rounded bg-black/10 font-bold" : undefined}
+                title={mention && (mention.uid === "-1" ? "Nhắc đến mọi người" : "Nhắc đến thành viên")}>
+                {renderText(text)}
+            </span>;
+        });
+    }
     const inlineLinks = onOpenLink && previews?.length
         ? new Set([...body.matchAll(linkPattern)].map(([part]) => matchLink(part).index))
         : null;
@@ -304,18 +311,22 @@ export function MessageBubble({
         <article
             data-bubble-position={position}
             title={new Date(message.sourceTime).toLocaleString("vi-VN")}
-            className={`relative w-fit max-w-3/5 rounded-[18px] ${standaloneMedia ? "text-[var(--ink)]" : "px-4 py-2"} ${message.selfSent ? `ml-auto max-w-[min(100%,450px)] ${standaloneMedia ? "" : "outgoing-message"}` : `max-w-[min(100%,430px)] ${standaloneMedia ? "" : "incoming-message"}`} ${message.selfSent ? (position === "first" ? "rounded-br-[5px]" : position === "middle" ? "rounded-tr-[5px] rounded-br-[5px]" : position === "last" ? "rounded-tr-[5px]" : "") : position === "first" ? "rounded-bl-[5px]" : position === "middle" ? "rounded-tl-[5px] rounded-bl-[5px]" : position === "last" ? "rounded-tl-[5px]" : ""}`}
+            className={`relative w-fit rounded-[18px] ${hasReactions ? "mb-3" : ""} ${withoutSurface ? "text-[var(--ink)]" : "px-4 py-2"} ${message.selfSent ? `ml-auto max-w-[min(100%,450px)] ${withoutSurface ? "" : "outgoing-message"}` : `max-w-[min(100%,430px)] ${withoutSurface ? "" : "incoming-message"}`} ${message.selfSent ? (position === "first" ? "rounded-br-[5px]" : position === "middle" ? "rounded-tr-[5px] rounded-br-[5px]" : position === "last" ? "rounded-tr-[5px]" : "") : position === "first" ? "rounded-bl-[5px]" : position === "middle" ? "rounded-tl-[5px] rounded-bl-[5px]" : position === "last" ? "rounded-tl-[5px]" : ""}`}
         >
             {sender ? (
                 <p className="text-[13px] w-fit truncate font-bold text-[var(--ink)] mb-1.5">
                     <EmojiText text={sender} />
                 </p>
             ) : null}
-            {body || message.rich?.recalled ? (
+            {standaloneEmoji ? (
+                <p className="px-0.5 text-[48px] leading-none [&>[role=img]]:block">
+                    <Emoji value={standaloneEmoji} />
+                </p>
+            ) : body || message.rich?.recalled ? (
                 <p
-                    className={`whitespace-pre-wrap wrap-anywhere text-[14px] leading-[1.5] ${message.rich?.recalled && children ? "sr-only" : ""}`}
+                    className={`whitespace-pre-wrap wrap-anywhere text-[14px] leading-[1.5] ${styles?.length ? "zalo-formatted-text" : ""} ${message.rich?.recalled && children ? "sr-only" : ""}`}
                 >
-                    {body === message.body && !message.rich?.recalled && !message.rich?.edited && message.mentions?.length ? (
+                    {styles?.length ? renderZaloText() : body === message.body && !message.rich?.recalled && !message.rich?.edited && message.mentions?.length ? (
                         <MentionText message={message} renderText={renderText} />
                     ) : message.rich?.recalled ? "Tin nhắn đã được thu hồi" : renderText(body)}
                 </p>
@@ -328,24 +339,30 @@ export function MessageBubble({
                 ),
             )}
             {children}
-            {position === "single" || position === "last" ? (
-                <footer className="mt-1 flex items-center justify-end gap-1.5">
-                    {message.selfSent && !message.fixture ? (
-                        <MessageStatus
-                            group={group}
-                            state={status ?? message.deliveryState ?? "sent"}
-                        />
-                    ) : null}
-                    <time
-                        className={`text-[10px] ${standaloneMedia ? "text-[var(--ink-subtle)]" : message.selfSent ? "" : "text-[var(--conversation-incoming-text,var(--ink-subtle))]"}`}
-                    >
-                        {new Date(message.sourceTime).toLocaleTimeString("vi-VN", {
-                            hour: "2-digit",
-                            minute: "2-digit",
-                        })}
-                    </time>
-                </footer>
-            ) : null}
         </article>
+    );
+}
+
+export function MessageMetadata({
+    message,
+    status,
+    group = false,
+    className = "",
+}: {
+    message: Message;
+    status?: string;
+    group?: boolean;
+    className?: string;
+}) {
+    const time = new Date(message.sourceTime);
+    return (
+        <footer className={` mt-1 flex w-fit items-center gap-1.5 rounded-full px-1.5 text-[11px] leading-4 text-[var(--ink-muted)] ${message.selfSent ? "ml-auto" : ""} ${className}`}>
+            {message.selfSent && !message.fixture ? (
+                <MessageStatus group={group} state={status ?? message.deliveryState ?? "sent"} />
+            ) : null}
+            <time dateTime={time.toISOString()}>
+                {time.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}
+            </time>
+        </footer>
     );
 }

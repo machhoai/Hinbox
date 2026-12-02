@@ -1,4 +1,4 @@
-import { Fragment, memo, useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, memo, useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { watchDatabase } from "../database-updates";
 import { mergeMessages, retainData } from "../poll-data";
 import { messageDay } from "../message-dates";
@@ -13,15 +13,19 @@ import {
     ThumbsUp,
     X,
 } from "../icons";
-import { MessageBubble, Avatar } from "./DesignSystem";
+import { MessageBubble, MessageMetadata, Avatar } from "./DesignSystem";
 import { EmojiText } from "./Emoji";
 import { ExpressionPicker } from "./ExpressionPicker";
 import { api, errorText } from "../api";
 import type { Conversation, Mention, Message, OutboxItem } from "../contracts";
 import { RichMessage } from "./RichMessage";
 import { MediaComposer } from "./MediaComposer";
-import { ComposerInput } from "./ComposerInput";
-import { shiftMentions } from "../mentions";
+import { ComposerInput, type ComposerInputHandle } from "./ComposerInput";
+import { ComposerButton } from "./ComposerButton";
+import { GlassButton } from "./liquid-glass/glass-button";
+import { replaceMentionRange, shiftMentions } from "../mentions";
+import { emptyDraftFormats, type TextFormat } from "../composer-format";
+import { alignZaloBlocks, editZaloStyles, zaloTextEdit, type ZaloStyle, type ZaloToken } from "../zalo-format";
 import { useConversationActivity } from "./useConversationActivity";
 import { olderHistoryPage } from "../older-history";
 import { joinsMessages, bubblePosition } from "../message-grouping";
@@ -37,6 +41,9 @@ import { useVisibleMedia } from "../visible-media";
 import { MessageContextMenu } from "./MessageContextMenu";
 import { callMessageBody } from "../message-presentation";
 
+const headerActionClassName =
+    "relative size-10 px-0! aria-expanded:bg-[var(--selected)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)] [&_svg]:size-5!";
+
 export const ConversationPane = memo(function ConversationPane({
     conversation,
     onError,
@@ -45,6 +52,7 @@ export const ConversationPane = memo(function ConversationPane({
     canSend = false,
     quickEmoji,
     quickEmojiImage,
+    themeStyle,
 }: {
     conversation: Conversation;
     onError: (message: string) => void;
@@ -53,8 +61,25 @@ export const ConversationPane = memo(function ConversationPane({
     canSend?: boolean;
     quickEmoji?: string;
     quickEmojiImage?: string;
+    themeStyle?: CSSProperties;
 }) {
+    const composerControls = useRef<HTMLDivElement>(null);
+    const composerInput = useRef<ComposerInputHandle>(null);
+    const [showFormatting, setShowFormatting] = useState(false);
+    const [activeFormats, setActiveFormats] = useState<TextFormat[]>([]);
+    const [zaloStyles, setZaloStyles] = useState<ZaloStyle[]>([]);
+    const zaloStylesRef = useRef<ZaloStyle[]>([]);
+    const [zaloActiveFormats, setZaloActiveFormats] = useState<ZaloToken[]>([]);
+    const [draftRevision, setDraftRevision] = useState(0);
+    useEffect(() => {
+        composerControls.current?.querySelectorAll(".conversation-composer-input, .conversation-send").forEach((host) => {
+            host.dispatchEvent(new Event("glass-measure"));
+        });
+    }, [themeStyle]);
     const messengerConversation = conversation.platform === "messenger" && !conversation.fixture;
+    const zaloConversation = conversation.platform === "zalo" && !conversation.fixture;
+    const supportsFormatting = messengerConversation || zaloConversation;
+    const formattingOpen = supportsFormatting && showFormatting;
     const sendingLock = useRef(false);
     const draftValue = useRef("");
     const mentionsRef = useRef<Mention[]>([]);
@@ -65,12 +90,24 @@ export const ConversationPane = memo(function ConversationPane({
         mentionsRef.current = next;
         setMentions(next);
     }
-    function updateDraft(text: string, caret?: number, next = shiftMentions(draftValue.current, text, mentionsRef.current, caret)) {
+    const replaceZaloStyles = useCallback((styles: ZaloStyle[]) => {
+        zaloStylesRef.current = styles;
+        setZaloStyles(styles);
+    }, []);
+    function updateDraft(text: string, caret?: number, next = shiftMentions(draftValue.current, text, mentionsRef.current, caret), styles?: ZaloStyle[]) {
+        if (zaloConversation) {
+            styles ??= text === draftValue.current ? zaloStylesRef.current : alignZaloBlocks(text, editZaloStyles(zaloStylesRef.current, [zaloTextEdit(draftValue.current, text, caret)]));
+            if (styles.length > 2048) {
+                onError("Bản nháp có quá nhiều đoạn định dạng.");
+                return;
+            }
+            replaceZaloStyles(styles);
+        }
         setDraft(text);
         draftValue.current = text;
         replaceMentions(next);
         requestId.current = null;
-        void save(text, next);
+        void save(text, next, styles);
     }
     const [files, setFiles] = useState<StagedFile[]>([]);
     const [mediaBusy, setMediaBusy] = useState(false);
@@ -106,7 +143,9 @@ export const ConversationPane = memo(function ConversationPane({
         const rows = await richApi.operations(conversation.id);
         setOperations(current => retainData(current, rows));
     }, [conversation.id]);
-    const hasContent = !!(draft.trim() || files.length || selectedSticker);
+    const emptyFormats = useMemo(() => messengerConversation ? emptyDraftFormats(draft) : [], [draft, messengerConversation]);
+    const sendableDraft = emptyFormats.reduceRight((text, { start, end }) => text.slice(0, start) + text.slice(end), draft);
+    const hasContent = !!(sendableDraft.trim() || files.length || selectedSticker);
     const quickSymbol = quickEmoji ?? "👍";
     async function send(quick = false) {
         if (
@@ -121,7 +160,11 @@ export const ConversationPane = memo(function ConversationPane({
             onError("Hoàn tất chỉnh sửa tin nhắn trước khi gửi tệp hoặc nhãn dán.");
             return;
         }
-        const selectedMentions = mentionsRef.current;
+        const originalMentions = mentionsRef.current;
+        const originalStyles = zaloStylesRef.current;
+        const selectedMentions = emptyFormats.reduceRight(
+            (rows, { start, end }) => replaceMentionRange(rows, start, end, 0), originalMentions,
+        );
         if (selectedMentions.length && quote) {
             onError("Bỏ trích dẫn để gửi tin nhắn có mention.");
             return;
@@ -129,7 +172,8 @@ export const ConversationPane = memo(function ConversationPane({
         follow();
         sendingLock.current = true;
         setSubmitting(true);
-        const body = quick ? quickSymbol : draft;
+        const body = quick ? quickSymbol : sendableDraft;
+        const styles = !quick && zaloConversation ? originalStyles : [];
         if (body.trim() && (!requestId.current || requestId.current.body !== body))
             requestId.current = { id: crypto.randomUUID(), body };
         const textRequestId = requestId.current?.id;
@@ -187,25 +231,31 @@ export const ConversationPane = memo(function ConversationPane({
             }
             if (body.trim()) {
                 if (quote) {
-                    await richApi.queue(
+                    const args = [
                         conversation.id,
                         quote.edit ? "edit" : "reply",
                         quote.message.id,
                         body,
                         undefined,
                         textRequestId!,
-                    );
+                    ] as const;
+                    if (styles.length) await richApi.queue(...args, styles);
+                    else await richApi.queue(...args);
                     setQuote(null);
+                } else if (styles.length) {
+                    await api.queueText(conversation.id, body, textRequestId!, selectedMentions, styles);
                 } else if (selectedMentions.length) {
                     await api.queueText(conversation.id, body, textRequestId!, selectedMentions);
                 } else await api.queueText(conversation.id, body, textRequestId!);
                 if (requestId.current?.id === textRequestId) requestId.current = null;
-                if (!quick && draftValue.current === body && mentionsRef.current === selectedMentions) {
+                if (!quick && draftValue.current === draft && mentionsRef.current === originalMentions && zaloStylesRef.current === originalStyles) {
                     setDraft("");
                     draftValue.current = "";
                     replaceMentions([]);
+                    replaceZaloStyles([]);
+                    if (zaloConversation) setDraftRevision((revision) => revision + 1);
                 }
-                if (!quick) await save(draftValue.current, mentionsRef.current);
+                if (!quick) await save(draftValue.current, mentionsRef.current, zaloStylesRef.current);
             }
             await Promise.all([
                 api.outbox(conversation.id).then(setOutbox),
@@ -313,17 +363,18 @@ export const ConversationPane = memo(function ConversationPane({
         let active = true;
         const request = Promise.all([
             api.messages(conversation.id),
-            mentionGroup
+            mentionGroup || zaloConversation
                 ? api.mentionDraft(conversation.id)
-                : api.draft(conversation.id).then((body) => ({ body, mentions: [] })),
+                : api.draft(conversation.id).then((body) => ({ body, mentions: [], styles: undefined })),
         ]);
         request
-            .then(([rows, { body: text, mentions: savedMentions }]) => {
+            .then(([rows, { body: text, mentions: savedMentions, styles }]) => {
                 if (active) {
                     setMessages([...rows]);
                     setDraft(text);
                     draftValue.current = text;
                     replaceMentions(savedMentions);
+                    if (zaloConversation) replaceZaloStyles(styles ?? []);
                     setReady(true);
                 }
             })
@@ -333,7 +384,7 @@ export const ConversationPane = memo(function ConversationPane({
         return () => {
             active = false;
         };
-    }, [conversation.id, mentionGroup, onError]);
+    }, [conversation.id, mentionGroup, onError, replaceZaloStyles, zaloConversation]);
     useEffect(() => {
         if (conversation.fixture || !ready) return;
         let active = true;
@@ -369,9 +420,10 @@ export const ConversationPane = memo(function ConversationPane({
             document.removeEventListener("visibilitychange", refreshRecentMessages);
         };
     }, [conversation.id, messengerConversation, canSend]);
-    async function save(body: string, selected: Mention[] = []) {
+    async function save(body: string, selected: Mention[] = [], styles?: ZaloStyle[]) {
         try {
-            if (selected.length) await api.saveDraft(conversation.id, body, selected);
+            if (styles?.length) await api.saveDraft(conversation.id, body, selected, styles);
+            else if (selected.length) await api.saveDraft(conversation.id, body, selected);
             else await api.saveDraft(conversation.id, body);
         } catch (e) {
             onError(errorText(e));
@@ -386,9 +438,9 @@ export const ConversationPane = memo(function ConversationPane({
     return (
         <section
             aria-label={`Hội thoại ${conversation.title}`}
-            className="conversation-pane flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--surface)]"
+            className="conversation-pane  flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--surface)]"
         >
-            <header className="flex shrink-0 items-center justify-between gap-3 px-4 py-2 max-[1100px]:px-4">
+            <header className="flex shrink-0 items-center justify-between gap-3 px-4 py-3 max-[1100px]:px-4">
                 <Avatar
                     name={conversation.title}
                     platform={conversation.platform}
@@ -400,34 +452,43 @@ export const ConversationPane = memo(function ConversationPane({
                         <EmojiText text={conversation.title} />
                     </h1>
                 </div>
-                <div className="flex shrink-0 items-center gap-1 text-[var(--conversation-action,var(--ink-muted))]">
-                    <button
+                <div className="flex shrink-0 items-center gap-1">
+                    <GlassButton
                         aria-label="Tìm kiếm trong tin nhắn"
                         aria-expanded={searching}
+                        tint={searching ? 0.4 : 0.1}
+                        pull={false}
+                        shadow={false}
                         onClick={() => {
                             setSearching(!searching);
                             setQuery("");
                         }}
-                        className="rounded-full p-2 hover:bg-[var(--selected)]"
+                        className={headerActionClassName}
                     >
-                        <Search size={20} />
-                    </button>
-                    <button
+                        <Search aria-hidden="true" />
+                    </GlassButton>
+                    <GlassButton
                         disabled
                         aria-label="Gọi thoại"
                         title="Cuộc gọi sẽ được bổ sung ở giai đoạn sau"
-                        className="rounded-full p-2"
+                        pull={false}
+                        shadow={false}
+                        tint={0.1}
+                        className={headerActionClassName}
                     >
-                        <Phone size={20} />
-                    </button>
-                    <button
+                        <Phone aria-hidden="true" />
+                    </GlassButton>
+                    <GlassButton
                         aria-label="Thông tin hội thoại"
                         aria-expanded={infoOpen}
+                        tint={infoOpen ? 0.4 : 0.1}
+                        shadow={false}
+                        pull={false}
                         onClick={onToggleInfo}
-                        className={`rounded-full p-2 hover:bg-[var(--selected)] ${infoOpen ? "text-[var(--conversation-action,var(--brand))]" : ""}`}
+                        className={headerActionClassName}
                     >
-                        <MoreVertical size={21} />
-                    </button>
+                        <MoreVertical aria-hidden="true" />
+                    </GlassButton>
                 </div>
             </header>
             {loadingOlder || historyNotice ? (
@@ -535,8 +596,8 @@ export const ConversationPane = memo(function ConversationPane({
                     {null}
                 </div>
             </div>
-            <div className="flex shrink-0 items-end gap-2 px-6 pb-2 pt-3 max-[1100px]:px-3">
-                <div className="conversation-composer min-w-0 flex-1 rounded-[18px] px-3 py-1">
+            <div ref={composerControls} className="flex shrink-0 items-end gap-2 px-4 pb-2 max-[1100px]:px-3 relative">
+                <div className="conversation-composer min-w-0 flex-1">
                     {operations
                         .filter(
                             (o) =>
@@ -586,15 +647,15 @@ export const ConversationPane = memo(function ConversationPane({
                                 <Sticker size={28} />
                             )}
                             <span className="text-xs">Nhãn dán chờ gửi</span>
-                            <button
+                            <ComposerButton
                                 type="button"
                                 aria-label="Bỏ nhãn dán"
                                 disabled={submitting}
                                 onClick={() => setSelectedSticker(null)}
-                                className="grid size-8 place-items-center rounded-lg hover:bg-[var(--selected)]"
+                                className="h-8! min-w-8!"
                             >
                                 <X size={16} />
-                            </button>
+                            </ComposerButton>
                         </div>
                     ) : null}
                     <div className="min-w-0">
@@ -611,6 +672,14 @@ export const ConversationPane = memo(function ConversationPane({
                                     !!quote?.edit
                                 }
                                 onError={onError}
+                                formatting={supportsFormatting ? {
+                                    expanded: formattingOpen,
+                                    activeFormats,
+                                    disabled: !ready || submitting,
+                                    onToggle: () => setShowFormatting((open) => !open),
+                                    onFormat: (format) => composerInput.current?.applyFormat(format),
+                                    zalo: zaloConversation ? { active: zaloActiveFormats, onFormat: (command) => composerInput.current?.applyZaloFormat(command) } : undefined,
+                                } : undefined}
                             >
                                 {!conversation.fixture ? (
                                     <div className="flex items-center gap-1 text-xs text-[var(--ink)]">
@@ -640,15 +709,13 @@ export const ConversationPane = memo(function ConversationPane({
                                             }}
                                         />
                                         {capabilities?.sticker ? (
-                                            <details className="relative">
-                                                <summary
-                                                    aria-label="Nhãn dán đã nhận"
-                                                    title="Nhãn dán"
-                                                    className="grid size-9 cursor-pointer place-items-center rounded-xl text-[var(--conversation-action,var(--ink-muted))] hover:bg-[var(--selected)]"
-                                                >
-                                                    <Ticket size={19} />
-                                                </summary>
-                                                <div className="absolute bottom-full left-0 z-20 mb-2 flex max-h-48 w-72 flex-wrap gap-2 overflow-y-auto rounded-2xl bg-[var(--surface)] p-3 shadow-xl">
+                                            <details className="group/stickers relative open:z-30">
+                                                <ComposerButton asChild>
+                                                    <summary aria-label="Nhãn dán đã nhận" title="Nhãn dán">
+                                                        <Ticket size={19} />
+                                                    </summary>
+                                                </ComposerButton>
+                                                <div className="absolute bottom-full left-0 mb-2 hidden max-h-48 w-72 flex-wrap gap-2 overflow-y-auto rounded-2xl bg-[var(--surface)] p-3 shadow-xl group-open/stickers:flex">
                                                     {messages
                                                         .filter(
                                                             (m) =>
@@ -658,11 +725,11 @@ export const ConversationPane = memo(function ConversationPane({
                                                         )
                                                         .slice(-20)
                                                         .map((m) => (
-                                                            <button
+                                                            <ComposerButton
                                                                 key={m.id}
                                                                 disabled={!canSend || submitting}
                                                                 aria-label="Chọn nhãn dán đã nhận"
-                                                                className="grid min-h-12 min-w-12 place-items-center rounded-lg bg-[var(--surface)] p-2 disabled:opacity-40"
+                                                                className="h-auto! min-h-12 min-w-12 p-2!"
                                                                 onClick={(event) => {
                                                                     setSelectedSticker(m);
                                                                     selectedStickerRequest.current =
@@ -686,7 +753,7 @@ export const ConversationPane = memo(function ConversationPane({
                                                                 ) : (
                                                                     "Gửi nhãn dán"
                                                                 )}
-                                                            </button>
+                                                            </ComposerButton>
                                                         ))}
                                                     {!messages.some(
                                                         (m) =>
@@ -708,36 +775,51 @@ export const ConversationPane = memo(function ConversationPane({
                         ) : null}
                     </div>
                     <ComposerInput
+                        ref={composerInput}
+                        expanded={formattingOpen}
+                        onOpenFormatting={supportsFormatting ? () => setShowFormatting(true) : undefined}
+                        onActiveFormats={messengerConversation ? setActiveFormats : undefined}
+                        zaloStyles={zaloConversation ? zaloStyles : undefined}
+                        draftRevision={zaloConversation ? draftRevision : undefined}
+                        onToggleFormatting={() => setShowFormatting((open) => !open)}
+                        onZaloActive={setZaloActiveFormats}
+                        onZaloStyles={(styles, text, caret, edits, savedMentions) => updateDraft(text, caret, savedMentions ?? edits?.reduceRight(
+                            (rows, edit) => replaceMentionRange(rows, edit.start, edit.end, edit.text.length), mentionsRef.current,
+                        ), styles)}
                         value={draft}
                         disabled={!ready}
                         mentionGroup={mentionGroup && !quote && (conversation.platform === "zalo" || (capabilities?.mentionMode && capabilities.mentionMode !== "none")) ? conversation.id : undefined}
                         mentionEveryone={conversation.platform === "zalo" || capabilities?.mentionMode === "full"}
                         mentions={mentions}
                         onMention={(text, start, end, mention) => {
-                            const delta = text.length - draft.length;
-                            const remaining = mentions.filter((row) => row.pos + row.len <= start || row.pos >= end)
-                                .map((row) => row.pos >= end ? { ...row, pos: row.pos + delta } : row);
+                            const remaining = replaceMentionRange(mentions, start, end, text.length - draft.length + end - start);
                             updateDraft(text, undefined, [...remaining, mention].sort((a, b) => a.pos - b.pos));
                         }}
-                        onChange={updateDraft}
+                        onChange={(text, caret, replacements) => updateDraft(text, caret, replacements?.reduceRight(
+                            (rows, edit) => replaceMentionRange(rows, edit.start, edit.end, edit.text.length),
+                            mentionsRef.current,
+                        ))}
                         onSend={() => void send()}
                     />
                 </div>
-                <button
+                <GlassButton
                     type="button"
+                    tint={hasContent ? 1 : 0.32}
+                    pull={false}
+                    shadow={false}
                     disabled={!canSend || !ready || submitting || mediaBusy || (!hasContent && !!quote?.edit)}
                     aria-label={hasContent ? "Gửi" : `Gửi nhanh ${quickSymbol}`}
-                    title={hasContent ? "Gửi · Enter" : `Gửi nhanh ${quickSymbol}`}
+                    title={hasContent ? (formattingOpen ? "Gửi" : "Gửi · Enter") : `Gửi nhanh ${quickSymbol}`}
                     onClick={() => void send(!hasContent)}
                     data-compose-content={hasContent ? "" : undefined}
-                    className={`conversation-send mb-1 grid size-11 shrink-0 place-items-center rounded-xl disabled:opacity-40 ${hasContent ? "bg-[var(--brand)] text-[var(--on-brand)] hover:brightness-95" : "text-[var(--conversation-action,var(--brand))] hover:bg-[var(--selected)]"}`}
+                    className="conversation-send relative h-12! w-12 shrink-0 px-0! [&_svg]:size-5!"
                 >
                     {hasContent ? <Send size={22} aria-hidden="true" /> : quickEmojiImage ? (
                         <img src={quickEmojiImage} alt="" className="size-7 object-contain" />
                     ) : quickEmoji ? (
                         <span aria-hidden="true" className="text-[25px] leading-none"><EmojiText text={quickEmoji} /></span>
                     ) : <ThumbsUp size={23} aria-hidden="true" />}
-                </button>
+                </GlassButton>
             </div>
         </section>
     );
@@ -759,6 +841,14 @@ function OutboxMessage({
     const [busy, setBusy] = useState(false);
     const close = useCallback(() => setMenu(null), []);
     const manageable = item.state === "failed" || item.state === "unknown";
+    const message: Message = {
+        id: item.id,
+        body: item.body,
+        sourceTime: item.createdAt ?? 0,
+        selfSent: true,
+        fixture: false,
+        contentType: "text",
+    };
     const menuItem =
         "block min-h-11 w-full rounded-xl px-3 text-left text-sm hover:bg-[var(--selected)]";
 
@@ -774,7 +864,7 @@ function OutboxMessage({
 
     return (
         <div
-            className="mt-3 flex items-center justify-end gap-1 [&>article]:ml-0 [&>article]:min-w-0"
+            className="mt-3 grid grid-cols-[auto_minmax(0,auto)] items-center justify-end gap-x-1 [&>article]:col-start-2"
             onContextMenu={
                 manageable && !busy ? (event) => {
                     event.preventDefault();
@@ -802,18 +892,8 @@ function OutboxMessage({
                     <MoreVertical size={18} aria-hidden="true" />
                 </button>
             ) : null}
-            <MessageBubble
-                group={group}
-                status={item.state}
-                message={{
-                    id: item.id,
-                    body: item.body,
-                    sourceTime: item.createdAt ?? 0,
-                    selfSent: true,
-                    fixture: false,
-                    contentType: "text",
-                }}
-            />
+            <MessageBubble message={message} pendingStyles={item.zaloStyles} />
+            <MessageMetadata message={message} group={group} status={item.state} className="col-start-2" />
             {manageable && menu ? (
                 <MessageContextMenu x={menu.x} y={menu.y} onClose={close}>
                     {item.state === "failed" && item.providerId === null ? (
@@ -938,26 +1018,20 @@ const TimelineRow = memo(function TimelineRow({
                 <div
                     id={`message-${message.id}`}
                     data-message-group-position={position}
-                    className={`flex items-end gap-2.5 ${first ? "" : previous ? "mt-[3px]" : "mt-3"} ${message.selfSent ? "flex-row-reverse" : ""}`}
+                    className={`grid items-end gap-x-2.5 ${first ? "" : previous ? "mt-[3px]" : "mt-3"} ${message.selfSent ? "grid-cols-1" : "grid-cols-[2rem_minmax(0,1fr)]"}`}
                 >
-                    {!message.selfSent ? (
-                        next ? (
-                            <div className={"w-8 shrink-0"} />
-                        ) : (
-                            <Avatar
-                                name={sender}
-                                platform={platform}
-                                conversationId={
-                                    fixture ? undefined : conversationId
-                                }
-                                messageId={message.id}
-                                senderKey={message.senderKey ?? undefined}
-                                size={"bubble"}
-                            />
-                        )
+                    {!message.selfSent && !next ? (
+                        <Avatar
+                            name={sender}
+                            platform={platform}
+                            conversationId={fixture ? undefined : conversationId}
+                            messageId={message.id}
+                            senderKey={message.senderKey ?? undefined}
+                            size="bubble"
+                        />
                     ) : null}
                     <div
-                        className={`flex min-w-0 flex-1 flex-col ${message.selfSent ? "items-end" : "items-start"}`}
+                        className={`flex min-w-0 flex-col ${message.selfSent ? "items-end" : "col-start-2 items-start"}`}
                     >
                         {!previous && !message.selfSent ? (
                             <p
@@ -969,7 +1043,6 @@ const TimelineRow = memo(function TimelineRow({
                         ) : null}
                         <MessageBubble
                             message={message}
-                            group={kind === "group"}
                             position={position}
                             onOpenLink={fixture ? undefined : openLink}
                         >
@@ -994,6 +1067,9 @@ const TimelineRow = memo(function TimelineRow({
                             ) : null}
                         </MessageBubble>
                     </div>
+                    {!next ? (
+                        <MessageMetadata message={message} group={kind === "group"} className={message.selfSent ? "" : "col-start-2"} />
+                    ) : null}
                 </div>
             )}
         </Fragment>

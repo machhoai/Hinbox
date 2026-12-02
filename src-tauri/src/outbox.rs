@@ -18,6 +18,8 @@ pub struct OutboxItem {
     pub state: String,
     pub provider_id: Option<String>,
     pub echoed: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub zalo_styles: Vec<crate::zalo_styles::ZaloStyle>,
 }
 pub struct Dispatch {
     pub id: String,
@@ -25,6 +27,7 @@ pub struct Dispatch {
     pub thread: String,
     pub kind: String,
     pub mentions: Vec<crate::mentions::Mention>,
+    pub styles: Vec<crate::zalo_styles::ZaloStyle>,
 }
 impl Database {
     pub fn outbox_pending(&self, id: &str) -> Result<bool, CoreError> {
@@ -42,11 +45,22 @@ impl Database {
     pub fn queue_text(&mut self, input: DraftInput, client_id: &str) -> Result<String, CoreError> {
         self.queue_text_with_mentions(input, client_id, &[])
     }
+    #[cfg(test)]
     pub fn queue_text_with_mentions(
         &mut self,
         input: DraftInput,
         client_id: &str,
         mentions: &[crate::mentions::Mention],
+    ) -> Result<String, CoreError> {
+        self.queue_formatted_text(input, client_id, mentions, &[])
+    }
+
+    pub fn queue_formatted_text(
+        &mut self,
+        input: DraftInput,
+        client_id: &str,
+        mentions: &[crate::mentions::Mention],
+        styles: &[crate::zalo_styles::ZaloStyle],
     ) -> Result<String, CoreError> {
         input.validate()?;
         if !crate::mentions::valid(&input.body, mentions) {
@@ -60,22 +74,24 @@ impl Database {
         if input.body.trim().is_empty() || uuid::Uuid::parse_str(client_id).is_err() {
             return Err(CoreError::Invalid);
         }
+        let style_data = crate::zalo_styles::storage(&input.body, styles)?;
         let tx = self.connection.transaction()?;
-        let valid: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM conversations c JOIN accounts a ON a.id=c.account_id JOIN session_references s ON s.account_id=a.id WHERE c.id=?1 AND c.fixture=0 AND a.platform IN ('zalo','messenger') AND s.vault_key=a.platform||'-primary')", [&input.conversation_id], |r| r.get(0))?;
+        let valid: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM conversations c JOIN accounts a ON a.id=c.account_id JOIN session_references s ON s.account_id=a.id WHERE c.id=?1 AND c.fixture=0 AND a.platform IN ('zalo','messenger') AND s.vault_key=a.platform||'-primary' AND (?2 IS NULL OR a.platform='zalo'))", params![input.conversation_id,style_data], |r| r.get(0))?;
         if !valid {
             return Err(CoreError::Invalid);
         }
-        let existing: Option<(String, String, String, Option<String>)> = tx
+        let existing: Option<(String, String, String, Option<String>, Option<String>)> = tx
             .query_row(
-                "SELECT o.id,o.conversation_id,o.body,m.data FROM outbox o LEFT JOIN outbox_mentions m ON m.outbox_id=o.id WHERE o.client_id=?1",
+                "SELECT o.id,o.conversation_id,o.body,m.data,s.data FROM outbox o LEFT JOIN outbox_mentions m ON m.outbox_id=o.id LEFT JOIN outbox_zalo_styles s ON s.outbox_id=o.id WHERE o.client_id=?1",
                 [client_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?,r.get(4)?)),
             )
             .optional()?;
-        if let Some((id, cid, body, saved_mentions)) = existing {
+        if let Some((id, cid, body, saved_mentions, saved_styles)) = existing {
             return if cid == input.conversation_id
                 && body == input.body
                 && saved_mentions == mention_data
+                && saved_styles == style_data
             {
                 Ok(id)
             } else {
@@ -93,9 +109,15 @@ impl Database {
                 params![id, data],
             )?;
         }
+        if let Some(data) = &style_data {
+            tx.execute(
+                "INSERT INTO outbox_zalo_styles VALUES(?1,?2)",
+                params![id, data],
+            )?;
+        }
         tx.execute(
-            "DELETE FROM drafts WHERE conversation_id=?1 AND body=?2 AND (SELECT data FROM draft_mentions WHERE conversation_id=?1) IS ?3",
-            params![input.conversation_id, input.body, mention_data],
+            "DELETE FROM drafts WHERE conversation_id=?1 AND body=?2 AND (SELECT data FROM draft_mentions WHERE conversation_id=?1) IS ?3 AND (SELECT data FROM draft_zalo_styles WHERE conversation_id=?1) IS ?4",
+            params![input.conversation_id, input.body, mention_data,style_data],
         )?;
         tx.commit()?;
         Ok(id)
@@ -104,14 +126,20 @@ impl Database {
         if conversation.is_empty() || conversation.len() > 128 {
             return Err(CoreError::Invalid);
         }
-        let mut q = self.connection.prepare("SELECT o.id,o.body,o.state,o.provider_id,EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=o.conversation_id AND m.source_id=o.provider_id AND m.self_sent=1),o.created_at FROM (SELECT * FROM outbox WHERE conversation_id=?1 ORDER BY created_at DESC,id DESC LIMIT 200) o ORDER BY o.created_at,o.id")?;
+        let mut q = self.connection.prepare("SELECT o.id,o.body,o.state,o.provider_id,EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=o.conversation_id AND m.source_id=o.provider_id AND m.self_sent=1),o.created_at,s.data FROM (SELECT * FROM outbox WHERE conversation_id=?1 ORDER BY created_at DESC,id DESC LIMIT 200) o LEFT JOIN outbox_zalo_styles s ON s.outbox_id=o.id ORDER BY o.created_at,o.id")?;
         Ok(q.query_map([conversation], |r| {
+            let body: String = r.get(1)?;
+            let data: Option<String> = r.get(6)?;
+            let zalo_styles = data
+                .and_then(|data| crate::zalo_styles::decode(&body, &data))
+                .unwrap_or_default();
             Ok(OutboxItem {
                 id: r.get(0)?,
-                body: r.get(1)?,
+                body,
                 state: r.get(2)?,
                 provider_id: r.get(3)?,
                 echoed: r.get(4)?,
+                zalo_styles,
                 created_at: r.get(5)?,
             })
         })?
@@ -152,14 +180,21 @@ impl Database {
         let tx = self.connection.transaction()?;
         loop {
             let row = tx.query_row(
-                "SELECT o.id,o.body,c.source_id,c.kind,m.data,c.id FROM outbox o JOIN conversations c ON c.id=o.conversation_id LEFT JOIN outbox_mentions m ON m.outbox_id=o.id WHERE c.account_id=?1 AND o.state='queued' ORDER BY o.created_at,o.id LIMIT 1",
+                "SELECT o.id,o.body,c.source_id,c.kind,m.data,c.id,s.data FROM outbox o JOIN conversations c ON c.id=o.conversation_id LEFT JOIN outbox_mentions m ON m.outbox_id=o.id LEFT JOIN outbox_zalo_styles s ON s.outbox_id=o.id WHERE c.account_id=?1 AND o.state='queued' ORDER BY o.created_at,o.id LIMIT 1",
                 [account],
-                |r| Ok((Dispatch {id:r.get(0)?,body:r.get(1)?,thread:r.get(2)?,kind:r.get(3)?,mentions:Vec::new()}, r.get::<_,Option<String>>(4)?, r.get::<_,String>(5)?)),
+                |r| Ok((Dispatch {id:r.get(0)?,body:r.get(1)?,thread:r.get(2)?,kind:r.get(3)?,mentions:Vec::new(),styles:Vec::new()}, r.get::<_,Option<String>>(4)?, r.get::<_,String>(5)?,r.get::<_,Option<String>>(6)?)),
             ).optional()?;
-            let Some((mut item, stored, conversation)) = row else {
+            let Some((mut item, stored, conversation, style_data)) = row else {
                 tx.commit()?;
                 return Ok(None);
             };
+            if let Some(data) = style_data {
+                let Some(styles) = crate::zalo_styles::decode(&item.body, &data) else {
+                    tx.execute("UPDATE outbox SET state='failed' WHERE id=?1", [&item.id])?;
+                    continue;
+                };
+                item.styles = styles;
+            }
             if let Some(data) = stored {
                 let mentions = serde_json::from_str::<Vec<crate::mentions::Mention>>(&data).ok();
                 if let Some(mentions) = mentions
@@ -289,10 +324,17 @@ mod tests {
                 len: 10,
             },
         ];
-        db.save_draft_mentions(input(), &mentions).unwrap();
+        let styles = [crate::zalo_styles::ZaloStyle {
+            start: 0,
+            len: 2,
+            st: "f_20".into(),
+        }];
+        db.save_formatted_draft(input(), &mentions, &styles)
+            .unwrap();
         drop(db);
         let mut db = Database::open(&path).unwrap();
         assert_eq!(db.mention_draft(&id).unwrap().mentions[0].uid, "101");
+        assert_eq!(db.mention_draft(&id).unwrap().styles[0].st, "f_20");
         let key = uuid::Uuid::new_v4().to_string();
         mentions[0].uid = "102".into();
         assert!(
@@ -306,16 +348,22 @@ mod tests {
         );
         mentions[0].uid = "101".into();
         let queued = db
-            .queue_text_with_mentions(input(), &key, &mentions)
+            .queue_formatted_text(input(), &key, &mentions, &styles)
             .unwrap();
         assert_eq!(
-            db.queue_text_with_mentions(input(), &key, &mentions)
+            db.queue_formatted_text(input(), &key, &mentions, &styles)
                 .unwrap(),
             queued
         );
         assert!(db.queue_text(input(), &key).is_err());
+        assert!(
+            db.queue_text_with_mentions(input(), &key, &mentions)
+                .is_err()
+        );
         assert!(db.mention_draft(&id).unwrap().mentions.is_empty());
         let item = db.claim_text(&account).unwrap().unwrap();
+        assert_eq!(item.styles[0].st, "f_20");
+        assert_eq!(db.outbox(&id).unwrap()[0].zalo_styles[0].len, 2);
         assert_eq!(
             serde_json::to_string(&item.mentions).unwrap(),
             serde_json::to_string(&mentions).unwrap()

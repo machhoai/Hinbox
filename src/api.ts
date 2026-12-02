@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { z } from "zod";
+import { ZaloStyles, type ZaloStyle } from "./zalo-format";
 import {
   SnapshotSchema,
   ConversationPageSchema,
@@ -113,6 +114,7 @@ export const api = {
     body: string,
     clientId: string,
     mentions?: Mention[],
+    styles?: ZaloStyle[],
   ) {
     await draftWrites.get(conversationId)?.catch(() => {});
     return z
@@ -123,6 +125,7 @@ export const api = {
           input: { version: 1, conversationId, body },
           clientId,
           ...(mentions?.length ? { mentions } : {}),
+          ...(styles?.length ? { styles } : {}),
         }),
       );
   },
@@ -207,11 +210,20 @@ export const api = {
   async mentionDraft(conversationId: string) {
     await draftWrites.get(conversationId)?.catch(() => {});
     return z
-      .object({ body: z.string(), mentions: z.array(MentionSchema).max(100) })
+      .object({
+        body: z.string(),
+        mentions: z.array(MentionSchema).max(100),
+        styles: ZaloStyles.optional(),
+      })
       .strict()
       .parse(await invoke("get_mention_draft", { version: 1, conversationId }));
   },
-  async saveDraft(conversationId: string, body: string, mentions?: Mention[]) {
+  async saveDraft(
+    conversationId: string,
+    body: string,
+    mentions?: Mention[],
+    styles?: ZaloStyle[],
+  ) {
     const previous = draftWrites.get(conversationId) ?? Promise.resolve();
     const pending = previous
       .catch(() => {})
@@ -219,6 +231,7 @@ export const api = {
         invoke<void>("save_draft", {
           input: { version: 1, conversationId, body },
           ...(mentions?.length ? { mentions } : {}),
+          ...(styles?.length ? { styles } : {}),
         }),
       );
     draftWrites.set(conversationId, pending);

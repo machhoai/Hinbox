@@ -1,5 +1,6 @@
 import { normalizeZaloMessage } from "./normalize.mjs";
 import { incomingMentions } from "./mentions.mjs";
+import { incomingStyles } from "./styles.mjs";
 import { emojiByReactionIcon } from "./reactions.mjs";
 import { mediaURL, sourceID } from "../protocol/media.mjs";
 export function zaloReceipts(event, state, ownId) {
@@ -147,6 +148,13 @@ export function richZaloMessage(
     sender: String(d.uidFrom ?? ""),
     self: base.selfSent,
   };
+  if (base.contentType === "text" && base.body === content) {
+    const styles = incomingStyles(
+      base.body,
+      d.textProperties ?? d.propertyExt?.textProperties ?? d.styles ?? d.propertyExt,
+    );
+    if (styles) context.zaloStyles = styles;
+  }
   if (
     base.kind === "group" &&
     base.contentType === "text" &&
@@ -156,6 +164,7 @@ export function richZaloMessage(
     if (mentions.length) context.mentions = mentions;
   }
   if (Buffer.byteLength(JSON.stringify(context)) > 60000) context.quote = null;
+  if (context.zaloStyles && Buffer.byteLength(JSON.stringify(context)) > 60000) delete context.zaloStyles;
   const attachments = [];
   const action = content?.action;
   if (d.msgType === "chat.recommended" && [

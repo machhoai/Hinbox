@@ -1,3 +1,4 @@
+import emojiRegex from "emoji-regex";
 import type { Message } from "./contracts";
 
 const mediaPlaceholder =
@@ -35,4 +36,19 @@ export function isStandaloneMedia(message: Message): boolean {
     !!message.rich?.attachments.length &&
     !messageBody(message).trim()
   );
+}
+
+export function standaloneMessageEmoji(message: Message): string | undefined {
+  const { rich } = message;
+  if (
+    message.contentType !== "text" ||
+    message.mentions?.length ||
+    rich?.recalled ||
+    rich?.attachments.length ||
+    rich?.linkPreviews?.length ||
+    rich?.replyText
+  ) return;
+
+  const text = message.body.trim();
+  return emojiRegex().exec(text)?.[0] === text ? text : undefined;
 }

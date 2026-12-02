@@ -1,6 +1,7 @@
 import { convertFileSrc, invoke } from "@tauri-apps/api/core";
 import { z } from "zod";
 import type { Message } from "./contracts";
+import type { ZaloStyle } from "./zalo-format";
 
 export async function saveMessageAttachment(
   file: NonNullable<Message["rich"]>["attachments"][number],
@@ -192,12 +193,14 @@ export const richApi = {
     body = "",
     file?: StagedFile,
     clientId: string = crypto.randomUUID(),
+    styles?: ZaloStyle[],
   ) =>
     z
       .string()
       .uuid()
       .parse(
         await invoke("g3_queue", {
+          ...(styles?.length ? { styles } : {}),
           input: {
             version: 1,
             conversationId,

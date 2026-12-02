@@ -32,7 +32,7 @@ it("retries a pending theme and clears the background after a reset", async () =
   });
   calls.invoke.mockImplementation(async (command, { cachedOnly }) => {
     if (command === "messenger_theme_generation") return [generation, pending];
-    if (cachedOnly || !available) return cached;
+    if (!available || (cachedOnly && pending)) return cached;
     pending = false;
     return { light: null, dark: null };
   });
@@ -52,7 +52,7 @@ it("retries a pending theme and clears the background after a reset", async () =
   available = true;
   clock.mockReturnValue(10_000);
   await act(async () => expect(await refresh()).toBe(true));
-  expect(result.current).toBeUndefined();
+  expect(result.current).toBeNull();
   await act(async () => expect(await refresh()).toBeUndefined());
 });
 
@@ -92,8 +92,6 @@ it("applies cached themes automatically and reads again only after theme invalid
   await waitFor(() =>
     expect(result.current?.style).toEqual(
       expect.objectContaining({
-        "--messenger-background-light":
-          "linear-gradient(150deg, #ff0000ff, #ff0000ff)",
         "--messenger-tint-light": "#ffc800",
         "--messenger-bubble-light": "#ffff30",
         "--messenger-bubble-dark": "#aaccbb",
@@ -103,6 +101,7 @@ it("applies cached themes automatically and reads again only after theme invalid
       }),
     ),
   );
+  expect(result.current?.wallpaper.light?.gradient).toBe("linear-gradient(150deg, #ff0000ff, #ff0000ff)");
   expect(result.current?.quickEmoji).toBe("🌻");
   await refresh?.();
   expect(
@@ -113,15 +112,43 @@ it("applies cached themes automatically and reads again only after theme invalid
   await waitFor(() =>
     expect(result.current?.style).toEqual(
       expect.objectContaining({
-        "--messenger-background-light": expect.stringContaining("#00ff00ff"),
         "--messenger-tint-light": "#008833",
       }),
     ),
   );
+  expect(result.current?.wallpaper.light?.gradient).toContain("#00ff00ff");
   expect(result.current?.quickEmoji).toBe("🎉");
   expect(
     calls.invoke.mock.calls.filter(([name]) => name === "read_messenger_theme"),
   ).toHaveLength(2);
   rerender({ id: "second" });
   expect(result.current).toBeUndefined();
+});
+
+it("reuses recently viewed themes and reloads a changed generation", async () => {
+  let generation = 1;
+  let refresh!: () => Promise<void | boolean>;
+  calls.watch.mockImplementation((read: typeof refresh) => {
+    refresh = read;
+    return () => {};
+  });
+  calls.invoke.mockImplementation(async (command, { conversationId }) => {
+    if (command === "messenger_theme_generation") return [generation, false];
+    if (conversationId === "second") return null;
+    return { light: { colors: [generation === 1 ? "#ff0000ff" : "#00ff00ff"] }, dark: null };
+  });
+  const { result, rerender } = renderHook(({ id }) => useMessengerTheme(id), {
+    initialProps: { id: "first" },
+  });
+  await act(async () => void (await refresh()));
+  rerender({ id: "second" });
+  await act(async () => void (await refresh()));
+  expect(result.current).toBeNull();
+  rerender({ id: "first" });
+  expect(result.current?.wallpaper.light?.gradient).toContain("#ff0000ff");
+  await act(async () => void (await refresh()));
+  expect(calls.invoke.mock.calls.filter(([command]) => command === "read_messenger_theme")).toHaveLength(2);
+  generation++;
+  await act(async () => void (await refresh()));
+  expect(result.current?.wallpaper.light?.gradient).toContain("#00ff00ff");
 });

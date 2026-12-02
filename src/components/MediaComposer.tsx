@@ -1,4 +1,12 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import Bold from "lucide-react/icons/bold";
+import Code from "lucide-react/icons/code";
+import CodeXml from "lucide-react/icons/code-xml";
+import Italic from "lucide-react/icons/italic";
+import List from "lucide-react/icons/list";
+import ListOrdered from "lucide-react/icons/list-ordered";
+import Strikethrough from "lucide-react/icons/strikethrough";
+import Type from "lucide-react/icons/type";
 import {
   Paperclip,
   Mic,
@@ -11,6 +19,20 @@ import {
 } from "../icons";
 import { errorText } from "../api";
 import { richApi, inspectMedia, mediaURL, type StagedFile } from "../rich-api";
+import type { ComposerFormat, TextFormat } from "../composer-format";
+import { ComposerButton } from "./ComposerButton";
+import { ZaloFormatTools } from "./ZaloFormatTools";
+import type { ZaloCommand, ZaloToken } from "../zalo-format";
+
+const formatTools = [
+  { id: "bold", label: "In đậm", Icon: Bold },
+  { id: "italic", label: "In nghiêng", Icon: Italic },
+  { id: "strike", label: "Gạch ngang", Icon: Strikethrough },
+  { id: "monospace", label: "Chữ đơn cách", Icon: Code },
+  { id: "code", label: "Khối mã nhiều dòng", Icon: CodeXml },
+  { id: "bullet", label: "Danh sách dấu đầu dòng", Icon: List },
+  { id: "number", label: "Danh sách đánh số", Icon: ListOrdered },
+] as const;
 
 export function MediaComposer({
   disabled,
@@ -19,6 +41,7 @@ export function MediaComposer({
   onBusyChange,
   onError,
   children,
+  formatting,
 }: {
   disabled: boolean;
   files: StagedFile[];
@@ -26,10 +49,19 @@ export function MediaComposer({
   onBusyChange: (busy: boolean) => void;
   onError: (error: string) => void;
   children?: ReactNode;
+  formatting?: {
+    expanded: boolean;
+    activeFormats: TextFormat[];
+    disabled: boolean;
+    onToggle: () => void;
+    onFormat: (format: ComposerFormat) => void;
+    zalo?: { active: ZaloToken[]; onFormat: (command: ZaloCommand) => void };
+  };
 }) {
   const [busy, setBusy] = useState(false),
     [recording, setRecording] = useState(false);
   const setFiles = onFilesChange;
+  const formatToolsId = useId();
   const busyLock = useRef(false);
   function processing(value: boolean) {
     busyLock.current = value;
@@ -137,9 +169,6 @@ export function MediaComposer({
       }
     }
   }
-  const toolBase =
-    "grid size-9 shrink-0 place-items-center rounded-xl hover:bg-[var(--selected)] disabled:opacity-40";
-  const tool = `${toolBase} text-[var(--conversation-action,var(--ink-muted))]`;
   return (
     <>
       {files.length ? (
@@ -206,7 +235,7 @@ export function MediaComposer({
                     />
                   ) : null}
                 </div>
-                <button
+                <ComposerButton
                   type="button"
                   disabled={disabled || busy}
                   aria-label={`Bỏ ${file.name}`}
@@ -215,38 +244,49 @@ export function MediaComposer({
                       current.filter((f) => f.id !== file.id),
                     )
                   }
-                  className="grid size-7 shrink-0 place-items-center rounded-lg hover:bg-[var(--selected)]"
+                  className="h-7! min-w-7! [&_svg]:size-3.5!"
                 >
                   <X size={14} />
-                </button>
+                </ComposerButton>
               </li>
             );
           })}
         </ul>
       ) : null}
-      <div className="flex items-center gap-1 pb-1 text-[var(--ink)]">
+      <div className="flex flex-wrap items-center gap-1 pb-1 text-[var(--ink)]">
+        {formatting && (
+          <ComposerButton
+            aria-label="Định dạng tin nhắn"
+            title="Định dạng tin nhắn"
+            aria-pressed={formatting.expanded}
+            aria-controls={formatToolsId}
+            disabled={formatting.disabled}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={formatting.onToggle}
+          >
+            <Type aria-hidden="true" />
+          </ComposerButton>
+        )}
         {children}
-        <button
+        <ComposerButton
           type="button"
           aria-label="Thêm ảnh"
           title="Thêm ảnh"
           disabled={disabled || busy || recording || files.length >= 10}
           onClick={() => void pick(true)}
-          className={tool}
         >
           <ImageIcon size={19} />
-        </button>
-        <button
+        </ComposerButton>
+        <ComposerButton
           type="button"
           aria-label="Thêm tệp"
           title="Thêm tệp"
           disabled={disabled || busy || recording || files.length >= 10}
           onClick={() => void pick()}
-          className={tool}
         >
           <Paperclip size={19} />
-        </button>
-        <button
+        </ComposerButton>
+        <ComposerButton
           type="button"
           aria-label={recording ? "Dừng ghi âm" : "Ghi âm"}
           title={recording ? "Dừng ghi âm" : "Ghi âm"}
@@ -256,16 +296,15 @@ export function MediaComposer({
             (!recording && files.length >= 10)
           }
           onClick={() => (recording ? recorder.current?.stop() : void start())}
-          className={recording ? `${toolBase} text-[var(--danger)]` : tool}
+          className={recording ? "text-[var(--danger)]!" : undefined}
         >
           {recording ? <Square size={18} /> : <Mic size={19} />}
-        </button>
+        </ComposerButton>
         {recording ? (
-          <button
+          <ComposerButton
             type="button"
             aria-label="Hủy ghi âm"
             title="Hủy ghi âm"
-            className={tool}
             onClick={() => {
               cancelled.current = true;
               recorder.current?.stop();
@@ -274,7 +313,7 @@ export function MediaComposer({
             }}
           >
             <X size={17} />
-          </button>
+          </ComposerButton>
         ) : null}
         {busy || recording ? (
           <span role="status" className="text-[11px] text-[var(--ink-muted)]">
@@ -282,6 +321,50 @@ export function MediaComposer({
           </span>
         ) : null}
       </div>
+      {formatting && (
+        <div id={formatToolsId} hidden={!formatting.expanded}>
+          {formatting.expanded && (
+            <div
+              role="group"
+              aria-label="Công cụ định dạng"
+              className="flex flex-wrap gap-1 pb-2 pt-1"
+            >
+              {formatting.zalo ? (
+                <ZaloFormatTools
+                  {...formatting.zalo}
+                  disabled={formatting.disabled}
+                />
+              ) : (
+                formatTools.map(({ id, label, Icon }) => (
+                  <ComposerButton
+                    key={id}
+                    aria-label={label}
+                    title={label}
+                    aria-pressed={
+                      id === "bullet" || id === "number"
+                        ? undefined
+                        : formatting.activeFormats.includes(id)
+                    }
+                    aria-keyshortcuts={
+                      id === "bold"
+                        ? "Control+B"
+                        : id === "italic"
+                          ? "Control+I"
+                          : undefined
+                    }
+                    disabled={formatting.disabled}
+                    className="aria-pressed:outline-1 aria-pressed:outline-offset-[-1px] aria-pressed:outline-[var(--conversation-action,var(--brand))] aria-pressed:before:pointer-events-none aria-pressed:before:absolute aria-pressed:before:inset-0 aria-pressed:before:rounded-[inherit] aria-pressed:before:bg-[color-mix(in_srgb,var(--selected)_65%,transparent)]"
+                    onMouseDown={(event) => event.preventDefault()}
+                    onClick={() => formatting.onFormat(id)}
+                  >
+                    <Icon aria-hidden="true" className="relative" />
+                  </ComposerButton>
+                ))
+              )}
+            </div>
+          )}
+        </div>
+      )}
     </>
   );
 }

@@ -57,3 +57,13 @@ export function useThemePreference() {
     () => preference,
   );
 }
+
+export function useDarkTheme() {
+  return useSyncExternalStore(
+    (callback) => {
+      listeners.add(callback);
+      return () => listeners.delete(callback);
+    },
+    () => document.documentElement.dataset.theme === "dark",
+  );
+}

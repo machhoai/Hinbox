@@ -11,3 +11,4 @@ scripts/g0
 tests/g0
 
 src/generated
+src/components/liquid-glass

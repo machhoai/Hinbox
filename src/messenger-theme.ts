@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useEffectEvent, useMemo, useState, type CSSProperties } from "react";
 import { z } from "zod";
 import { watchDatabase } from "./database-updates";
 import { findEmoji } from "./emoji";
@@ -33,44 +33,28 @@ const responseSchema = z
 type Theme = z.infer<typeof responseSchema>;
 type Variant = z.infer<typeof variant>;
 type LoadedTheme = {
-  id: string;
+  generation?: number;
   value: Theme;
-  light?: string;
-  dark?: string;
   quickEmoji?: string;
   quickImage?: string;
 };
 type ThemeStyle = CSSProperties & {
-  "--messenger-background-light"?: string;
   "--messenger-tint-light"?: string;
 };
+export type ConversationWallpaper = { image?: string; gradient?: string };
 
 const refreshRetryMs = 10_000;
 const maxRefreshAttempts = 5;
 
-function localImage(image?: string | null) {
-  if (!image) return undefined;
-  const comma = image.indexOf(",");
-  const contentType = image.slice(5, image.indexOf(";"));
-  const bytes = Uint8Array.from(atob(image.slice(comma + 1)), (char) =>
-    char.charCodeAt(0),
-  );
-  return URL.createObjectURL(new Blob([bytes], { type: contentType }));
-}
-
-function layer(value: Variant | null, image?: string | null) {
+function layer(value: Variant | null, fallbackImage?: string | null): ConversationWallpaper | undefined {
   if (!value) return undefined;
+  const image = value.image ?? fallbackImage ?? undefined;
   if (!value.colors.length && !image) return undefined;
   const stops =
     value.colors.length === 1
       ? [value.colors[0], value.colors[0]]
       : value.colors;
-  return [
-    image ? `url("${image}")` : null,
-    stops.length ? `linear-gradient(150deg, ${stops.join(", ")})` : null,
-  ]
-    .filter(Boolean)
-    .join(", ");
+  return { image, gradient: stops.length ? `linear-gradient(150deg, ${stops.join(", ")})` : undefined };
 }
 
 function luminance(color: string) {
@@ -104,15 +88,17 @@ function palette(value: Variant | null | undefined) {
 }
 
 export function useMessengerTheme(conversationId: string | null) {
-  const [current, setCurrent] = useState<LoadedTheme | null>(null);
+  const [cache, setCache] = useState(() => new Map<string, LoadedTheme>());
+  const cachedFor = useEffectEvent((id: string) => cache.get(id));
   useEffect(() => {
     if (!conversationId || !isTauri()) return;
+    const cached = cachedFor(conversationId);
     let disposed = false;
     let generation: number | undefined;
+    let wasPending = false;
     let attempts = 0;
     let retryAt = 0;
-    let images = new Map<string, string>();
-    const read = async (cachedOnly: boolean) => {
+    const read = async (cachedOnly: boolean, revision: number | undefined, keepMissing: boolean) => {
       const value = responseSchema.parse(
         await invoke("read_messenger_theme", {
           version: 1,
@@ -120,30 +106,19 @@ export function useMessengerTheme(conversationId: string | null) {
           cachedOnly,
         }),
       );
-      if (!disposed && (!cachedOnly || value !== null)) {
-        const next = new Map<string, string>();
-        const imageURL = (image?: string | null) => {
-          if (!image) return undefined;
-          const url = next.get(image) ?? images.get(image) ?? localImage(image);
-          if (url) next.set(image, url);
-          return url;
-        };
+      if (!disposed && (value !== null || !keepMissing)) {
         const quickEmoji =
           value?.quickEmoji && findEmoji(value.quickEmoji)
             ? value.quickEmoji
             : undefined;
-        setCurrent({
-          id: conversationId,
-          value,
-          light: imageURL(value?.light?.image),
-          dark: imageURL(value?.dark?.image),
-          quickEmoji,
-          quickImage: quickEmoji ? imageURL(value?.quickImage) : undefined,
+        setCache((entries) => {
+          const next = new Map(entries);
+          next.delete(conversationId);
+          next.set(conversationId, { generation: revision, value, quickEmoji, quickImage: quickEmoji ? value?.quickImage ?? undefined : undefined });
+          const oldest = next.keys().next().value;
+          if (next.size > 8 && oldest !== undefined) next.delete(oldest);
+          return next;
         });
-        images.forEach((url, image) => {
-          if (!next.has(image)) URL.revokeObjectURL(url);
-        });
-        images = next;
       }
     };
     const stop = watchDatabase(async () => {
@@ -156,20 +131,34 @@ export function useMessengerTheme(conversationId: string | null) {
       );
       if (disposed) return;
       const previous = generation;
-      if (previous === undefined) await read(true);
+      const becameFresh = wasPending && !needsRefresh;
+      if (previous === undefined && cached?.generation !== next)
+        await read(true, needsRefresh ? undefined : next, needsRefresh);
+      else if (previous === undefined && cached) {
+        setCache((entries) => {
+          const recent = new Map(entries);
+          recent.delete(conversationId);
+          recent.set(conversationId, cached);
+          return recent;
+        });
+      }
       if (disposed) return;
+      wasPending = needsRefresh;
       if (next !== previous) {
         generation = next;
         attempts = 0;
         retryAt = 0;
       }
-      if (!needsRefresh && (previous === undefined || next === previous))
+      if (!needsRefresh) {
+        if (previous !== undefined && (becameFresh || next !== previous))
+          await read(true, next, false);
         return;
+      }
       if (attempts >= maxRefreshAttempts) return;
       if (Date.now() < retryAt) return true;
       attempts += 1;
       try {
-        await read(false);
+        await read(false, undefined, false);
       } finally {
         retryAt =
           Date.now() + refreshRetryMs * Math.min(2 ** (attempts - 1), 4);
@@ -181,19 +170,18 @@ export function useMessengerTheme(conversationId: string | null) {
     return () => {
       disposed = true;
       stop();
-      images.forEach((url) => URL.revokeObjectURL(url));
     };
   }, [conversationId]);
 
-  const active = current?.id === conversationId ? current : null;
+  const active = conversationId ? cache.get(conversationId) : undefined;
   return useMemo(() => {
     const light = layer(
       active?.value?.light ?? null,
-      active?.light ?? active?.dark,
+      active?.value?.dark?.image,
     );
     const dark = layer(
       active?.value?.dark ?? null,
-      active?.dark ?? active?.light,
+      active?.value?.light?.image,
     );
     const lightVariant = palette(active?.value?.light);
     const darkVariant = palette(active?.value?.dark);
@@ -213,8 +201,6 @@ export function useMessengerTheme(conversationId: string | null) {
       lightSurfaces ||
       darkSurfaces
         ? {
-            "--messenger-background-light": light ?? dark,
-            "--messenger-background-dark": dark ?? light,
             "--messenger-bubble-light": lightPalette?.bubble,
             "--messenger-bubble-dark": darkPalette?.bubble,
             "--messenger-tint-light": lightPalette?.tint,
@@ -236,9 +222,11 @@ export function useMessengerTheme(conversationId: string | null) {
           }
         : undefined
     ) as ThemeStyle | undefined;
-    if (!style && !active?.quickEmoji) return undefined;
+    if (!active) return undefined;
+    if (!style && !active.quickEmoji) return null;
     return {
       style,
+      wallpaper: { light: light ?? dark, dark: dark ?? light },
       quickEmoji: active?.quickEmoji,
       quickImage: active?.quickImage,
     };

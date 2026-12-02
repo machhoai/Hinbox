@@ -1,6 +1,7 @@
 import { readFile, stat } from "node:fs/promises";
 import { imageSize } from "image-size";
 import { executeReaction } from "./reactions.mjs";
+import { providerStyles, validStyles } from "./styles.mjs";
 import {
   MAX_MEDIA_BYTES,
   fetchMedia,
@@ -208,13 +209,21 @@ export async function executeZaloOperation(api, frame, fetcher, signal) {
         );
       }
     } else if (frame.operation === "reply") {
+      if (frame.styles !== undefined && !validStyles(frame.body, frame.styles))
+        return result;
       if (!frame.context?.quote?.cliMsgId) {
         result.errorCode = "context_missing";
         return result;
       }
       mutation = true;
       response = await api.sendMessage(
-        { msg: frame.body, quote: frame.context.quote },
+        {
+          msg: frame.body,
+          quote: frame.context.quote,
+          ...(frame.styles?.length
+            ? { styles: providerStyles(frame.body, frame.styles) }
+            : {}),
+        },
         frame.threadId,
         type,
       );

@@ -373,6 +373,9 @@ impl LiveManager {
           if !item.mentions.is_empty() {
            frame["mentions"] = json!(item.mentions);
           }
+          if !item.styles.is_empty() {
+           frame["styles"] = json!(item.styles);
+          }
           write(&mut input,frame).await?;
          } else {
           let command=db.lock().map_err(|_|CoreError::Storage)?.claim_operation(account_id,&*vault.lock().map_err(|_|CoreError::Vault)?,OperationLane::Mutation)?;

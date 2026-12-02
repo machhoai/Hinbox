@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { useId, useRef, useState } from "react";
+import { useId, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { z } from "zod";
 import { api } from "../api";
@@ -7,6 +7,7 @@ import type { Message } from "../contracts";
 import { AlertCircle, Archive, Inbox, X } from "../icons";
 import { richApi } from "../rich-api";
 import { AttachmentCard } from "./AttachmentCard";
+import { GlassDropdownMenuItem } from "./liquid-glass/glass-dropdown-menu";
 
 const mailboxSchema = z.object({
   complete: z.boolean(),
@@ -64,11 +65,13 @@ const buttonClass =
 export function MessengerMailbox({
   connected,
   folder,
-  onOpen,
+  onClose,
+  style,
 }: {
   connected: boolean;
   folder: keyof typeof folders;
-  onOpen?: () => void;
+  onClose?: () => void;
+  style?: CSSProperties;
 }) {
   const { name, label, shortcut, Icon } = folders[folder];
   const title = useId();
@@ -107,24 +110,23 @@ export function MessengerMailbox({
     setMailbox(null);
     setFailed(false);
     setVisible(pageSize);
+    onClose?.();
   }
 
   return (
     <>
-      <button
-        type="button"
+      <GlassDropdownMenuItem
         aria-label={label}
         aria-haspopup="dialog"
-        className="inbox-shortcut"
-        onClick={() => {
-          onOpen?.();
+        style={style}
+        onSelect={() => {
           dialog.current?.showModal();
           void load();
         }}
       >
         <Icon size={16} aria-hidden="true" />
         <span>{shortcut}</span>
-      </button>
+      </GlassDropdownMenuItem>
       {createPortal(
         <dialog
           ref={dialog}

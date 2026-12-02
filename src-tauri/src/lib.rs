@@ -26,6 +26,7 @@ mod storage_paths;
 #[cfg(test)]
 mod supervisor;
 mod vault;
+mod zalo_styles;
 
 use database::Database;
 use domain::*;
@@ -147,13 +148,19 @@ fn queue_text(
     input: DraftInput,
     client_id: String,
     mentions: Option<Vec<mentions::Mention>>,
+    styles: Option<Vec<zalo_styles::ZaloStyle>>,
     state: tauri::State<'_, AppState>,
 ) -> Result<String, AppError> {
     state
         .db
         .lock()
         .map_err(|_| CoreError::Storage)?
-        .queue_text_with_mentions(input, &client_id, &mentions.unwrap_or_default())
+        .queue_formatted_text(
+            input,
+            &client_id,
+            &mentions.unwrap_or_default(),
+            &styles.unwrap_or_default(),
+        )
         .map_err(Into::into)
 }
 #[tauri::command]
@@ -498,13 +505,18 @@ fn get_draft(
 fn save_draft(
     input: DraftInput,
     mentions: Option<Vec<mentions::Mention>>,
+    styles: Option<Vec<zalo_styles::ZaloStyle>>,
     state: tauri::State<'_, AppState>,
 ) -> Result<(), AppError> {
     state
         .db
         .lock()
         .map_err(|_| CoreError::Storage)?
-        .save_draft_mentions(input, &mentions.unwrap_or_default())
+        .save_formatted_draft(
+            input,
+            &mentions.unwrap_or_default(),
+            &styles.unwrap_or_default(),
+        )
         .map_err(Into::into)
 }
 #[tauri::command]

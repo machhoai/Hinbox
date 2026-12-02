@@ -2,7 +2,7 @@ use crate::{domain::*, error::CoreError};
 use rusqlite::{Connection, params};
 use std::path::Path;
 
-pub(crate) const SCHEMA_VERSION: i64 = 26;
+pub(crate) const SCHEMA_VERSION: i64 = 27;
 
 pub struct Database {
     pub(crate) connection: Connection,
@@ -247,6 +247,11 @@ impl Database {
                 "UPDATE messenger_themes SET generation=generation+1;
                  PRAGMA user_version=26;",
             )?;
+            tx.commit()?;
+        }
+        if version < 27 {
+            let tx = c.transaction()?;
+            tx.execute_batch(include_str!("../migrations/027_zalo_text_styles.sql"))?;
             tx.commit()?;
         }
         c.execute("UPDATE friend_actions SET state=CASE state WHEN 'sending' THEN 'unknown' ELSE 'not_dispatched' END,message='' WHERE state IN ('queued','sending')", [])?;

@@ -1,5 +1,19 @@
 import type { Mention } from "./contracts";
 
+export function replaceMentionRange(
+  mentions: Mention[],
+  start: number,
+  end: number,
+  length: number,
+) {
+  const delta = length - (end - start);
+  return mentions.flatMap((mention) => {
+    if (mention.pos + mention.len <= start) return [mention];
+    if (mention.pos >= end) return [{ ...mention, pos: mention.pos + delta }];
+    return [];
+  });
+}
+
 export function shiftMentions(
   previous: string,
   next: string,
@@ -23,10 +37,5 @@ export function shiftMentions(
     end--;
     nextEnd--;
   }
-  return mentions.flatMap((mention) => {
-    if (mention.pos + mention.len <= start) return [mention];
-    if (mention.pos >= end)
-      return [{ ...mention, pos: mention.pos + nextEnd - end }];
-    return [];
-  });
+  return replaceMentionRange(mentions, start, end, nextEnd - start);
 }

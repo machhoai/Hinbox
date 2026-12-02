@@ -302,13 +302,14 @@ pub fn g3_capabilities(
 #[tauri::command]
 pub fn g3_queue(
     input: OperationInput,
+    styles: Option<Vec<crate::zalo_styles::ZaloStyle>>,
     state: tauri::State<'_, AppState>,
 ) -> Result<String, AppError> {
     state
         .db
         .lock()
         .map_err(|_| CoreError::Storage)?
-        .queue_operation(&input)
+        .queue_operation_with_styles(&input, &styles.unwrap_or_default())
         .map_err(Into::into)
 }
 #[tauri::command]

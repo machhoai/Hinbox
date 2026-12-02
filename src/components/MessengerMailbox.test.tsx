@@ -1,6 +1,10 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { MessengerMailbox } from "./MessengerMailbox";
+import {
+  GlassDropdownMenu,
+  GlassDropdownMenuContent,
+} from "./liquid-glass/glass-dropdown-menu";
 
 const calls = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({
@@ -11,6 +15,17 @@ afterEach(() => {
   cleanup();
   calls.invoke.mockReset();
 });
+
+function openMailbox(folder: "pending" | "spam", name: string) {
+  render(
+    <GlassDropdownMenu defaultOpen>
+      <GlassDropdownMenuContent keepMounted>
+        <MessengerMailbox connected folder={folder} />
+      </GlassDropdownMenuContent>
+    </GlassDropdownMenu>,
+  );
+  fireEvent.click(screen.getByLabelText(name, { selector: '[role="menuitem"]' }));
+}
 
 it("opens matched encrypted history and pages local media without marking the thread read", async () => {
   HTMLDialogElement.prototype.showModal = function () {
@@ -67,10 +82,7 @@ it("opens matched encrypted history and pages local media without marking the th
         },
       },
     ]);
-  render(<MessengerMailbox connected folder="pending" />);
-  fireEvent.click(
-    screen.getByRole("button", { name: "Tin nhắn chờ Messenger" }),
-  );
+  openMailbox("pending", "Tin nhắn chờ Messenger");
   fireEvent.click(await screen.findByText("Hội thoại thử"));
   fireEvent.click(screen.getByText("Xem lịch sử trên máy"));
   expect(await screen.findByText("Tin 99")).toBeInTheDocument();
@@ -125,8 +137,7 @@ it("reads an uncached Spam thread and shows remote pagination and media limits",
       next: null,
       complete: true,
     });
-  render(<MessengerMailbox connected folder="spam" />);
-  fireEvent.click(screen.getByRole("button", { name: "Spam Messenger" }));
+  openMailbox("spam", "Spam Messenger");
   fireEvent.click(await screen.findByText("Spam thử"));
   fireEvent.click(
     screen.getByRole("button", { name: "Đọc lịch sử từ Messenger" }),

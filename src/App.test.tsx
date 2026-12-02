@@ -13,6 +13,7 @@ const calls = vi.hoisted(() => ({
   snapshot: vi.fn(),
   messages: vi.fn(),
   draft: vi.fn(),
+  mentionDraft: async (id: string) => ({ body: await calls.draft(id), mentions: [] }),
   saveDraft: vi.fn(),
 }));
 vi.mock("./api", () => ({ api: calls, errorText: () => "Lỗi thử nghiệm" }));
@@ -35,6 +36,11 @@ const empty = {
 };
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.stubGlobal("ResizeObserver", class {
+    observe() {}
+    disconnect() {}
+  });
+  vi.stubGlobal("matchMedia", () => ({ matches: true }));
   localStorage.removeItem("unified-inbox.pinned.v1");
   useUI.setState({ selected: null, filter: "all", query: "" });
   calls.snapshot.mockResolvedValue(empty);
@@ -53,7 +59,10 @@ beforeEach(() => {
   calls.draft.mockResolvedValue("");
   calls.saveDraft.mockResolvedValue(undefined);
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 it("remembers theme preference after remount", () => {
   const first = render(<App />);
   fireEvent.click(screen.getByRole("button", { name: "Nền tối" }));
@@ -95,7 +104,7 @@ it("ignores any stale fixture conversations returned by the backend", async () =
     ],
   });
   render(<App />);
-  await screen.findByRole("button", { name: /^An/ });
+  await screen.findByRole("radio", { name: /^An/ });
   expect(screen.queryByText("Demo conversation")).not.toBeInTheDocument();
 });
 it("renders actual messages safely and saves drafts in their conversation", async () => {
@@ -166,7 +175,7 @@ it("combines platform filters with conversation search", async () => {
     ],
   });
   render(<App />);
-  await screen.findByRole("button", { name: /^An/ });
+  await screen.findByRole("radio", { name: /^An/ });
   const filters = screen.getByRole("group", { name: "Lọc theo nền tảng" });
   fireEvent.click(within(filters).getByRole("button", { name: "Zalo" }));
   expect(
@@ -179,6 +188,7 @@ it("combines platform filters with conversation search", async () => {
     await screen.findByRole("heading", { name: "Không có hội thoại phù hợp" }),
   ).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Xóa bộ lọc" }));
+  expect(screen.getByRole("textbox", { name: "Tìm hội thoại" })).toHaveValue("");
   expect(
     within(filters).getByRole("button", { name: "Tất cả" }),
   ).toHaveAttribute("aria-pressed", "true");
@@ -199,11 +209,11 @@ it("loads conversations beyond the first page and keeps the selected conversatio
     }),
   );
   render(<App />);
-  const selected = await screen.findByRole("button", { name: /^An/ });
+  const selected = await screen.findByRole("radio", { name: /^An/ });
   fireEvent.click(selected);
   fireEvent.click(screen.getByRole("button", { name: "Tải thêm hội thoại" }));
   expect(
-    await screen.findByRole("button", { name: /^Hội thoại cũ hơn/ }),
+    await screen.findByRole("radio", { name: /^Hội thoại cũ hơn/ }),
   ).toBeInTheDocument();
   expect(
     screen.getByRole("region", { name: "Hội thoại An" }),
@@ -227,10 +237,10 @@ it("automatically loads older conversations when the sidebar reaches its end", a
     }),
   );
   const view = render(<App />);
-  await screen.findByRole("button", { name: /^An/ });
+  await screen.findByRole("radio", { name: /^An/ });
   fireEvent.scroll(view.container.querySelector("[data-inbox-scroll]")!);
   expect(
-    await screen.findByRole("button", { name: /^Older automatically/ }),
+    await screen.findByRole("radio", { name: /^Older automatically/ }),
   ).toBeInTheDocument();
 });
 it("searches beyond the initially loaded page without a manual load action", async () => {
@@ -248,12 +258,13 @@ it("searches beyond the initially loaded page without a manual load action", asy
     }),
   );
   render(<App />);
-  await screen.findByRole("button", { name: /^An/ });
+  await screen.findByRole("radio", { name: /^An/ });
   fireEvent.change(screen.getByRole("textbox", { name: "Tìm hội thoại" }), {
     target: { value: "Needle" },
   });
   expect(
-    await screen.findByRole("button", { name: /^Needle older contact/ }),
+    await screen.findByRole("radio", { name: /^Needle older contact/ }),
   ).toBeInTheDocument();
   expect(calls.snapshot).toHaveBeenCalledWith(2);
+  expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
 });

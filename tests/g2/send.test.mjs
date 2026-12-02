@@ -67,6 +67,58 @@ test("text sends to exact thread and group type and returns source ID", async ()
   assert.equal(result.state, "accepted");
   assert.equal(result.providerId, "456");
 });
+test("Zalo sends native style ranges, splitting inbound combined style tokens", async () => {
+  const body = "😀 Test\nMục sau";
+  const styles = [
+    { start: 3, len: 4, st: "b" },
+    { start: 3, len: 4, st: "f_20" },
+    { start: 0, len: 8, st: "lst_1" },
+    { start: 0, len: 8, st: "ind_10" },
+  ];
+  const wire = [
+    { start: 0, len: 7, st: "lst_1,ind_10" },
+    { start: 3, len: 4, st: "b,f_20" },
+  ];
+  let called = 0;
+  const api = {
+    sendMessage: async (message) => {
+      called++;
+      assert.deepEqual(message, { msg: body, styles: wire });
+      return { message: { msgId: "456" } };
+    },
+  };
+  assert.equal(
+    (await sendText(api, { ...frame(), body, styles })).state,
+    "accepted",
+  );
+  assert.equal(
+    (
+      await sendText(api, {
+        ...frame(),
+        body,
+        styles: [{ start: 1, len: 2, st: "b" }],
+      })
+    ).state,
+    "failed",
+  );
+  assert.equal(called, 1);
+  const source = {
+    threadId: "123",
+    type: 1,
+    data: {
+      content: body,
+      msgId: "456",
+      uidFrom: "101",
+      ts: 100,
+      propertyExt: { textProperties: JSON.stringify({ styles: wire }) },
+    },
+  };
+  assert.deepEqual(richZaloMessage(source, new Map()).context.zaloStyles, [
+    { start: 0, len: 7, st: "lst_1" },
+    { start: 0, len: 7, st: "ind_10" },
+    ...styles.slice(0, 2),
+  ]);
+});
 test("ambiguous provider failure never retries or exposes errors", async () => {
   let calls = 0;
   const result = await sendText(

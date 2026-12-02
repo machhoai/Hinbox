@@ -1,4 +1,5 @@
 import { isTauri } from "@tauri-apps/api/core";
+import { MenuCheckboxItem } from "@ui-sdk/react/menu";
 import { ConnectionPanel } from "./components/ConnectionPanel";
 import { MessengerMailbox } from "./components/MessengerMailbox";
 import { MessengerPanel } from "./components/MessengerPanel";
@@ -8,29 +9,39 @@ import { MediaCacheSettings } from "./components/MediaCacheSettings";
 import { RecoveryCheck } from "./components/RecoveryCheck";
 import { listen } from "@tauri-apps/api/event";
 import type { Connection } from "./contracts";
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { watchDatabase } from "./database-updates";
 import { retainData, retainSnapshot } from "./poll-data";
-import { AlertCircle, MessageCircle, Search, X, Options, ChatBubbles, Users } from "./icons";
+import { AlertCircle, MessageCircle, Search, X, Options, ChatBubbles, Users, Check } from "./icons";
 import { PlatformFilters } from "./components/PlatformFilters";
+import { GlassSearch } from "./components/liquid-glass/glass-search";
+import { GlassTabs } from "./components/liquid-glass/glass-tabs";
+import { GlassButtonGroup, GlassButtonGroupItem } from "./components/liquid-glass/glass-button-group";
+import {
+    GlassDropdownMenu,
+    GlassDropdownMenuContent,
+    GlassDropdownMenuTrigger,
+} from "./components/liquid-glass/glass-dropdown-menu";
 import { WindowTitleBar } from "./components/WindowTitleBar";
-import { ThemeSwitcher, ConversationRow } from "./components/DesignSystem";
+import { ThemeSwitcher, ConversationPin, ConversationRowContent } from "./components/DesignSystem";
 import { ConversationPane } from "./components/ConversationPane";
 import { ConversationInfo } from "./components/ConversationInfo";
+import { ConversationBackground } from "./components/ConversationBackground";
 import { ContactsPane } from "./components/ContactsPane";
 import type { OpenContact } from "./contacts-api";
-import { useThemePreference, setThemePreference } from "./theme";
+import { useDarkTheme, useThemePreference, setThemePreference } from "./theme";
 import { useMessengerTheme } from "./messenger-theme";
 import { useUI } from "./store";
 import { api, errorText } from "./api";
-import type { Conversation } from "./contracts";
 import type { Snapshot } from "./contracts";
+const inboxSearchOptics = { shadow: 0 };
+
 export default function App() {
     const theme = useThemePreference();
+    const darkTheme = useDarkTheme();
     const [showContacts, setShowContacts] = useState(false);
     const [openedContact, setOpenedContact] = useState<OpenContact | null>(null);
     const inboxLoadLock = useRef(false);
-    const inboxOptions = useRef<HTMLDivElement>(null);
     const inboxOptionsButton = useRef<HTMLButtonElement>(null);
     const searchPageRequest = useRef("");
     const [inboxPages, setInboxPages] = useState(1);
@@ -217,12 +228,14 @@ export default function App() {
         (openedContact?.conversation.id === selected
             ? openedContact.conversation
             : list[0]);
-    const messengerTheme = useMessengerTheme(
-        current?.platform === "messenger" && !current.fixture
-            ? current.id
-            : null,
-    );
+    const messengerId = current?.platform === "messenger" && !current.fixture ? current.id : null;
+    const messengerTheme = useMessengerTheme(messengerId);
     const conversationTheme = !showSystem && !showContacts ? messengerTheme?.style : undefined;
+    const wallpaper = showSystem || showContacts || !messengerId
+        ? null
+        : messengerTheme !== undefined
+            ? messengerTheme?.wallpaper[darkTheme ? "dark" : "light"] ?? null
+            : undefined;
     useEffect(() => {
         if (current && selected === null) select(current.id);
     }, [current, selected, select]);
@@ -281,9 +294,9 @@ export default function App() {
                     </div>
                 </nav>
                 <div
-                    data-conversation-background={conversationTheme?.["--messenger-background-light"] ? "" : undefined}
-                    className="conversation-frame flex min-w-0 flex-1 overflow-hidden rounded-xl bg-[var(--surface)]"
+                    className="conversation-frame relative isolate flex min-w-0 flex-1 overflow-hidden rounded-xl bg-[var(--surface)]"
                 >
+                    <ConversationBackground wallpaper={wallpaper} />
                     <section
                         aria-label="Danh sách hội thoại"
                         className="conversation-sidebar flex min-h-0 w-[320px] shrink-0 flex-col bg-[var(--surface)] p-3 max-[1250px]:w-[280px] max-[1100px]:w-[250px]"
@@ -298,16 +311,15 @@ export default function App() {
                                     : "Chưa kết nối"}
                             </span>
                         </div>
-                        <label className="mb-1 flex shrink-0 items-center gap-2 rounded-xl bg-[var(--selected)] px-3 py-3">
-                            <Search size={17} className="text-[var(--ink-muted)]" />
-                            <input
-                                aria-label="Tìm hội thoại"
-                                placeholder="Tìm hội thoại…"
-                                value={query}
-                                onChange={(e) => setQuery(e.target.value)}
-                                className="w-full min-w-0 bg-transparent text-[11px] outline-none placeholder:text-[var(--ink-muted)]"
-                            />
-                        </label>
+                        <GlassSearch
+                            label="Tìm hội thoại"
+                            placeholder="Tìm hội thoại…"
+                            query={query}
+                            tint={0.2}
+                            optics={inboxSearchOptics}
+                            onQueryChange={setQuery}
+                            className="mb-1 w-full shrink-0"
+                        />
                         <div className="mb-1 flex shrink-0 items-center gap-1.5 py-1.5">
                             <PlatformFilters
                                 value={filter}
@@ -317,62 +329,64 @@ export default function App() {
                                     setShowContacts(false);
                                 }}
                             />
-                            <button
-                                ref={inboxOptionsButton}
-                                type="button"
-                                popoverTarget="inbox-options"
-                                aria-label={unreadOnly ? "Tùy chọn hộp thư, đang lọc chưa đọc" : "Tùy chọn hộp thư"}
-                                title="Tùy chọn hộp thư"
-                                className={`inbox-options-trigger relative grid size-11 shrink-0 place-items-center rounded-[10px] outline-offset-[-2px] ring-1 ring-inset hover:bg-[var(--brand-soft)] ${unreadOnly ? "bg-[var(--selected)] text-[var(--brand)] ring-[var(--brand)]" : "bg-[var(--surface-raised)] text-[var(--ink-muted)] ring-[var(--divider)]"}`}
-                            >
-                                <Options size={18} aria-hidden="true" />
-                                {unreadOnly && <span aria-hidden="true" className="absolute top-2 right-2 size-1.5 rounded-full bg-current" />}
-                            </button>
+                            <GlassDropdownMenu>
+                                <GlassButtonGroup
+                                    aria-label="Điều khiển hộp thư"
+                                    material="clear"
+                                    shadow={false}
+                                    tint={0.2}
+                                    className={`h-10 w-10 justify-center ${unreadOnly ? "bg-[var(--selected)] text-[var(--brand)]" : ""}`}
+                                >
+                                    <GlassDropdownMenuTrigger asChild ref={inboxOptionsButton}>
+                                        <GlassButtonGroupItem
+                                            className="inbox-glass-button relative px-0!"
+                                            aria-label={unreadOnly ? "Tùy chọn hộp thư, đang lọc chưa đọc" : "Tùy chọn hộp thư"}
+                                            title="Tùy chọn hộp thư"
+                                        >
+                                            <Options size={18} aria-hidden="true" />
+                                            {unreadOnly && <span aria-hidden="true" className="absolute top-1 right-1 size-1.5 rounded-full bg-current" />}
+                                        </GlassButtonGroupItem>
+                                    </GlassDropdownMenuTrigger>
+                                </GlassButtonGroup>
+                                {/* Keep the portalled Messenger dialogs mounted when their menu closes. */}
+                                <GlassDropdownMenuContent align="end" keepMounted>
+                                    <MenuCheckboxItem
+                                        value="unread-only"
+                                        data-glass-item=""
+                                        aria-label="Chỉ hiện chưa đọc"
+                                        checked={unreadOnly}
+                                        closeOnSelect
+                                        onCheckedChange={setUnreadOnly}
+                                        className="relative flex h-10 cursor-pointer items-center gap-2.5 rounded-2xl px-3.5 font-medium whitespace-nowrap outline-none select-none transition-colors duration-100 data-[highlighted]:bg-current/10"
+                                    >
+                                        <MessageCircle size={16} aria-hidden="true" />
+                                        <span>Chưa đọc</span>
+                                        {unreadOnly && <Check className="ml-auto" aria-hidden="true" />}
+                                    </MenuCheckboxItem>
+                                    {isTauri() && (["pending", "spam", "archived"] as const).map((folder) => (
+                                        <MessengerMailbox
+                                            key={`${folder}:${messenger?.phase}`}
+                                            folder={folder}
+                                            connected={messenger?.phase === "connected"}
+                                            onClose={() => inboxOptionsButton.current?.focus()}
+                                        />
+                                    ))}
+                                </GlassDropdownMenuContent>
+                            </GlassDropdownMenu>
                         </div>
-                        <div
-                            ref={inboxOptions}
-                            id="inbox-options"
-                            popover="auto"
-                            role="group"
-                            aria-label="Tùy chọn hộp thư"
-                            className="inbox-options rounded-xl border border-[var(--divider)] bg-[var(--surface-raised)] p-1.5 text-[var(--ink)] shadow-xl"
-                            onToggle={(event) => {
-                                if (event.newState === "open") {
-                                    event.currentTarget.querySelector("button")?.focus();
-                                }
-                            }}
-                        >
-                            <button
-                                type="button"
-                                aria-label="Chỉ hiện chưa đọc"
-                                aria-pressed={unreadOnly}
-                                onClick={() => {
-                                    setUnreadOnly(!unreadOnly);
-                                    inboxOptions.current?.hidePopover();
-                                }}
-                                className="inbox-shortcut"
-                            >
-                                <MessageCircle size={16} aria-hidden="true" />
-                                <span>Chưa đọc</span>
-                            </button>
-                            {isTauri() && (["pending", "spam", "archived"] as const).map((folder) => (
-                                <MessengerMailbox
-                                    key={`${folder}:${messenger?.phase}`}
-                                    folder={folder}
-                                    connected={messenger?.phase === "connected"}
-                                    onOpen={() => {
-                                        inboxOptions.current?.hidePopover();
-                                        inboxOptionsButton.current?.focus();
-                                    }}
-                                />
-                            ))}
-                        </div>
-                        <div
+                        <GlassTabs
                             data-inbox-scroll
-                            tabIndex={0}
-                            role="group"
                             aria-label="Hội thoại"
-                            className="inbox-scroll min-h-0 min-w-0 flex-1 space-y-1 overflow-x-hidden overflow-y-auto overscroll-y-contain focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--brand)]"
+                            orientation="vertical"
+                            value={list.find((item) => item.id === current?.id)?.id ?? null}
+                            onValueChange={selectConversation}
+                            highlightClassName="bg-[color-mix(in_srgb,var(--selected)_60%,transparent)]"
+                            options={list.map((conversation) => ({
+                                value: conversation.id,
+                                label: <ConversationRowContent conversation={conversation} selected={current?.id === conversation.id} />,
+                                accessory: <ConversationPin title={conversation.title} pinned={pinned.includes(conversation.id)} onPin={() => togglePin(conversation.id)} />,
+                            }))}
+                            className="inbox-scroll min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain"
                             onScroll={(event) => {
                                 const node = event.currentTarget;
                                 if (
@@ -382,16 +396,6 @@ export default function App() {
                                     void loadMoreInbox();
                             }}
                         >
-                            {list.map((c) => (
-                                <InboxRow
-                                    key={c.id}
-                                    conversation={c}
-                                    selected={current?.id === c.id}
-                                    pinned={pinned.includes(c.id)}
-                                    onPin={togglePin}
-                                    onSelect={selectConversation}
-                                />
-                            ))}
                             {snapshot?.conversationNext ? (
                                 <div className="px-2 py-3">
                                     <button
@@ -413,7 +417,7 @@ export default function App() {
                                         : "Hội thoại của bạn sẽ xuất hiện ở đây sau khi kết nối."}
                                 </p>
                             ) : null}
-                        </div>
+                        </GlassTabs>
                     </section>
                     <div className="relative flex min-w-0 flex-1 flex-col">
                         {showContacts ? (
@@ -482,6 +486,7 @@ export default function App() {
                                 conversation={current}
                                 quickEmoji={messengerTheme?.quickEmoji}
                                 quickEmojiImage={messengerTheme?.quickImage}
+                                themeStyle={conversationTheme}
                                 canSend={
                                     !current.fixture &&
                                     (openedContact?.conversation.id !== current.id ||
@@ -571,27 +576,3 @@ export default function App() {
         </main>
     );
 }
-
-const InboxRow = memo(function InboxRow({
-    conversation,
-    selected,
-    pinned,
-    onPin,
-    onSelect,
-}: {
-    conversation: Conversation;
-    selected: boolean;
-    pinned: boolean;
-    onPin: (id: string) => void;
-    onSelect: (id: string) => void;
-}) {
-    return (
-        <ConversationRow
-            conversation={conversation}
-            selected={selected}
-            pinned={pinned}
-            onPin={() => onPin(conversation.id)}
-            onSelect={() => onSelect(conversation.id)}
-        />
-    );
-});

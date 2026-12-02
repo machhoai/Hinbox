@@ -1,4 +1,5 @@
 import { validMentions } from "./mentions.mjs";
+import { providerStyles, validStyles } from "./styles.mjs";
 
 // No retries after entering the provider: exceptions can follow remote acceptance.
 export async function sendText(api, frame) {
@@ -10,6 +11,7 @@ export async function sendText(api, frame) {
     typeof frame.body !== "string" ||
     !frame.body.trim() ||
     Buffer.byteLength(frame.body, "utf8") > 32000 ||
+    (frame.styles !== undefined && !validStyles(frame.body, frame.styles)) ||
     (frame.mentions !== undefined &&
       (frame.threadKind !== "group" ||
         !validMentions(frame.body, frame.mentions)))
@@ -23,8 +25,14 @@ export async function sendText(api, frame) {
   }
   try {
     const result = await api.sendMessage(
-      frame.mentions?.length
-        ? { msg: frame.body, mentions: frame.mentions }
+      frame.mentions?.length || frame.styles?.length
+        ? {
+            msg: frame.body,
+            ...(frame.mentions?.length ? { mentions: frame.mentions } : {}),
+            ...(frame.styles?.length
+              ? { styles: providerStyles(frame.body, frame.styles) }
+              : {}),
+          }
         : frame.body,
       frame.threadId,
       frame.threadKind === "group" ? 1 : 0,

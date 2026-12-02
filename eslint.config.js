@@ -12,6 +12,7 @@ export default tseslint.config(
       ".tools/**",
       ".g0/**",
       "src-tauri/**",
+      "src/components/liquid-glass/**", // Copied verbatim from the upstream registry.
       "scripts/g0/**",
       "tests/g0/**",
     ],

@@ -487,6 +487,8 @@ pub struct RichView {
     pub attachments: Vec<AttachmentView>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub link_previews: Vec<LinkPreview>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub zalo_styles: Vec<crate::zalo_styles::ZaloStyle>,
     pub reactions: Vec<ReactionView>,
     pub reply_to: Option<String>,
     pub reply_text: Option<String>,
@@ -759,6 +761,15 @@ impl Database {
                 preview.thumbnail = Some(file);
             }
         }
+        let zalo_styles = if zalo && !edited && !recalled {
+            let (body, data): (String, Option<String>) = self.connection.query_row(
+                "SELECT m.body,coalesce(s.data,(SELECT z.data FROM outbox o JOIN outbox_zalo_styles z ON z.outbox_id=o.id WHERE o.conversation_id=m.conversation_id AND o.provider_id=m.source_id AND o.body=m.body AND m.self_sent=1 LIMIT 1),(SELECT json_extract(o.payload,'$.styles') FROM operations o WHERE o.conversation_id=m.conversation_id AND o.provider_id=m.source_id AND o.body=m.body AND o.operation='reply' AND m.self_sent=1 LIMIT 1)) FROM messages m LEFT JOIN message_zalo_styles s ON s.message_id=m.id WHERE m.id=?1",
+                [id], |r| Ok((r.get(0)?,r.get(1)?)))?;
+            data.and_then(|data| crate::zalo_styles::decode(&body, &data))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
         Ok(RichView {
             context_available: self.connection.query_row(
                 "SELECT EXISTS(SELECT 1 FROM message_contexts WHERE message_id=?1)",
@@ -767,6 +778,7 @@ impl Database {
             )?,
             attachments: attachments.into_iter().map(|(file, _)| file).collect(),
             link_previews,
+            zalo_styles,
             reactions,
             reply_to,
             reply_text,
@@ -902,6 +914,14 @@ impl Database {
                 let key = format!("attachment-{id}");
                 self.connection.execute("INSERT INTO attachments(id,message_id,kind,mime,size,state,source_key,filename,private_key,updated_at) VALUES(?1,?2,?3,?4,?5,'pending',?6,?7,?8,unixepoch()) ON CONFLICT(message_id,source_key) DO UPDATE SET mime=CASE WHEN attachments.state='ready' THEN attachments.mime ELSE coalesce(excluded.mime,attachments.mime) END,size=CASE WHEN attachments.state='ready' THEN attachments.size ELSE coalesce(excluded.size,attachments.size) END,filename=CASE WHEN attachments.state='ready' THEN attachments.filename ELSE excluded.filename END,private_key=excluded.private_key,updated_at=excluded.updated_at",params![id,mid,a.kind,a.mime,a.size,a.source_key,crate::media_store::safe_name(&a.name),key])?;
             }
+            if m.content_type == "text"
+                && let Ok(styles) = serde_json::from_value::<Vec<crate::zalo_styles::ZaloStyle>>(
+                    row.context["zaloStyles"].clone(),
+                )
+                && let Ok(Some(data)) = crate::zalo_styles::storage(&m.body, &styles)
+            {
+                self.connection.execute("INSERT INTO message_zalo_styles VALUES(?1,?2) ON CONFLICT(message_id) DO UPDATE SET data=excluded.data WHERE data<>excluded.data", params![mid,data])?;
+            }
             let previews = link_previews(row, plan);
             if !previews.is_empty() {
                 let data = serde_json::to_string(&previews).map_err(|_| CoreError::Protocol)?;
@@ -1011,8 +1031,23 @@ impl Database {
         Ok(())
     }
     pub fn queue_operation(&mut self, input: &OperationInput) -> Result<String, CoreError> {
+        self.queue_operation_with_styles(input, &[])
+    }
+
+    pub(crate) fn queue_operation_with_styles(
+        &mut self,
+        input: &OperationInput,
+        styles: &[crate::zalo_styles::ZaloStyle],
+    ) -> Result<String, CoreError> {
         crate::domain::check_version(input.version)?;
         let (_, platform, _, _) = self.operation_scope(&input.conversation_id)?;
+        if !styles.is_empty()
+            && (platform != "zalo"
+                || input.operation != "reply"
+                || !crate::zalo_styles::valid(&input.body, styles))
+        {
+            return Err(CoreError::Invalid);
+        }
         if !crate::media_store::valid_id(&input.client_id)
             || input.files.len() > 10
             || ![
@@ -1082,7 +1117,11 @@ impl Database {
                 return Err(CoreError::Invalid);
             }
         }
-        let payload=json!({"fileId":input.file_id,"files":input.files,"thumbnailId":input.thumbnail_id,"width":input.width,"height":input.height,"seconds":input.seconds}).to_string();
+        let mut payload = json!({"fileId":input.file_id,"files":input.files,"thumbnailId":input.thumbnail_id,"width":input.width,"height":input.height,"seconds":input.seconds});
+        if !styles.is_empty() {
+            payload["styles"] = json!(styles);
+        }
+        let payload = payload.to_string();
         if input.operation == "download" {
             let existing:Option<String>=self.connection.query_row("SELECT id FROM operations WHERE target_id=?1 AND conversation_id=?2 AND operation='download' AND state IN ('queued','sending')",params![input.target_id,input.conversation_id],|r|r.get(0)).optional()?;
             if let Some(id) = existing {
@@ -1176,6 +1215,9 @@ impl Database {
                 )?;
             }
             let payload: Value = serde_json::from_str(&payload).map_err(|_| CoreError::Storage)?;
+            if let Some(styles) = payload.get("styles") {
+                command["styles"] = styles.clone();
+            }
             if operation == "read" {
                 let target = target.as_deref().ok_or(CoreError::Invalid)?;
                 let stamp: i64 = self.connection.query_row(

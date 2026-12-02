@@ -60,18 +60,22 @@ pub(crate) fn valid(body: &str, mentions: &[Mention]) -> bool {
 pub struct MentionDraft {
     pub body: String,
     pub mentions: Vec<Mention>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub styles: Vec<crate::zalo_styles::ZaloStyle>,
 }
 
 impl Database {
-    pub(crate) fn save_draft_mentions(
+    pub(crate) fn save_formatted_draft(
         &mut self,
         input: DraftInput,
         mentions: &[Mention],
+        styles: &[crate::zalo_styles::ZaloStyle],
     ) -> Result<(), CoreError> {
         input.validate()?;
         if !valid(&input.body, mentions) {
             return Err(CoreError::Invalid);
         }
+        let style_data = crate::zalo_styles::storage(&input.body, styles)?;
         let tx = self.connection.transaction()?;
         tx.execute("INSERT INTO drafts(conversation_id,body,updated_at) VALUES(?1,?2,unixepoch()*1000) ON CONFLICT(conversation_id) DO UPDATE SET body=excluded.body,updated_at=excluded.updated_at",params![input.conversation_id,input.body])?;
         if mentions.is_empty() {
@@ -83,6 +87,18 @@ impl Database {
             let data = serde_json::to_string(mentions).map_err(|_| CoreError::Invalid)?;
             tx.execute("INSERT INTO draft_mentions VALUES(?1,?2) ON CONFLICT(conversation_id) DO UPDATE SET data=excluded.data",params![input.conversation_id,data])?;
         }
+        if let Some(data) = style_data {
+            let zalo: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM conversations c JOIN accounts a ON a.id=c.account_id WHERE c.id=?1 AND a.platform='zalo')", [&input.conversation_id], |r| r.get(0))?;
+            if !zalo {
+                return Err(CoreError::Invalid);
+            }
+            tx.execute("INSERT INTO draft_zalo_styles VALUES(?1,?2) ON CONFLICT(conversation_id) DO UPDATE SET data=excluded.data", params![input.conversation_id,data])?;
+        } else {
+            tx.execute(
+                "DELETE FROM draft_zalo_styles WHERE conversation_id=?1",
+                [&input.conversation_id],
+            )?;
+        }
         tx.commit()?;
         Ok(())
     }
@@ -91,17 +107,24 @@ impl Database {
         if id.len() > 128 {
             return Err(CoreError::Invalid);
         }
-        let row: Option<(String, Option<String>)> = self.connection.query_row(
-            "SELECT d.body,m.data FROM drafts d LEFT JOIN draft_mentions m USING(conversation_id) WHERE d.conversation_id=?1",
-            [id], |r| Ok((r.get(0)?, r.get(1)?)),
+        let row: Option<(String, Option<String>, Option<String>)> = self.connection.query_row(
+            "SELECT d.body,m.data,s.data FROM drafts d LEFT JOIN draft_mentions m USING(conversation_id) LEFT JOIN draft_zalo_styles s USING(conversation_id) WHERE d.conversation_id=?1",
+            [id], |r| Ok((r.get(0)?, r.get(1)?,r.get(2)?)),
         ).optional()?;
-        let Some((body, data)) = row else {
+        let Some((body, data, style_data)) = row else {
             return Ok(MentionDraft::default());
         };
         let mentions = data
             .and_then(|data| serde_json::from_str::<Vec<Mention>>(&data).ok())
             .filter(|mentions| valid(&body, mentions))
             .unwrap_or_default();
-        Ok(MentionDraft { body, mentions })
+        let styles = style_data
+            .and_then(|data| crate::zalo_styles::decode(&body, &data))
+            .unwrap_or_default();
+        Ok(MentionDraft {
+            body,
+            mentions,
+            styles,
+        })
     }
 }

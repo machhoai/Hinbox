@@ -3,226 +3,279 @@
 @import "./generated/design-tokens.css";
 @source "./";
 @custom-variant dark (&:where([data-theme=dark], [data-theme=dark] *));
+
 @layer base {
-  :root {
-    @apply [font-family:var(--font-sans)] [color:var(--ink)] [background:var(--canvas)] antialiased [font-synthesis:none] [text-rendering:optimizeLegibility] [color-scheme:light];
-  }
-  :root[data-theme="dark"] {
-    @apply [color-scheme:dark];
-  }
-  body {
-    @apply m-0 min-w-[960px] min-h-[640px];
-  }
-  * {
-    @apply [scrollbar-width:thin] [scrollbar-color:var(--control-border)_transparent];
-  }
-  /* WebView2: keep a rounded, draggable thumb without the native arrow buttons. */
-  @supports selector(::-webkit-scrollbar) {
+    :root {
+        @apply [font-family:var(--font-sans)] [color:var(--ink)] [background:var(--canvas)] antialiased [font-synthesis:none] [text-rendering:optimizeLegibility] [color-scheme:light];
+    }
+
+    :root[data-theme="dark"] {
+        @apply [color-scheme:dark];
+    }
+
+    body {
+        @apply m-0 min-w-[960px] min-h-[640px];
+    }
+
     * {
-      @apply [scrollbar-width:auto] [scrollbar-color:auto];
+        @apply [scrollbar-width:thin] [scrollbar-color:var(--control-border)_transparent];
     }
-    ::-webkit-scrollbar {
-      @apply h-2.5 w-2.5;
+
+    /* WebView2: keep a rounded, draggable thumb without the native arrow buttons. */
+    @supports selector(::-webkit-scrollbar) {
+        * {
+            @apply [scrollbar-width:auto] [scrollbar-color:auto];
+        }
+
+        ::-webkit-scrollbar {
+            @apply h-2.5 w-2.5;
+        }
+
+        ::-webkit-scrollbar-track,
+        ::-webkit-scrollbar-corner {
+            @apply bg-transparent;
+        }
+
+        ::-webkit-scrollbar-thumb {
+            @apply min-h-10 rounded-full border-[3px] border-solid border-transparent bg-[var(--control-border)] bg-clip-content;
+        }
+
+        ::-webkit-scrollbar-thumb:hover {
+            @apply bg-[var(--brand)];
+        }
+
+        ::-webkit-scrollbar-button {
+            @apply hidden h-0 w-0;
+        }
     }
-    ::-webkit-scrollbar-track,
-    ::-webkit-scrollbar-corner {
-      @apply bg-transparent;
+
+    button,
+    input,
+    textarea {
+        @apply [font:inherit];
     }
-    ::-webkit-scrollbar-thumb {
-      @apply min-h-10 rounded-full border-[3px] border-solid border-transparent bg-[var(--control-border)] bg-clip-content;
+
+    button {
+        @apply cursor-pointer;
     }
-    ::-webkit-scrollbar-thumb:hover {
-      @apply bg-[var(--brand)];
+
+    button:disabled {
+        @apply cursor-not-allowed opacity-40;
     }
-    ::-webkit-scrollbar-button {
-      @apply hidden h-0 w-0;
-    }
-  }
-  button,
-  input,
-  textarea {
-    @apply [font:inherit];
-  }
-  button {
-    @apply cursor-pointer;
-  }
-  button:disabled {
-    @apply cursor-not-allowed opacity-40;
-  }
-  button:focus-visible,
-  input:focus-visible,
-  textarea:focus-visible,
-  summary:focus-visible {
-    @apply outline-2 outline-offset-4 outline-[var(--brand)];
-  }
-  summary {
-    @apply cursor-pointer list-none;
-  }
-  summary::-webkit-details-marker {
-    @apply hidden;
-  }
-  svg {
-    @apply shrink-0 [stroke-width:1.55];
-  }
-  @media (prefers-reduced-motion: reduce) {
-    *,
-    *::before,
-    *::after {
-      @apply animate-none! transition-none! scroll-auto!;
-    }
-  }
-  @media (forced-colors: active) {
-    * {
-      @apply [scrollbar-width:auto] [scrollbar-color:auto];
-    }
-    ::-webkit-scrollbar-thumb {
-      @apply bg-[ButtonText];
-    }
+
     button:focus-visible,
+    input:focus-visible,
+    textarea:focus-visible,
     summary:focus-visible {
-      @apply [outline:2px_solid_Highlight];
+        @apply outline-2 outline-offset-4 outline-[var(--brand)];
     }
-  }
-}
-.inbox-options-trigger {
-  anchor-name: --inbox-options-trigger;
+
+    summary {
+        @apply cursor-pointer list-none;
+    }
+
+    summary::-webkit-details-marker {
+        @apply hidden;
+    }
+
+    svg {
+        @apply shrink-0 [stroke-width:1.55];
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+
+        *,
+        *::before,
+        *::after {
+            animation: none !important;
+            transition: none !important;
+            scroll-behavior: auto !important;
+        }
+    }
+
+    @media (forced-colors: active) {
+        * {
+            @apply [scrollbar-width:auto] [scrollbar-color:auto];
+        }
+
+        ::-webkit-scrollbar-thumb {
+            @apply bg-[ButtonText];
+        }
+
+        button:focus-visible,
+        summary:focus-visible {
+            @apply [outline:2px_solid_Highlight];
+        }
+    }
 }
 
-.inbox-options {
-  position-anchor: --inbox-options-trigger;
-  inset: auto;
-  top: calc(anchor(bottom) + 6px);
-  right: anchor(right);
-  margin: 0;
-  width: 12rem;
+.inbox-glass-button:focus-visible {
+    outline: 2px solid var(--brand);
+    outline-offset: -2px;
 }
 
-.inbox-shortcut {
-  @apply flex min-h-11 w-full min-w-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px] leading-tight font-semibold text-[var(--ink)] hover:bg-[var(--brand-soft)] focus-visible:-outline-offset-2;
+/* .platform-glass-filter::after {
+    position: absolute;
+    inset: 4px;
+    border-radius: inherit;
+    background: color-mix(in srgb, var(--brand) 30%, var(--selected));
+    opacity: 0;
+    scale: 0.86;
+    transition: opacity 160ms ease-out, scale 180ms ease-out;
+    pointer-events: none;
+    content: "";
 }
 
-.inbox-shortcut span {
-  @apply min-w-0 wrap-anywhere;
-}
-
-.inbox-shortcut[aria-pressed="true"] {
-  @apply bg-[var(--selected)] text-[var(--brand)] ring-[var(--brand)];
-}
+.platform-glass-filter[aria-pressed="true"]::after {
+    opacity: 0.82;
+    scale: 1;
+} */
 
 .inbox-scroll {
-  scrollbar-width: none;
+    scrollbar-width: none;
 }
 
 .inbox-scroll::-webkit-scrollbar {
-  display: none;
+    display: none;
 }
 
 .inbox-scroll button:focus-visible {
-  outline-offset: -2px;
+    outline-offset: -2px;
 }
 
 .conversation-workspace {
-  --conversation-background: var(--messenger-background-light);
-  --conversation-tint: var(--messenger-tint-light);
-  --conversation-bubble: var(--messenger-bubble-light);
-  --conversation-bubble-text: var(
-    --messenger-outgoing-text-light,
-    var(--conversation-default-bubble-text, white)
-  );
-  --conversation-incoming-text: var(--messenger-incoming-text-light);
-  --conversation-incoming-bubble: var(--messenger-incoming-bubble-light);
-  --conversation-composer: var(
-    --messenger-composer-light,
-    var(--conversation-composer-fallback)
-  );
-  --conversation-composer-input: var(--messenger-composer-input-light);
-  --conversation-action: color-mix(
-    in srgb,
-    var(--conversation-tint),
-    var(--ink) 55%
-  );
+    --conversation-tint: var(--messenger-tint-light);
+    --conversation-bubble: var(--messenger-bubble-light);
+    --conversation-bubble-text: var(--messenger-outgoing-text-light,
+            var(--conversation-default-bubble-text, white));
+    --conversation-incoming-text: var(--messenger-incoming-text-light);
+    --conversation-incoming-bubble: var(--messenger-incoming-bubble-light);
+    --conversation-composer: var(--messenger-composer-light,
+            var(--conversation-composer-fallback));
+    --conversation-composer-input: var(--messenger-composer-input-light);
+    --conversation-action: color-mix(in srgb,
+            var(--conversation-tint),
+            var(--ink) 55%);
 }
 
 [data-theme="dark"] .conversation-workspace {
-  --conversation-background: var(--messenger-background-dark);
-  --conversation-tint: var(--messenger-tint-dark);
-  --conversation-bubble: var(--messenger-bubble-dark);
-  --conversation-bubble-text: var(
-    --messenger-outgoing-text-dark,
-    var(--conversation-default-bubble-text, white)
-  );
-  --conversation-incoming-text: var(--messenger-incoming-text-dark);
-  --conversation-incoming-bubble: var(--messenger-incoming-bubble-dark);
-  --conversation-composer: var(
-    --messenger-composer-dark,
-    var(--conversation-composer-fallback)
-  );
-  --conversation-composer-input: var(--messenger-composer-input-dark);
+    --conversation-tint: var(--messenger-tint-dark);
+    --conversation-bubble: var(--messenger-bubble-dark);
+    --conversation-bubble-text: var(--messenger-outgoing-text-dark,
+            var(--conversation-default-bubble-text, white));
+    --conversation-incoming-text: var(--messenger-incoming-text-dark);
+    --conversation-incoming-bubble: var(--messenger-incoming-bubble-dark);
+    --conversation-composer: var(--messenger-composer-dark,
+            var(--conversation-composer-fallback));
+    --conversation-composer-input: var(--messenger-composer-input-dark);
 }
 
-.conversation-workspace[data-conversation-palette]
-  :is(.conversation-sidebar, .conversation-pane) {
-  --surface: color-mix(
-    in srgb,
-    var(--conversation-tint) 8%,
-    var(--conversation-base)
-  );
-  --surface-raised: color-mix(
-    in srgb,
-    var(--conversation-tint) 12%,
-    var(--conversation-raised)
-  );
-  --brand-soft: color-mix(
-    in srgb,
-    var(--conversation-tint) 13%,
-    var(--conversation-base)
-  );
-  --selected: color-mix(
-    in srgb,
-    var(--conversation-tint) 22%,
-    var(--conversation-base)
-  );
-  --brand: var(--conversation-action);
+.conversation-workspace[data-conversation-palette] :is(.conversation-sidebar, .conversation-pane) {
+    --surface: color-mix(in srgb,
+            var(--conversation-tint) 8%,
+            var(--conversation-base));
+    --surface-raised: color-mix(in srgb,
+            var(--conversation-tint) 12%,
+            var(--conversation-raised));
+    --brand-soft: color-mix(in srgb,
+            var(--conversation-tint) 13%,
+            var(--conversation-base));
+    --selected: color-mix(in srgb,
+            var(--conversation-tint) 22%,
+            var(--conversation-base));
+    --brand: var(--conversation-action);
 }
 
 .conversation-workspace[data-conversation-palette] {
-  --conversation-default-bubble-text: #000;
-  --conversation-base: var(--surface);
-  --conversation-raised: var(--surface-raised);
-  --conversation-composer-fallback: color-mix(
-    in srgb,
-    var(--conversation-tint) 18%,
-    var(--conversation-base)
-  );
+    --conversation-default-bubble-text: #000;
+    --conversation-base: var(--surface);
+    --conversation-raised: var(--surface-raised);
+    --conversation-composer-fallback: color-mix(in srgb,
+            var(--conversation-tint) 18%,
+            var(--conversation-base));
 }
 
 [data-theme="dark"] .conversation-workspace[data-conversation-palette] {
-  --conversation-default-bubble-text: #fff;
+    --conversation-default-bubble-text: #fff;
 }
 
-.conversation-workspace[data-conversation-palette]
-  .conversation-send[data-compose-content] {
-  background: var(--conversation-bubble);
-  color: var(--conversation-bubble-text);
+.conversation-composer-input {
+    --glass-tint: var(--conversation-composer-input, var(--conversation-composer, var(--surface-raised)));
+    background-color: color-mix(in srgb, var(--glass-tint) 65%, transparent);
+    backdrop-filter: blur(3.5px);
+}
+
+.composer-rich-field[data-placeholder]::before {
+    content: attr(data-placeholder);
+    position: absolute;
+    color: var(--ink-subtle);
+    pointer-events: none;
+}
+
+.composer-rich-field[data-placeholder]:has([data-list-prefix])::before { display: none; }
+
+:is(.composer-rich-field, .zalo-formatted-text) [data-draft-format~="bold"] { font-weight: 700; }
+:is(.composer-rich-field, .zalo-formatted-text) [data-draft-format~="italic"] { font-style: italic; font-synthesis: style; }
+:is(.composer-rich-field, .zalo-formatted-text) [data-draft-format~="strike"] { text-decoration: line-through; }
+:is(.composer-rich-field, .zalo-formatted-text) [data-draft-format~="underline"] { text-decoration-line: underline; }
+:is(.composer-rich-field, .zalo-formatted-text) [data-draft-format~="underline"][data-draft-format~="strike"] { text-decoration-line: underline line-through; }
+:is(.composer-rich-field, .zalo-formatted-text) [data-draft-format~="f_13"] { font-size: 13px; }
+:is(.composer-rich-field, .zalo-formatted-text) [data-draft-format~="f_18"] { font-size: 18px; }
+:is(.composer-rich-field, .zalo-formatted-text) [data-draft-format~="f_20"] { font-size: 20px; }
+:is(.composer-rich-field, .zalo-formatted-text) [data-draft-format~="c_db342e"] { color: #db342e; }
+:is(.composer-rich-field, .zalo-formatted-text) [data-draft-format~="c_f27806"] { color: #f27806; }
+:is(.composer-rich-field, .zalo-formatted-text) [data-draft-format~="c_f7b503"] { color: #f7b503; }
+:is(.composer-rich-field, .zalo-formatted-text) [data-draft-format~="c_15a85f"] { color: #15a85f; }
+:is(.composer-rich-field, .zalo-formatted-text) [data-list-prefix]::before { content: attr(data-list-prefix); user-select: none; }
+.composer-rich-field :is([data-draft-format~="monospace"], [data-draft-format~="code"]) { font-family: ui-monospace, monospace; }
+
+.conversation-send {
+    --glass-tint: var(--conversation-bubble, var(--surface-raised));
+    background-color: color-mix(in srgb, var(--glass-tint) 45%, transparent);
+    color: var(--conversation-action, var(--brand));
+}
+
+.conversation-send[data-compose-content] {
+    --glass-tint: var(--conversation-bubble, var(--brand));
+    background-color: var(--glass-tint);
+    color: var(--conversation-bubble-text, var(--on-brand));
 }
 
 .outgoing-message {
-  background-color: var(--conversation-bubble, var(--message-self));
-  color: var(--conversation-bubble-text, white);
+    background-color: var(--conversation-bubble, var(--message-self));
+    color: var(--conversation-bubble-text, white);
 }
 
 .incoming-message {
-  background-color: var(--conversation-incoming-bubble, var(--brand-soft));
-  color: var(--conversation-incoming-text, var(--ink));
+    background-color: var(--conversation-incoming-bubble, var(--brand-soft));
+    color: var(--conversation-incoming-text, var(--ink));
 }
 
-.conversation-frame[data-conversation-background] {
-  background-image: var(--conversation-background);
-  background-position: center;
-  background-size: cover;
+.conversation-background,
+.conversation-background-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
 }
 
-.conversation-frame[data-conversation-background]
-  :is(.conversation-sidebar, .conversation-pane) {
-  background-color: transparent;
+.conversation-background {
+    z-index: -1;
+}
+
+.conversation-background-layer {
+    background-color: var(--surface);
+}
+
+.conversation-background-layer img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.conversation-frame:has(> [data-wallpaper-visible]) :is(.conversation-sidebar, .conversation-pane) {
+    background-color: transparent;
+}
+
+.conversation-frame:has(> [data-wallpaper-visible]) .message-metadata {
+    background-color: var(--surface);
 }

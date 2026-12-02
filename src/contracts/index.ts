@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ZaloStyles } from "../zalo-format";
 export const AvatarSchema = z
   .object({
     id: z.string().uuid().nullable(),
@@ -69,6 +70,7 @@ export const MessageSchema = z
       .object({
         contextAvailable: z.boolean(),
         attachments: z.array(AttachmentSchema),
+        zaloStyles: ZaloStyles.optional(),
         linkPreviews: z.array(z.object({
           url: z.string().url(),
           title: z.string(),
@@ -144,6 +146,7 @@ export const OutboxSchema = z.array(
       state: z.enum(["queued", "sending", "accepted", "failed", "unknown"]),
       providerId: z.string().nullable(),
       echoed: z.boolean(),
+      zaloStyles: ZaloStyles.optional(),
     })
     .strict(),
 );
