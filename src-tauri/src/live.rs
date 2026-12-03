@@ -731,6 +731,11 @@ enum Frame {
         version: u8,
         identities: Vec<crate::avatars::Identity>,
     },
+    ZaloUnreadMarks {
+        version: u8,
+        id: String,
+        marks: Vec<crate::activity::ZaloUnreadMark>,
+    },
     Receipts {
         version: u8,
         id: String,
@@ -826,6 +831,7 @@ impl Frame {
             | Self::FriendRequestsResult { version, .. }
             | Self::AvatarResult { version, .. }
             | Self::AvatarChanged { version, .. }
+            | Self::ZaloUnreadMarks { version, .. }
             | Self::Receipts { version, .. }
             | Self::RichMessages { version, .. }
             | Self::Patches { version, .. }
@@ -930,6 +936,7 @@ async fn apply_frame(
         | Frame::ZaloAliases { id, .. }
         | Frame::FriendActionResult { id, .. }
         | Frame::FriendRequestsResult { id, .. }
+        | Frame::ZaloUnreadMarks { id, .. }
         | Frame::Receipts { id, .. }
         | Frame::RichMessages { id, .. }
         | Frame::Patches { id, .. }
@@ -1077,6 +1084,15 @@ async fn apply_frame(
                 .map_err(|_| CoreError::Storage)?
                 .invalidate_avatars(account.as_deref().ok_or(CoreError::Protocol)?, &identities)?;
             None
+        }
+        Frame::ZaloUnreadMarks { id, marks, .. } => {
+            if key != KEY {
+                return Err(CoreError::Protocol);
+            }
+            db.lock()
+                .map_err(|_| CoreError::Storage)?
+                .replace_zalo_unread_marks(account.as_deref().ok_or(CoreError::Protocol)?, &marks)?;
+            Some(id)
         }
         Frame::Receipts { id, receipts, .. } => {
             db.lock()

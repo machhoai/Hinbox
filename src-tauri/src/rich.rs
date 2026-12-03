@@ -1156,7 +1156,7 @@ impl Database {
         Ok(id)
     }
     pub fn operations(&self, conversation: &str) -> Result<Vec<OperationView>, CoreError> {
-        let mut q=self.connection.prepare("SELECT o.id,o.operation,o.target_id,o.body,o.state,o.error_code,EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=o.conversation_id AND m.source_id=o.provider_id AND m.self_sent=1) FROM operations o WHERE conversation_id=?1 ORDER BY created_at DESC,id DESC LIMIT 100")?;
+        let mut q=self.connection.prepare("SELECT o.id,o.operation,o.target_id,o.body,o.state,o.error_code,EXISTS(SELECT 1 FROM messages m WHERE m.conversation_id=o.conversation_id AND m.source_id=o.provider_id AND m.self_sent=1) FROM operations o WHERE conversation_id=?1 AND operation<>'clear_unread' ORDER BY created_at DESC,id DESC LIMIT 100")?;
         Ok(q.query_map([conversation], |r| {
             Ok(OperationView {
                 id: r.get(0)?,
@@ -1198,7 +1198,7 @@ impl Database {
             return Ok(None);
         };
         let built = (|| -> Result<Value, CoreError> {
-            let (_, _, thread, kind) = self.operation_scope(&cid)?;
+            let (_, platform, thread, kind) = self.operation_scope(&cid)?;
             let mut command = json!({"version":2,"kind":"g3_operation","id":id,"operation":operation,"threadId":thread,"threadKind":kind,"body":body});
             let created_at: i64 = self.connection.query_row(
                 "SELECT created_at FROM operations WHERE id=?1",
@@ -1247,6 +1247,10 @@ impl Database {
                     reads.push(json!({"sourceId":source,"sourceTime":time,"sender":sender,"context":context}));
                 }
                 command["readMessages"] = json!(reads);
+            } else if operation == "clear_unread" {
+                if platform != "zalo" {
+                    return Err(CoreError::Invalid);
+                }
             } else if operation == "album" {
                 let store = self.media_store.as_ref().ok_or(CoreError::Storage)?;
                 let files = payload["files"].as_array().ok_or(CoreError::Invalid)?;

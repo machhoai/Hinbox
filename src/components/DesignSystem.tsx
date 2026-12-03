@@ -179,6 +179,12 @@ export const ConversationRowContent = memo(function ConversationRowContent({
                         <span className="grid min-w-5 place-items-center rounded-full bg-[var(--signal)] px-1.5 py-0.5 text-[10px] text-white">
                             {c.unread}
                         </span>
+                    ) : c.markedUnread ? (
+                        <span
+                            role="img"
+                            aria-label="Đánh dấu chưa đọc"
+                            className="size-2 shrink-0 rounded-full bg-[var(--signal)]"
+                        />
                     ) : null}
                 </div>
                 <span className="mt-0.5 block text-[10px] text-[var(--ink-subtle)]">

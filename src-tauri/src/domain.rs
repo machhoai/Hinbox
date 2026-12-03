@@ -30,6 +30,8 @@ pub struct Conversation {
     pub preview_self_sent: Option<bool>,
     pub updated_at: i64,
     pub unread: i64,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub marked_unread: bool,
     pub kind: String,
     pub fixture: bool,
 }

@@ -217,22 +217,22 @@ export default function App() {
     const conversations = (snapshot?.conversations ?? []).filter(
         (c) => !c.fixture,
     );
-    const list = conversations
-        .filter(
-            (c) =>
-                (filter === "all" || filter === c.platform) &&
-                (!unreadOnly || c.unread > 0) &&
-                [c.title, c.originalTitle].some(name =>
-                    name?.toLocaleLowerCase("vi").includes(query.toLocaleLowerCase("vi")),
-                ),
-        )
+    const matching = conversations.filter(
+        (c) =>
+            (filter === "all" || filter === c.platform) &&
+            [c.title, c.originalTitle].some(name =>
+                name?.toLocaleLowerCase("vi").includes(query.toLocaleLowerCase("vi")),
+            ),
+    );
+    const list = matching
+        .filter((c) => !unreadOnly || c.unread > 0 || c.markedUnread)
         .sort(
             (a, b) =>
                 Number(pinned.includes(b.id)) - Number(pinned.includes(a.id)) ||
                 b.updatedAt - a.updatedAt,
         );
     const current =
-        list.find((c) => c.id === selected) ??
+        matching.find((c) => c.id === selected) ??
         (openedContact?.conversation.id === selected
             ? openedContact.conversation
             : list[0]);
@@ -422,7 +422,8 @@ export default function App() {
                                 <p className="px-3 py-8 text-center text-xs leading-6 text-[var(--ink-muted)]">
                                     {query
                                         ? "Không tìm thấy hội thoại."
-                                        : "Hội thoại của bạn sẽ xuất hiện ở đây sau khi kết nối."}
+                                        : unreadOnly ? "Không có hội thoại chưa đọc."
+                                            : "Hội thoại của bạn sẽ xuất hiện ở đây sau khi kết nối."}
                                 </p>
                             ) : null}
                         </GlassTabs>

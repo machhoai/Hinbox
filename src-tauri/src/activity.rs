@@ -28,7 +28,52 @@ pub struct ReceiptUpdate {
     pub self_read: bool,
 }
 
+#[derive(Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct ZaloUnreadMark {
+    thread_id: String,
+    kind: String,
+    marked_at: i64,
+}
+
 impl Database {
+    pub fn replace_zalo_unread_marks(
+        &mut self,
+        account: &str,
+        marks: &[ZaloUnreadMark],
+    ) -> Result<(), CoreError> {
+        if marks.len() > 10_000
+            || marks.iter().any(|mark| {
+                mark.thread_id.is_empty()
+                    || mark.thread_id.len() > 64
+                    || !mark.thread_id.bytes().all(|b| b.is_ascii_digit())
+                    || !["user", "group"].contains(&mark.kind.as_str())
+                    || !(1..=9_007_199_254_740_991).contains(&mark.marked_at)
+            })
+        {
+            return Err(CoreError::Protocol);
+        }
+        let rows = serde_json::to_string(marks).map_err(|_| CoreError::Protocol)?;
+        let tx = self.connection.transaction()?;
+        tx.execute(
+            "INSERT INTO zalo_unread_marks(account_id,thread_id,kind,marked_at)
+             SELECT ?1,value->>'threadId',value->>'kind',value->>'markedAt'
+             FROM json_each(?2) WHERE true
+             ON CONFLICT(account_id,thread_id,kind) DO UPDATE SET marked_at=excluded.marked_at
+             WHERE marked_at<>excluded.marked_at",
+            params![account, rows],
+        )?;
+        tx.execute(
+            "DELETE FROM zalo_unread_marks
+             WHERE account_id=?1 AND (thread_id,kind) NOT IN (
+                 SELECT value->>'threadId',value->>'kind' FROM json_each(?2)
+             )",
+            params![account, rows],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn repair_message_senders(&self, vault: &Vault) -> Result<(), CoreError> {
         let mut q=self.connection.prepare("SELECT m.id,x.vault_key FROM messages m JOIN message_contexts x ON x.message_id=m.id WHERE m.sender_source=''")?;
         let rows = q
@@ -135,6 +180,24 @@ impl Database {
         tx.execute("INSERT INTO conversation_reads VALUES(?1,?2,?3) ON CONFLICT(conversation_id) DO UPDATE SET source_time=excluded.source_time,message_id=excluded.message_id WHERE (excluded.source_time,excluded.message_id)>(source_time,message_id)",params![cid,stamp,mid])?;
         tx.execute("UPDATE messages SET local_read=1 WHERE conversation_id=?1 AND (source_time,id)<=(?2,?3)",params![cid,stamp,mid])?;
         tx.execute("UPDATE conversations SET unread=(SELECT count(*) FROM messages WHERE conversation_id=?1 AND self_sent=0 AND local_read=0) WHERE id=?1",[cid])?;
+        // Recheck this exact provider marker before clearing it from the worker.
+        let mark: Option<i64> = tx.query_row(
+            "SELECT z.marked_at FROM conversations c JOIN zalo_unread_marks z
+             ON z.account_id=c.account_id AND z.thread_id=c.source_id AND z.kind=c.kind
+             WHERE c.id=?1 AND c.fixture=0 AND EXISTS(SELECT 1 FROM session_references s WHERE s.account_id=c.account_id AND s.vault_key='zalo-primary')",
+            [cid],
+            |r| r.get(0),
+        ).optional()?;
+        if let Some(mark) = mark {
+            let id = uuid::Uuid::new_v4().to_string();
+            tx.execute(
+                "INSERT INTO operations(id,client_id,conversation_id,operation,body,payload,state,created_at)
+                 SELECT ?1,?1,?2,'clear_unread',?3,'{}','queued',CAST(unixepoch('subsec')*1000 AS INTEGER)
+                 WHERE NOT EXISTS(SELECT 1 FROM operations WHERE conversation_id=?2 AND operation='clear_unread'
+                     AND body=?3 AND state IN ('queued','sending','accepted'))",
+                params![id, cid, mark.to_string()],
+            )?;
+        }
         let target:Option<String>=tx.query_row("SELECT id FROM messages WHERE conversation_id=?1 AND self_sent=0 AND fixture=0 AND recalled=0 AND (source_time,id)<=(?2,?3) AND EXISTS(SELECT 1 FROM message_contexts x WHERE x.message_id=messages.id) ORDER BY source_time DESC,id DESC LIMIT 1",params![cid,stamp,mid],|r|r.get(0)).optional()?;
         tx.commit()?;
         let Some(target) = target else {
@@ -344,6 +407,52 @@ mod tests {
             .unwrap();
         assert_eq!(db.delivery_state(&mid).unwrap().as_deref(), Some("read"));
     }
+    #[test]
+    fn zalo_unread_marks_reconcile_without_changing_the_message_count() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&temp.path().join("inbox.db")).unwrap();
+        let other = db.provider_account("zalo", "other", "Synthetic").unwrap();
+        let account = db.provider_account("zalo", "self", "Synthetic").unwrap();
+        let mut row = event("one", 100, false);
+        row.thread_id = "1234567891234567890".into();
+        ingest(&mut db, &account, row);
+        let cid = db.snapshot().unwrap().conversations[0].id.clone();
+        let mid = db.messages(&cid).unwrap()[0].id.clone();
+        let mark = ZaloUnreadMark {
+            thread_id: "1234567891234567890".into(),
+            kind: "user".into(),
+            marked_at: 300,
+        };
+
+        db.replace_zalo_unread_marks(&account, std::slice::from_ref(&mark))
+            .unwrap();
+        let revision = db.ui_revision().unwrap();
+        db.replace_zalo_unread_marks(&account, std::slice::from_ref(&mark))
+            .unwrap();
+        assert_eq!(db.ui_revision().unwrap(), revision);
+        db.replace_zalo_unread_marks(&other, &[]).unwrap();
+        assert!(db.snapshot().unwrap().conversations[0].marked_unread);
+        assert_eq!(db.snapshot().unwrap().conversations[0].unread, 1);
+
+        db.read_through(&cid, &mid).unwrap();
+        db.read_through(&cid, &mid).unwrap();
+        let commands: (i64, String) = db
+            .connection
+            .query_row(
+                "SELECT count(*),max(body) FROM operations WHERE operation='clear_unread'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(commands, (1, "300".into()));
+        let conversation = db.snapshot().unwrap().conversations.remove(0);
+        assert!(conversation.marked_unread);
+        assert_eq!(conversation.unread, 0);
+
+        db.replace_zalo_unread_marks(&account, &[]).unwrap();
+        assert!(!db.snapshot().unwrap().conversations[0].marked_unread);
+    }
+
     #[test]
     fn retention_defaults_to_forever_and_persists_valid_choices() {
         let temp = tempfile::tempdir().unwrap();

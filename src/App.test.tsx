@@ -193,6 +193,26 @@ it("combines platform filters with conversation search", async () => {
     within(filters).getByRole("button", { name: "Tất cả" }),
   ).toHaveAttribute("aria-pressed", "true");
 });
+it("includes remotely marked conversations in the unread filter without opening another chat", async () => {
+  calls.snapshot.mockResolvedValue({
+    ...empty,
+    conversations: [
+      conversation,
+      { ...conversation, id: "zalo-marked", platform: "zalo", title: "Bình", markedUnread: true },
+    ],
+  });
+  render(<App />);
+  await screen.findByRole("heading", { name: "An", level: 1 });
+  const options = screen.getByRole("button", { name: "Tùy chọn hộp thư" });
+  options.focus();
+  fireEvent.keyDown(options, { key: "ArrowDown" });
+  fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Chỉ hiện chưa đọc", hidden: true }));
+  const marked = await screen.findByRole("radio", { name: /^Bình/ });
+  expect(within(marked).getByRole("img", { name: "Đánh dấu chưa đọc" })).toBeInTheDocument();
+  expect(screen.queryByRole("radio", { name: /^An/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "An", level: 1 })).toBeInTheDocument();
+});
+
 it("loads conversations beyond the first page and keeps the selected conversation", async () => {
   const next = { updatedAt: 100, id: "cursor" };
   const older = {

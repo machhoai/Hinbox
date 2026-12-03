@@ -37,6 +37,34 @@ func TestProductReceivesDecryptedMessageOnCanonicalJID(t *testing.T) {
 	}
 }
 
+func TestProductRestoresOwnReadWatermarksFromWebThreadSnapshots(t *testing.T) {
+	h := productHost{ctx: context.Background(), catalog: newCatalog()}
+	var received []productReceipt
+	h.writer = func(frame map[string]any) {
+		if frame["kind"] != "receipts" {
+			t.Fatalf("unexpected frame: %v", frame["kind"])
+		}
+		received = append(received, frame["receipts"].([]productReceipt)...)
+		if ack, ok := h.acks.LoadAndDelete(frame["id"]); ok {
+			close(ack.(chan struct{}))
+		}
+	}
+	h.openReceipts(&table.LSTable{
+		LSDeleteThenInsertThread: []*table.LSDeleteThenInsertThread{
+			{ThreadKey: 17, ThreadType: table.ONE_TO_ONE, LastReadWatermarkTimestampMs: 100},
+			{ThreadKey: 19, ThreadType: table.ENCRYPTED_OVER_WA_GROUP, LastReadWatermarkTimestampMs: 200},
+		},
+		LSUpdateOrInsertThread: []*table.LSUpdateOrInsertThread{
+			{ThreadKey: 20, ThreadType: table.GROUP_THREAD, LastReadWatermarkTimestampMs: 300},
+		},
+	})
+	if len(received) != 2 ||
+		received[0] != (productReceipt{Thread: "17", Kind: "user", Through: 100, State: "read", SelfRead: true}) ||
+		received[1] != (productReceipt{Thread: "20", Kind: "group", Through: 300, State: "read", SelfRead: true}) {
+		t.Fatalf("unexpected receipts: %#v", received)
+	}
+}
+
 func TestProductIDsAreStableProtocolUUIDs(t *testing.T) {
 	seen := map[string]bool{}
 	for i := 0; i < 100; i++ {

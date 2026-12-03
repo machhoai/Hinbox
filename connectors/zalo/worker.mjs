@@ -21,6 +21,10 @@ import { lookupPhone } from "./phone-lookup.mjs";
 import { friendEventInvalidation } from "./contact-contract.mjs";
 import { executeFriendAction } from "./friend-actions.mjs";
 import { readZaloAliases } from "./aliases.mjs";
+import {
+  createUnreadMarkReader,
+  clearObservedUnreadMark,
+} from "./unread-marks.mjs";
 const network = new FaultAgent();
 const requestSignalScope = new AsyncLocalStorage();
 let phoneLookupPending = false;
@@ -29,6 +33,34 @@ let terminalDuringTest = false;
 let outageTimer;
 const operations = new Map();
 let mobileSync;
+let readUnreadMarks;
+let unreadWork = Promise.resolve();
+let unreadRefreshPending = false;
+function queueUnreadWork(task) {
+  const result = unreadWork.then(task);
+  unreadWork = result.catch(() => {});
+  return result;
+}
+function refreshUnreadMarks() {
+  if (
+    !readUnreadMarks ||
+    unreadRefreshPending ||
+    stopped ||
+    lastPhase !== "connected" ||
+    network.offline
+  )
+    return;
+  unreadRefreshPending = true;
+  void queueUnreadWork(async () => {
+    const marks = await readUnreadMarks(AbortSignal.timeout(8000));
+    if (!stopped && lastPhase === "connected" && !network.offline)
+      await acknowledged("zalo_unread_marks", { marks });
+  })
+    .catch(() => {})
+    .finally(() => {
+      unreadRefreshPending = false;
+    });
+}
 let contactsSync;
 const startupFriendPages = new Map();
 let startupFriendsReadAt = 0;
@@ -380,6 +412,9 @@ async function start(params) {
     );
     setInterval(() => void syncAliases(), 300000).unref();
   }
+  readUnreadMarks = createUnreadMarkReader(api);
+  api.listener.on("connected", () => queueMicrotask(refreshUnreadMarks));
+  setInterval(refreshUnreadMarks, 15000).unref();
   startListener(api.listener, status, () => {
     if (network.offline) terminalDuringTest = true;
     else fail();
@@ -570,15 +605,30 @@ input.on("line", (line) => {
       if (operations.has(frame.id)) throw Error("DUPLICATE_OPERATION");
       const controller = new AbortController();
       operations.set(frame.id, controller);
-      void executeZaloOperation(
-        api,
-        frame,
-        network.fetch.bind(network),
-        controller.signal,
-      )
+      const clearUnread = frame.operation === "clear_unread";
+      const operation = clearUnread
+        ? queueUnreadWork(() => {
+            const signal = AbortSignal.any([
+              controller.signal,
+              AbortSignal.timeout(10000),
+            ]);
+            return requestSignalScope.run(signal, () =>
+              clearObservedUnreadMark(api, readUnreadMarks, frame, signal),
+            );
+          })
+        : executeZaloOperation(
+            api,
+            frame,
+            network.fetch.bind(network),
+            controller.signal,
+          );
+      void operation
         .then((result) => acknowledged("g3_result", result))
         .catch(fail)
-        .finally(() => operations.delete(frame.id));
+        .finally(() => {
+          operations.delete(frame.id);
+          if (clearUnread) refreshUnreadMarks();
+        });
     } else if (frame.kind === "cancel_operation") {
       operations.get(frame.operationId)?.abort();
     } else if (frame.kind === "send_text")

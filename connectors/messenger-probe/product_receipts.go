@@ -49,6 +49,32 @@ func (h *productHost) openReceipts(data *table.LSTable) {
 		thread, kind := scope(r.ThreadKey)
 		receipts = append(receipts, productReceipt{Thread: thread, Kind: kind, Through: r.DeliveredWatermarkTimestampMs, Actor: fmt.Sprint(r.ContactId), State: "delivered"})
 	}
+	// A thread snapshot also carries this account's read watermark. This
+	// reconciles reads performed while the desktop listener was offline.
+	appendThreadRead := func(thread table.ThreadInfo) {
+		rawID, kind := thread.GetThreadKey(), thread.GetThreadType()
+		stamp := thread.GetLastReadWatermarkTimestampMs()
+		if rawID <= 0 || stamp <= 0 || kind.IsWhatsApp() || kind == table.UNKNOWN_THREAD_TYPE {
+			return
+		}
+		h.catalog.mutex.Lock()
+		current := h.catalog.threads[rawID]
+		h.catalog.mutex.Unlock()
+		if current.Type.IsWhatsApp() {
+			return
+		}
+		threadKind := "group"
+		if kind.IsOneToOne() {
+			threadKind = "user"
+		}
+		receipts = append(receipts, productReceipt{Thread: fmt.Sprint(rawID), Kind: threadKind, Through: stamp, State: "read", SelfRead: true})
+	}
+	for _, thread := range data.LSDeleteThenInsertThread {
+		appendThreadRead(thread)
+	}
+	for _, thread := range data.LSUpdateOrInsertThread {
+		appendThreadRead(thread)
+	}
 	for _, r := range data.LSMarkThreadRead {
 		if r.LastReadWatermarkTimestampMs > 0 {
 			thread, kind := scope(r.ThreadKey)

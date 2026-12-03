@@ -33,6 +33,7 @@ export const ConversationSchema = z
     previewSelfSent: z.boolean().nullable().optional(),
     updatedAt: z.number().int(),
     unread: z.number().int().nonnegative(),
+    markedUnread: z.boolean().optional(),
     kind: z.enum(["user", "group"]),
     fixture: z.boolean(),
   })

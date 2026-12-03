@@ -2,7 +2,7 @@ use crate::{domain::*, error::CoreError};
 use rusqlite::{Connection, params};
 use std::path::Path;
 
-pub(crate) const SCHEMA_VERSION: i64 = 27;
+pub(crate) const SCHEMA_VERSION: i64 = 28;
 
 pub struct Database {
     pub(crate) connection: Connection,
@@ -265,6 +265,11 @@ impl Database {
             }
             tx.commit()?;
         }
+        if version < 28 {
+            let tx = c.transaction()?;
+            tx.execute_batch(include_str!("../migrations/028_zalo_unread_marks.sql"))?;
+            tx.commit()?;
+        }
         c.execute("UPDATE friend_actions SET state=CASE state WHEN 'sending' THEN 'unknown' ELSE 'not_dispatched' END,message='' WHERE state IN ('queued','sending')", [])?;
         c.execute(
             "UPDATE friend_request_sync SET state='failed' WHERE state IN ('queued','syncing')",
@@ -309,12 +314,13 @@ impl Database {
         if before.is_some_and(|c| c.id.is_empty() || c.id.len() > 128 || c.updated_at < 0) {
             return Err(CoreError::Invalid);
         }
-        let mut query=self.connection.prepare("SELECT c.id,a.platform,coalesce(nullif(peer_member.nickname,''),peer.alias,c.title),c.preview,c.updated_at,c.unread,c.kind,c.fixture,coalesce(nullif(author_member.nickname,''),author.alias,latest.sender_name),latest.self_sent,c.title FROM conversations c JOIN accounts a ON c.account_id=a.id LEFT JOIN messages latest ON latest.id=(SELECT m.id FROM messages m WHERE m.conversation_id=c.id AND m.source_time=c.updated_at AND m.body=c.preview ORDER BY m.id DESC LIMIT 1) LEFT JOIN zalo_aliases peer ON c.kind='user' AND peer.account_id=c.account_id AND peer.source_id=c.source_id LEFT JOIN zalo_aliases author ON latest.self_sent=0 AND author.account_id=c.account_id AND author.source_id=latest.sender_source LEFT JOIN conversation_members peer_member ON a.platform='messenger' AND c.kind='user'
+        let mut query=self.connection.prepare("SELECT c.id,a.platform,coalesce(nullif(peer_member.nickname,''),peer.alias,c.title),c.preview,c.updated_at,c.unread,c.kind,c.fixture,coalesce(nullif(author_member.nickname,''),author.alias,latest.sender_name),latest.self_sent,c.title,zalo_mark.marked_at IS NOT NULL FROM conversations c JOIN accounts a ON c.account_id=a.id LEFT JOIN messages latest ON latest.id=(SELECT m.id FROM messages m WHERE m.conversation_id=c.id AND m.source_time=c.updated_at AND m.body=c.preview ORDER BY m.id DESC LIMIT 1) LEFT JOIN zalo_aliases peer ON c.kind='user' AND peer.account_id=c.account_id AND peer.source_id=c.source_id LEFT JOIN zalo_aliases author ON latest.self_sent=0 AND author.account_id=c.account_id AND author.source_id=latest.sender_source LEFT JOIN conversation_members peer_member ON a.platform='messenger' AND c.kind='user'
                  AND peer_member.account_id=c.account_id AND peer_member.thread_id=c.source_id
                  AND peer_member.kind=c.kind AND peer_member.source_id=CASE WHEN c.source_id LIKE '%@msgr' THEN substr(c.source_id,1,length(c.source_id)-5) ELSE c.source_id END
              LEFT JOIN conversation_members author_member ON a.platform='messenger' AND latest.self_sent=0
                  AND author_member.account_id=c.account_id AND author_member.thread_id=c.source_id
                  AND author_member.kind=c.kind AND author_member.source_id=CASE WHEN c.source_id LIKE '%@%' AND latest.sender_source LIKE '%@msgr' THEN substr(latest.sender_source,1,length(latest.sender_source)-5) ELSE latest.sender_source END
+             LEFT JOIN zalo_unread_marks zalo_mark ON zalo_mark.account_id=c.account_id AND zalo_mark.thread_id=c.source_id AND zalo_mark.kind=c.kind
              WHERE (?1 IS NULL OR c.updated_at < ?1 OR (c.updated_at=?1 AND c.id>?2)) ORDER BY c.updated_at DESC,c.id LIMIT 201")?;
         let mut conversations = query
             .query_map(
@@ -337,6 +343,7 @@ impl Database {
                         preview_self_sent: r.get(9)?,
                         updated_at: r.get(4)?,
                         unread: r.get(5)?,
+                        marked_unread: r.get(11)?,
                         kind: r.get(6)?,
                         fixture: r.get(7)?,
                     })
@@ -577,7 +584,7 @@ mod tests {
         .unwrap();
         assert_eq!(db.messages(conversation).unwrap().len(), 1);
         db.connection
-            .execute_batch("DROP TABLE message_zalo_styles; DROP TABLE outbox_zalo_styles;")
+            .execute_batch("DROP TABLE message_zalo_styles; DROP TABLE outbox_zalo_styles; DROP TABLE zalo_unread_marks; PRAGMA user_version=27;")
             .unwrap();
         assert_eq!(db.stored_version().unwrap(), 27);
         assert!(matches!(db.messages(conversation), Err(CoreError::Storage)));
