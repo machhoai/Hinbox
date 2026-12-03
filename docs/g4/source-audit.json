@@ -2,13 +2,13 @@
   "version": 1,
   "scope": "source-and-offline-contract-only",
   "repositories": {
-    "zca-js": "2a7e360257dfe98e2eb48dc46bbf389834be7e0b",
+    "zca-js": "602ff32d8b1f352631aa99f53a9fa206d896c3e1",
     "mautrix-meta": "a43d6ac3f831940a50a0810075756b7c9dd34831"
   },
   "npm": {
     "name": "zca-js",
-    "version": "2.2.0",
-    "integrity": "sha512-pBU0T0/uadH3Neq7yMssUmE769VVuqKhL8YD1HqQQG8e6lkwueAopNu0vhJdqiJRHZdPIEomT2FxRzauOx4pgA=="
+    "version": "2.4.0",
+    "integrity": "sha512-6LsTerRCRLRkbXx3i9SSc58WtHgSzUgQ5LAO6Y3hjjdtQ/AbEumrvBsBh5fQACc1cn3XhImtWGntVHgTrAPyYg=="
   },
   "liveVerified": false,
   "sources": {
@@ -48,9 +48,9 @@
     "node_modules/zca-js/dist/models/FriendEvent.js": "fbffeff637f4817748ff338a95cfc6c9b7709a2250ced7ab27bcb454d5358cdc",
     "node_modules/zca-js/dist/models/FriendEvent.d.ts": "91947ce731fd428f97a66a57a335e4e9b13809c0027636ae2039b3913ddb0205",
     "node_modules/zca-js/dist/models/User.d.ts": "1a122c42416a3cdd273283c603afd801e9c182a14a0b4ad92f1ac039d289b3d2",
-    "node_modules/zca-js/dist/utils.js": "9876405d1e84fa6c6512dcabc0ab9946ae8e42bf5eff918a2a5a52373d70ef5d",
-    "node_modules/zca-js/dist/apis.js": "ce2aa696589c6aafd6ddf56541c3fe4ecfe74595ca981afee974c413743ea9b9",
-    "node_modules/zca-js/dist/apis/listen.js": "4688a1b828f5a25af36ce4841bf5ec1e2a5a914c2eb19a74769c9963eeb0dc13",
+    "node_modules/zca-js/dist/utils.js": "26241606e1dd55e1602040ab4f194a15000f16fe0696887cc0fc8b606f219a51",
+    "node_modules/zca-js/dist/apis.js": "83205e673794c87bb87e37064ad04f16f7a6e8e5cfae252ce381ab3be99d400d",
+    "node_modules/zca-js/dist/apis/listen.js": "ed31763fdab9ed23a47c2d404550a0d732f99f8a48611c602d11cbdd4431d49f",
     "research/upstream/mautrix-meta/pkg/messagix/socket/database.go": "f31fc6178a2cbf3a3efb3304a2e37497d620c300f9d8089defd19460383aa55a",
     "research/upstream/mautrix-meta/pkg/messagix/socket/contacts.go": "e3f35986d0150b881cd33a721f919d445671e2a42c18fabeeef93ca445f673d5",
     "research/upstream/mautrix-meta/pkg/messagix/socket/threads.go": "37d8b5d4be7bed51d6fce1b82c3b4dc485583d829e9ad31938922789a1d28836",

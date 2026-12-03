@@ -249,9 +249,20 @@ impl Database {
             )?;
             tx.commit()?;
         }
-        if version < 27 {
+        // Some databases marked as v27 are missing one or more Zalo styles tables.
+        let zalo_style_tables: i64 = c.query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN (
+                 'draft_zalo_styles', 'outbox_zalo_styles', 'message_zalo_styles'
+             )",
+            [],
+            |r| r.get(0),
+        )?;
+        if version < 27 || zalo_style_tables != 3 {
             let tx = c.transaction()?;
             tx.execute_batch(include_str!("../migrations/027_zalo_text_styles.sql"))?;
+            if version < 27 {
+                tx.pragma_update(None, "user_version", 27)?;
+            }
             tx.commit()?;
         }
         c.execute("UPDATE friend_actions SET state=CASE state WHEN 'sending' THEN 'unknown' ELSE 'not_dispatched' END,message='' WHERE state IN ('queued','sending')", [])?;
@@ -542,6 +553,46 @@ impl Database {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn reopens_partial_v27_and_restores_zalo_message_reads() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("partial-v27.sqlite3");
+        let mut db = Database::open(&path).unwrap();
+        db.seed_fixture().unwrap();
+        let conversation = "fixture-z-user";
+        let draft = "Keep this draft";
+        db.save_formatted_draft(
+            DraftInput {
+                version: 1,
+                conversation_id: conversation.into(),
+                body: draft.into(),
+            },
+            &[],
+            &[crate::zalo_styles::ZaloStyle {
+                start: 0,
+                len: 4,
+                st: "b".into(),
+            }],
+        )
+        .unwrap();
+        assert_eq!(db.messages(conversation).unwrap().len(), 1);
+        db.connection
+            .execute_batch("DROP TABLE message_zalo_styles; DROP TABLE outbox_zalo_styles;")
+            .unwrap();
+        assert_eq!(db.stored_version().unwrap(), 27);
+        assert!(matches!(db.messages(conversation), Err(CoreError::Storage)));
+        drop(db);
+
+        for _ in 0..2 {
+            let db = Database::open(&path).unwrap();
+            assert_eq!(db.stored_version().unwrap(), SCHEMA_VERSION);
+            assert_eq!(db.messages(conversation).unwrap().len(), 1);
+            let restored = db.mention_draft(conversation).unwrap();
+            assert_eq!(restored.body, draft);
+            assert_eq!(restored.styles[0].st, "b");
+        }
+    }
+
     #[test]
     fn ui_revision_detects_own_and_importer_writes_but_not_reads() {
         let temp = tempfile::tempdir().unwrap();

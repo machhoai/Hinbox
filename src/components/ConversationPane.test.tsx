@@ -3,6 +3,7 @@ import {
   screen,
   fireEvent,
   waitFor,
+  within,
   cleanup,
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -188,11 +189,36 @@ it("uses native Zalo styles for the formatted draft and sends plain text alongsi
   fireEvent.click(screen.getByRole("button", { name: "In đậm" }));
   fireEvent.click(screen.getByRole("button", { name: "Gạch chân" }));
   expect(editor.querySelector("strong")).toHaveTextContent("Chữ");
-  fireEvent.click(screen.getByLabelText("Màu chữ", { selector: "summary" }));
-  for (const color of ["Đen", "Đỏ", "Cam", "Vàng", "Xanh lá"]) expect(screen.getByRole("button", { name: color })).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Đỏ" }));
-  fireEvent.click(screen.getByLabelText("Cỡ chữ", { selector: "summary" }));
-  fireEvent.click(screen.getByRole("button", { name: "Rất lớn" }));
+  const size = screen.getByRole("combobox", { name: "Cỡ chữ" });
+  const color = screen.getByRole("combobox", { name: "Màu chữ" });
+  expect(size).toHaveTextContent("Trung bình");
+  expect(within(color).getByText("Đen")).toHaveClass("sr-only");
+  expect(color.querySelector("span[aria-hidden='true']")).toHaveStyle({
+    backgroundColor: "#050a19",
+  });
+
+  color.focus();
+  fireEvent.keyDown(color, { key: "ArrowDown" });
+  expect(color).toHaveAttribute("aria-expanded", "true");
+  const colors = within(document.getElementById(color.getAttribute("aria-controls")!)!);
+  expect(colors.getAllByRole("option", { hidden: true })).toHaveLength(5);
+  fireEvent.click(colors.getByRole("option", { name: "Đỏ", hidden: true }));
+  expect(within(color).getByText("Đỏ")).toHaveClass("sr-only");
+  expect(color.querySelector("span[aria-hidden='true']")).toHaveStyle({
+    backgroundColor: "#db342e",
+  });
+
+  size.focus();
+  fireEvent.keyDown(size, { key: "ArrowDown" });
+  expect(size).toHaveAttribute("aria-expanded", "true");
+  const sizes = within(document.getElementById(size.getAttribute("aria-controls")!)!);
+  expect(sizes.getAllByRole("option", { hidden: true })).toHaveLength(4);
+  expect(sizes.getByRole("option", { name: "Trung bình", hidden: true })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  fireEvent.click(sizes.getByRole("option", { name: "Rất lớn", hidden: true }));
+  expect(size).toHaveTextContent("Rất lớn");
   expect(editor.querySelector("strong")).toHaveAttribute("data-draft-format", "bold underline f_20 c_db342e");
   fireEvent.click(screen.getByRole("button", { name: "Hoàn tác" }));
   expect(editor.querySelector("strong")).toHaveAttribute("data-draft-format", "bold underline c_db342e");

@@ -3,10 +3,10 @@
   "repositories": {
     "zca-js": {
       "url": "https://github.com/RFS-ADRENO/zca-js.git",
-      "commit": "2a7e360257dfe98e2eb48dc46bbf389834be7e0b",
+      "commit": "602ff32d8b1f352631aa99f53a9fa206d896c3e1",
       "license": "MIT",
-      "npmVersion": "2.2.0",
-      "npmIntegrity": "sha512-pBU0T0/uadH3Neq7yMssUmE769VVuqKhL8YD1HqQQG8e6lkwueAopNu0vhJdqiJRHZdPIEomT2FxRzauOx4pgA=="
+      "npmVersion": "2.4.0",
+      "npmIntegrity": "sha512-6LsTerRCRLRkbXx3i9SSc58WtHgSzUgQ5LAO6Y3hjjdtQ/AbEumrvBsBh5fQACc1cn3XhImtWGntVHgTrAPyYg=="
     },
     "mautrix-meta": {
       "url": "https://github.com/mautrix/meta.git",

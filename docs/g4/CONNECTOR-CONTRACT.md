@@ -4,7 +4,7 @@ Cập nhật 08/11: G4.2 đã triển khai và đọc danh bạ thật 182 bạn
 
 ## Phiên bản và mức chứng minh
 
-- Zalo: npm `zca-js@2.2.0`, integrity theo `research/upstream-lock.json`; checkout nghiên cứu `2a7e360257dfe98e2eb48dc46bbf389834be7e0b`.
+- Zalo: npm `zca-js@2.4.0`, integrity theo `research/upstream-lock.json`; checkout nghiên cứu `602ff32d8b1f352631aa99f53a9fa206d896c3e1`. Snapshot của bản nâng cấp được đối chiếu ngày 03/12/2026 qua mã nguồn và kiểm thử offline.
 - Messenger: `mautrix-meta` tại `a43d6ac3f831940a50a0810075756b7c9dd34831`; Go module dùng `replace` tới checkout này.
 - Kiểm tra nguồn hai checkout không có thay đổi tracked. Snapshot [source-audit.json](source-audit.json) ghi SHA-256 các tệp đã rà, gồm npm JS/type, TypeScript nguồn và các schema/task Messenger liên quan.
 - **C1/source + offline contract; chưa C2/live cho các chức năng mới.** SDK được gọi qua API factory thật nhưng HTTP được thay toàn bộ bằng transport giả lập tới hostname `.invalid`. Không đăng nhập, không khởi động listener hoặc gửi request thật trong bộ test.
