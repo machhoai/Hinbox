@@ -28,23 +28,23 @@ beforeEach(() => {
 afterEach(cleanup);
 it("lets the user hide previews and persists the explicit choice", async () => {
   render(<NotificationSettings onError={vi.fn()} />);
-  const checkbox = screen.getByRole("checkbox", {
+  const previewSwitch = screen.getByRole("switch", {
     name: "Hiển thị tên người gửi và nội dung tin",
   });
-  await waitFor(() => expect(checkbox).toBeEnabled());
-  fireEvent.click(checkbox);
-  await waitFor(() => expect(checkbox).not.toBeChecked());
+  await waitFor(() => expect(previewSwitch).toBeEnabled());
+  fireEvent.click(previewSwitch);
+  await waitFor(() => expect(previewSwitch).not.toBeChecked());
   expect(calls.setNotificationPreview).toHaveBeenCalledWith(false);
 });
 it("keeps the visible preview preference unchanged when saving fails", async () => {
   calls.setNotificationPreview.mockRejectedValue({ code: "storage_failed" });
   const error = vi.fn();
   render(<NotificationSettings onError={error} />);
-  const checkbox = screen.getByRole("checkbox", {
+  const previewSwitch = screen.getByRole("switch", {
     name: "Hiển thị tên người gửi và nội dung tin",
   });
-  await waitFor(() => expect(checkbox).toBeEnabled());
-  fireEvent.click(checkbox);
+  await waitFor(() => expect(previewSwitch).toBeEnabled());
+  fireEvent.click(previewSwitch);
   await waitFor(() => expect(error).toHaveBeenCalledWith("Lỗi thử nghiệm"));
-  expect(checkbox).toBeChecked();
+  expect(previewSwitch).toBeChecked();
 });

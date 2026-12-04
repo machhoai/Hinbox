@@ -1,3 +1,4 @@
+import { GlassButton } from "./liquid-glass/glass-button";
 import { useAvatar } from "../avatar";
 import { zaloDisplayMarks, zaloParts } from "../zalo-format";
 import { mediaURL } from "../rich-api";
@@ -197,16 +198,17 @@ export const ConversationRowContent = memo(function ConversationRowContent({
 
 export function ConversationPin({ title, pinned, onPin }: { title: string; pinned: boolean; onPin: () => void }) {
     return (
-        <button
+        <GlassButton material="tinted" shadow={false} pull={false}
             type="button"
             aria-label={`${pinned ? "Bỏ ghim" : "Ghim"} hội thoại ${title}`}
             aria-pressed={pinned}
             onClick={onPin}
+            onDragStart={event => event.preventDefault()}
             title={pinned ? "Bỏ ghim" : "Ghim hội thoại"}
-            className={`grid size-7 shrink-0 place-items-center rounded-lg text-[var(--brand)] hover:bg-[var(--brand-soft)] ${pinned ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}
+            className={`grid h-8! w-7 place-items-center px-0! rounded-lg text-[var(--brand)] hover:bg-[var(--brand-soft)] ${pinned ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"}`}
         >
             <Star size={16} className={pinned ? "fill-[var(--brand)]" : ""} />
-        </button>
+        </GlassButton>
     );
 }
 function MentionText({ message, renderText }: {

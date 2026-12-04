@@ -5,9 +5,19 @@ import type { Connection } from "../contracts";
 import messengerLogo from "../assets/platforms/messenger.svg";
 import {
   PlatformCard,
-  connectionButton,
-  secondaryButton,
+  dangerSettingsButton,
+  primarySettingsButton,
+  settingsButton,
 } from "./PlatformCard";
+import { GlassButton } from "./liquid-glass/glass-button";
+import {
+  GlassDialog,
+  GlassDialogClose,
+  GlassDialogContent,
+  GlassDialogDescription,
+  GlassDialogTitle,
+  GlassDialogTrigger,
+} from "./liquid-glass/glass-dialog";
 
 export function MessengerPanel({
   onChange,
@@ -20,11 +30,31 @@ export function MessengerPanel({
 }) {
   const [busy, setBusy] = useState(false);
   const [pin, setPin] = useState("");
+  const [pinOpen, setPinOpen] = useState(false);
+  const [pinError, setPinError] = useState("");
+  const desktop = isTauri();
   const [restored, setRestored] = useState(false);
   const phase = connection?.phase ?? "idle";
   const connected = phase === "connected";
   const active = ["connecting", "connected"].includes(phase);
   const restoreState = connection?.historyRestoreState ?? "idle";
+  const restoring = restoreState === "loading";
+  const validPin = /^\d{6}$/.test(pin);
+
+  async function restoreHistory() {
+    setBusy(true);
+    setPinError("");
+    setPin("");
+    try {
+      await api.restoreMessengerHistory(pin);
+      setRestored(true);
+    } catch (e) {
+      setPinError(errorText(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function run(action: () => Promise<Connection | void>) {
     setBusy(true);
     try {
@@ -59,68 +89,101 @@ export function MessengerPanel({
       }
     >
       {connected ? (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (busy || !/^\d{6}$/.test(pin)) return;
-            const value = pin;
-            setPin("");
-            void run(async () => {
-              await api.restoreMessengerHistory(value);
-              setRestored(true);
-            });
-          }}
-          className="mb-4 space-y-3"
-        >
-          <label className="flex flex-col gap-2 text-sm font-semibold">
-            Mã PIN Messenger
-            <input
-              type="password"
-              inputMode="numeric"
-              autoComplete="off"
-              pattern="[0-9]{6}"
-              minLength={6}
-              maxLength={6}
-              required
-              value={pin}
-              disabled={busy}
-              onChange={(e) => setPin(e.target.value)}
-              placeholder="Nhập mã PIN 6 chữ số"
-              className="min-h-11 w-full min-w-0 rounded-xl border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 font-normal"
-            />
-          </label>
-          <button
-            disabled={
-              busy || restoreState === "loading" || !/^\d{6}$/.test(pin)
+        <GlassDialog
+          open={pinOpen}
+          onOpenChange={(open) => {
+            setPinOpen(open);
+            if (!open) {
+              setPin("");
+              setPinError("");
             }
-            className={`${secondaryButton} w-full`}
+          }}
+        >
+          <GlassDialogTrigger
+            className={`${settingsButton} w-full`}
+            pull={false}
           >
-            {busy || restoreState === "loading"
-              ? "Đang khôi phục…"
-              : "Khôi phục tin nhắn"}
-          </button>
-          {restored || restoreState !== "idle" ? (
-            <p role="status" className="text-xs text-[var(--ink-muted)]">
-              {restoreState === "ready"
-                ? "Đã khôi phục khóa lịch sử. Tin nhắn đang được tải theo dữ liệu Messenger cung cấp."
-                : restoreState === "failed"
-                  ? "Chưa khôi phục được lịch sử. Kiểm tra PIN và kết nối; ứng dụng không tự thử lại PIN."
-                  : restoreState === "unconfirmed"
-                    ? "Messenger chưa xác nhận thiết bị khôi phục. Chưa thể xác nhận lịch sử đã sẵn sàng."
-                    : "Đã gửi yêu cầu khôi phục. Đang chờ Messenger xác nhận."}
-            </p>
-          ) : null}
-        </form>
+            Khôi phục tin nhắn
+          </GlassDialogTrigger>
+          <GlassDialogContent tint={0.94}>
+            <div className="min-h-0 space-y-4 overflow-y-auto p-1">
+              <GlassDialogTitle>Khôi phục tin nhắn Messenger</GlassDialogTitle>
+              <GlassDialogDescription>
+                Nhập mã PIN của bộ nhớ an toàn Messenger để tải lịch sử tin
+                nhắn.
+              </GlassDialogDescription>
+              <form
+                className="space-y-4"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!busy && !restoring && validPin) void restoreHistory();
+                }}
+              >
+                <label className="flex flex-col gap-2 text-sm font-semibold">
+                  Mã PIN Messenger
+                  <input
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    pattern="[0-9]{6}"
+                    minLength={6}
+                    maxLength={6}
+                    required
+                    value={pin}
+                    disabled={busy || restoring}
+                    onChange={(e) => setPin(e.target.value)}
+                    placeholder="Nhập mã PIN 6 chữ số"
+                    className="min-h-11 w-full min-w-0 rounded-xl border border-[var(--control-border)] bg-[var(--surface)] px-3 py-2 font-normal text-[var(--ink)]"
+                  />
+                </label>
+                {pinError ? (
+                  <p role="alert" className="text-sm text-[var(--danger)]">
+                    {pinError}
+                  </p>
+                ) : null}
+                {restored || restoreState !== "idle" ? (
+                  <p role="status" className="text-sm">
+                    {restoreState === "ready"
+                      ? "Đã khôi phục khóa lịch sử. Tin nhắn đang được tải theo dữ liệu Messenger cung cấp."
+                      : restoreState === "failed"
+                        ? "Chưa khôi phục được lịch sử. Kiểm tra PIN và kết nối để thử lại."
+                        : restoreState === "unconfirmed"
+                          ? "Messenger chưa xác nhận thiết bị khôi phục. Chưa thể xác nhận lịch sử đã sẵn sàng."
+                          : "Đã gửi yêu cầu khôi phục. Đang chờ Messenger xác nhận."}
+                  </p>
+                ) : null}
+                <div className="flex flex-wrap justify-end gap-2">
+                  <GlassDialogClose className="min-h-11">Đóng</GlassDialogClose>
+                  <GlassButton
+                    type="submit"
+                    material="tinted"
+                    className={primarySettingsButton}
+                    pull={false}
+                    disabled={busy || restoring || !validPin}
+                  >
+                    {busy || restoring
+                      ? "Đang khôi phục…"
+                      : "Khôi phục tin nhắn"}
+                  </GlassButton>
+                </div>
+              </form>
+            </div>
+          </GlassDialogContent>
+        </GlassDialog>
       ) : null}
-      <div className="flex flex-wrap gap-2">
-        <button
-          disabled={busy || !isTauri()}
+      <div
+        className={`grid gap-2 ${connection?.hasSession ? "grid-cols-2" : ""}`}
+      >
+        <GlassButton
+          disabled={busy || !desktop}
+          pull={false}
           onClick={() =>
             void run(() =>
               active ? api.disconnectMessenger() : api.connectMessenger(),
             )
           }
-          className={`${active ? secondaryButton : connectionButton} flex-1`}
+          material={active ? "clear" : "tinted"}
+          className={active ? settingsButton : primarySettingsButton}
         >
           {busy
             ? "Đang xử lý…"
@@ -131,19 +194,21 @@ export function MessengerPanel({
               : !connection?.hasSession || phase === "auth_required"
                 ? "Đăng nhập"
                 : "Kết nối lại"}
-        </button>
+        </GlassButton>
         {connection?.hasSession ? (
-          <button
-            disabled={busy || !isTauri()}
+          <GlassButton
+            disabled={busy || !desktop}
+            pull={false}
             onClick={() => void run(() => api.disconnectMessenger(true))}
-            className="min-h-11 rounded-xl px-3 py-2 text-sm font-semibold text-[var(--danger)] hover:bg-[var(--danger-surface)]"
+            material="tinted"
+            className={dangerSettingsButton}
           >
             Đăng xuất
-          </button>
+          </GlassButton>
         ) : null}
       </div>
-      {!isTauri() ? (
-        <p className="mt-3 text-xs text-[var(--ink-muted)]">
+      {!desktop ? (
+        <p className="text-xs text-[var(--ink-muted)]">
           Kết nối trong ứng dụng desktop.
         </p>
       ) : null}

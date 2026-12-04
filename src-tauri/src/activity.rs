@@ -180,6 +180,7 @@ impl Database {
         tx.execute("INSERT INTO conversation_reads VALUES(?1,?2,?3) ON CONFLICT(conversation_id) DO UPDATE SET source_time=excluded.source_time,message_id=excluded.message_id WHERE (excluded.source_time,excluded.message_id)>(source_time,message_id)",params![cid,stamp,mid])?;
         tx.execute("UPDATE messages SET local_read=1 WHERE conversation_id=?1 AND (source_time,id)<=(?2,?3)",params![cid,stamp,mid])?;
         tx.execute("UPDATE conversations SET unread=(SELECT count(*) FROM messages WHERE conversation_id=?1 AND self_sent=0 AND local_read=0) WHERE id=?1",[cid])?;
+        tx.execute("UPDATE conversation_read_marks SET manual_unread=0 WHERE conversation_id=?1 AND manual_unread=1", [cid])?;
         // Recheck this exact provider marker before clearing it from the worker.
         let mark: Option<i64> = tx.query_row(
             "SELECT z.marked_at FROM conversations c JOIN zalo_unread_marks z
@@ -379,6 +380,38 @@ mod tests {
         ingest(&mut db, &account, event("two", 200, true));
         assert_eq!(db.snapshot().unwrap().conversations[0].unread, 0);
         assert!(db.messages(&cid).unwrap()[1].self_sent);
+    }
+    #[test]
+    fn a_manual_unread_mark_survives_reopen_without_inventing_unread_messages() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("inbox.db");
+        let mut db = Database::open(&path).unwrap();
+        let account = db.provider_account("zalo", "self", "Synthetic").unwrap();
+        ingest(&mut db, &account, event("one", 100, false));
+        let cid = db.snapshot().unwrap().conversations[0].id.clone();
+
+        db.mark_read_local(&cid).unwrap();
+        db.mark_unread_local(&cid).unwrap();
+        drop(db);
+
+        let mut db = Database::open(&path).unwrap();
+        let row = db
+            .conversations_by_id(std::slice::from_ref(&cid))
+            .unwrap()
+            .remove(0);
+        assert!(row.marked_unread);
+        assert_eq!(row.unread, 0);
+        assert!(
+            db.conversations_by_id(&["missing".into()])
+                .unwrap()
+                .is_empty()
+        );
+
+        let mid = db.messages(&cid).unwrap()[0].id.clone();
+        db.read_through(&cid, &mid).unwrap();
+        assert!(!db.snapshot().unwrap().conversations[0].marked_unread);
+        ingest(&mut db, &account, event("two", 200, false));
+        assert_eq!(db.snapshot().unwrap().conversations[0].unread, 1);
     }
     #[test]
     fn reordered_receipts_are_scoped_and_self_reads_never_become_peer_reads() {

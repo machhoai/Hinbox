@@ -4,6 +4,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MessengerPanel } from "./MessengerPanel";
@@ -32,10 +33,17 @@ it("shows provider recovery outcomes separately from paging and never treats dis
   calls.restoreMessengerHistory.mockResolvedValue(undefined);
   const props = { onChange: vi.fn(), onError: vi.fn() };
   const view = render(<MessengerPanel {...props} connection={connected} />);
-  fireEvent.change(screen.getByPlaceholderText("Nhập mã PIN 6 chữ số"), {
+  expect(screen.queryByLabelText("Mã PIN Messenger")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Khôi phục tin nhắn" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Khôi phục tin nhắn Messenger",
+  });
+  fireEvent.change(within(dialog).getByLabelText("Mã PIN Messenger"), {
     target: { value: "123456" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Khôi phục tin nhắn" }));
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Khôi phục tin nhắn" }),
+  );
   expect(
     await screen.findByText(/Đang chờ Messenger xác nhận/),
   ).toBeInTheDocument();
@@ -110,8 +118,25 @@ it("validates the PIN and clears it after an explicit restore request", async ()
     />,
   );
   expect(screen.getByText("Messenger account")).toBeInTheDocument();
-  const input = screen.getByLabelText("Mã PIN Messenger");
-  const button = screen.getByRole("button", { name: "Khôi phục tin nhắn" });
+  fireEvent.click(screen.getByRole("button", { name: "Khôi phục tin nhắn" }));
+  let dialog = await screen.findByRole("dialog", {
+    name: "Khôi phục tin nhắn Messenger",
+  });
+  fireEvent.change(within(dialog).getByLabelText("Mã PIN Messenger"), {
+    target: { value: "123456" },
+  });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Đóng" }));
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(calls.restoreMessengerHistory).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Khôi phục tin nhắn" }));
+  dialog = await screen.findByRole("dialog", {
+    name: "Khôi phục tin nhắn Messenger",
+  });
+  const input = within(dialog).getByLabelText("Mã PIN Messenger");
+  const button = within(dialog).getByRole("button", {
+    name: "Khôi phục tin nhắn",
+  });
+  expect(input).toHaveValue("");
   expect(button).toBeDisabled();
   fireEvent.change(input, { target: { value: "12345" } });
   expect(button).toBeDisabled();
@@ -122,7 +147,9 @@ it("validates the PIN and clears it after an explicit restore request", async ()
   );
   expect(input).toHaveValue("");
   expect(
-    await screen.findByText(/Đã gửi yêu cầu khôi phục.*Đang chờ Messenger xác nhận/),
+    await screen.findByText(
+      /Đã gửi yêu cầu khôi phục.*Đang chờ Messenger xác nhận/,
+    ),
   ).toBeInTheDocument();
 });
 it("connects only on click and logs out with the forget flag", async () => {

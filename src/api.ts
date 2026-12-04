@@ -4,6 +4,7 @@ import { ZaloStyles, type ZaloStyle } from "./zalo-format";
 import {
   SnapshotSchema,
   ConversationPageSchema,
+  ConversationSchema,
   MessageSchema,
   ConnectionSchema,
   OutboxSchema,
@@ -149,7 +150,7 @@ export const api = {
       await invoke("disconnect_zalo", { version: 1, forget }),
     );
   },
-  async snapshot(pages = 1) {
+  async snapshot(pages = 1, included: readonly string[] = []) {
     requireDesktop();
     const snapshot = SnapshotSchema.parse(
       await invoke("get_snapshot", { version: 1 }),
@@ -163,6 +164,13 @@ export const api = {
       for (const row of page.conversations)
         if (!conversations.has(row.id)) conversations.set(row.id, row);
       next = page.next;
+    }
+    const missing = [...new Set(included)].filter(id => !conversations.has(id));
+    for (let i = 0; i < missing.length; i += 200) {
+      const rows = z.array(ConversationSchema).parse(
+        await invoke("get_conversations_by_id", { version: 1, ids: missing.slice(i, i + 200) }),
+      );
+      for (const row of rows) conversations.set(row.id, row);
     }
     return {
       ...snapshot,
@@ -206,6 +214,9 @@ export const api = {
   },
   async markReadLocal(conversationId: string) {
     await invoke("mark_read_local", { version: 1, conversationId });
+  },
+  async markUnreadLocal(conversationId: string) {
+    await invoke("mark_unread_local", { version: 1, conversationId });
   },
   async mentionDraft(conversationId: string) {
     await draftWrites.get(conversationId)?.catch(() => {});

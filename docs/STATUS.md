@@ -1,5 +1,18 @@
 # Tiến độ Hinbox
 
+## Điều hướng, Yêu thích và nhóm hội thoại, 04/12/2026
+
+- **Tin nhắn** luôn ở đầu thanh điều hướng. Trang **Yêu thích** dùng danh sách ghim hiện có và tải được cả hội thoại nằm ngoài trang đầu của hộp thư.
+- Có thể tạo nhóm bằng tên và biểu tượng, kéo thả để đổi thứ tự, hoặc dùng nút **Lên** và **Xuống** trong hộp thoại chỉnh sửa. Nhấp đúp biểu tượng nhóm hoặc nhấn **F2** để mở hộp thoại. Hinbox yêu cầu xác nhận trước khi xóa nhóm và giữ các hội thoại trong **Tin nhắn**.
+- Kéo hội thoại vào biểu tượng nhóm để thêm nhanh, hoặc mở menu chuột phải hay nút **⋯** để thêm hoặc gỡ khỏi nhóm. Menu cũng có thao tác ghim, bỏ ghim và đánh dấu đã đọc hoặc chưa đọc. Một hội thoại có thể thuộc nhiều nhóm. Tên, biểu tượng, thứ tự nhóm và thành viên được lưu trên thiết bị.
+- SQLite schema 29 lưu dấu đọc hoặc chưa đọc đặt thủ công trong Hinbox. Dấu chưa đọc thủ công được lưu qua lần mở lại và hiển thị riêng với số tin chưa đọc. Thanh điều hướng, menu và hộp thoại dùng Liquid Glass UI. GSAP xử lý hiệu ứng đổi thứ tự nhóm theo tùy chọn giảm chuyển động.
+- Kiểm tra build và lint đạt, cùng 152 kiểm thử giao diện và 97 kiểm thử Rust. Đã kiểm tra chuột, bàn phím, kéo thả và lưu nhóm qua lần mở lại trên Edge với dữ liệu mô phỏng.
+
+## Cài đặt hệ thống, 04/12/2026
+
+- Trang **Cài đặt hệ thống** gom thẻ kết nối tài khoản, thông báo và bộ nhớ đệm media vào bố cục thích ứng theo chiều rộng. Mục **Kiểm tra hệ thống** xuất hiện trong bản chạy phát triển.
+- Các luồng đăng nhập và đồng bộ Zalo, khôi phục tin nhắn Messenger, cùng các công tắc thông báo dùng component Liquid Glass. Bộ kiểm thử giao diện bao gồm các luồng cài đặt này.
+
 ## Sửa lịch sử cuộc gọi trước G4.10, 01/12/2026
 
 - Dòng gọi nhỡ trong chat cá nhân hiển thị người nhỡ và người gọi theo chiều tin. Đã kiểm tra dòng **Quốc Hoài đã nhỡ cuộc gọi thoại từ bạn** trong bản desktop.

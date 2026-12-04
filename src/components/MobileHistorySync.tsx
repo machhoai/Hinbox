@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { isTauri } from "@tauri-apps/api/core";
 import { mobileSyncApi, type MobileSyncView } from "../mobile-sync-api";
 import { errorText } from "../api";
+import { GlassButton } from "./liquid-glass/glass-button";
+import { settingsButton } from "./PlatformCard";
 const labels: Record<string, string> = {
   idle: "Mở lịch sử tin nhắn trên điện thoại trong ứng dụng này.",
   preparing: "Đang chuẩn bị đồng bộ…",
@@ -17,8 +19,6 @@ const labels: Record<string, string> = {
   failed: "Chưa đồng bộ được tin nhắn. Vui lòng thử lại.",
   cancelled: "Đã dừng đồng bộ. Tin nhắn đã tải vẫn được giữ.",
 };
-const control =
-  "min-h-10 rounded-xl bg-[var(--selected)] px-3 py-2 text-xs text-[var(--ink)] hover:bg-[var(--brand-soft)] disabled:opacity-40";
 export function MobileHistorySync({ enabled }: { enabled: boolean }) {
   const [view, setView] = useState<MobileSyncView | null>(null),
     [busy, setBusy] = useState(false),
@@ -91,14 +91,15 @@ export function MobileHistorySync({ enabled }: { enabled: boolean }) {
                   ? "Chưa đồng bộ đầy đủ tin nhắn từ điện thoại."
                   : (labels[phase] ?? "Đang đồng bộ tin nhắn…");
   return (
-    <section aria-label="Đồng bộ tin nhắn Zalo" className="mb-3 space-y-2">
-      <button
-        className={`${control} w-full min-h-11 text-sm font-semibold`}
+    <section aria-label="Đồng bộ tin nhắn Zalo" className="my-4 space-y-3">
+      <GlassButton
+        pull={false}
+        className={`${settingsButton} w-full`}
         disabled={!enabled || busy || active || !isTauri()}
         onClick={() => void run(mobileSyncApi.start)}
       >
         {active ? "Đang đồng bộ…" : "Đồng bộ tin nhắn"}
-      </button>
+      </GlassButton>
       <p
         role="status"
         aria-live="polite"
@@ -107,13 +108,14 @@ export function MobileHistorySync({ enabled }: { enabled: boolean }) {
         {status}
       </p>
       {active ? (
-        <button
-          className="min-h-10 rounded-lg px-2 text-xs text-[var(--ink-muted)] hover:text-[var(--ink)]"
+        <GlassButton
+          pull={false}
+          className={settingsButton}
           disabled={busy}
           onClick={() => void run(mobileSyncApi.cancel)}
         >
           Hủy đồng bộ
-        </button>
+        </GlassButton>
       ) : null}
       {error ? (
         <p role="alert" className="text-xs text-[var(--danger)]">

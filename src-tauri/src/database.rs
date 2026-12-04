@@ -2,7 +2,7 @@ use crate::{domain::*, error::CoreError};
 use rusqlite::{Connection, params};
 use std::path::Path;
 
-pub(crate) const SCHEMA_VERSION: i64 = 28;
+pub(crate) const SCHEMA_VERSION: i64 = 29;
 
 pub struct Database {
     pub(crate) connection: Connection,
@@ -270,6 +270,13 @@ impl Database {
             tx.execute_batch(include_str!("../migrations/028_zalo_unread_marks.sql"))?;
             tx.commit()?;
         }
+        if version < 29 {
+            let tx = c.transaction()?;
+            tx.execute_batch(include_str!(
+                "../migrations/029_conversation_read_marks.sql"
+            ))?;
+            tx.commit()?;
+        }
         c.execute("UPDATE friend_actions SET state=CASE state WHEN 'sending' THEN 'unknown' ELSE 'not_dispatched' END,message='' WHERE state IN ('queued','sending')", [])?;
         c.execute(
             "UPDATE friend_request_sync SET state='failed' WHERE state IN ('queued','syncing')",
@@ -314,17 +321,54 @@ impl Database {
         if before.is_some_and(|c| c.id.is_empty() || c.id.len() > 128 || c.updated_at < 0) {
             return Err(CoreError::Invalid);
         }
-        let mut query=self.connection.prepare("SELECT c.id,a.platform,coalesce(nullif(peer_member.nickname,''),peer.alias,c.title),c.preview,c.updated_at,c.unread,c.kind,c.fixture,coalesce(nullif(author_member.nickname,''),author.alias,latest.sender_name),latest.self_sent,c.title,zalo_mark.marked_at IS NOT NULL FROM conversations c JOIN accounts a ON c.account_id=a.id LEFT JOIN messages latest ON latest.id=(SELECT m.id FROM messages m WHERE m.conversation_id=c.id AND m.source_time=c.updated_at AND m.body=c.preview ORDER BY m.id DESC LIMIT 1) LEFT JOIN zalo_aliases peer ON c.kind='user' AND peer.account_id=c.account_id AND peer.source_id=c.source_id LEFT JOIN zalo_aliases author ON latest.self_sent=0 AND author.account_id=c.account_id AND author.source_id=latest.sender_source LEFT JOIN conversation_members peer_member ON a.platform='messenger' AND c.kind='user'
+        let mut conversations = self.query_conversations(before, None, 201)?;
+        let more = conversations.len() > 200;
+        conversations.truncate(200);
+        let next = if more {
+            conversations.last().map(|c| ConversationCursor {
+                updated_at: c.updated_at,
+                id: c.id.clone(),
+            })
+        } else {
+            None
+        };
+        Ok(ConversationPage {
+            conversations,
+            next,
+        })
+    }
+    pub fn conversations_by_id(&self, ids: &[String]) -> Result<Vec<Conversation>, CoreError> {
+        if ids.len() > 200 || ids.iter().any(|id| id.is_empty() || id.len() > 128) {
+            return Err(CoreError::Invalid);
+        }
+        let ids = serde_json::to_string(ids).map_err(|_| CoreError::Invalid)?;
+        self.query_conversations(None, Some(&ids), 200)
+    }
+    fn query_conversations(
+        &self,
+        before: Option<&ConversationCursor>,
+        ids: Option<&str>,
+        limit: i64,
+    ) -> Result<Vec<Conversation>, CoreError> {
+        let mut query=self.connection.prepare("SELECT c.id,a.platform,coalesce(nullif(peer_member.nickname,''),peer.alias,c.title),c.preview,c.updated_at,c.unread,c.kind,c.fixture,coalesce(nullif(author_member.nickname,''),author.alias,latest.sender_name),latest.self_sent,c.title,(coalesce(read_mark.manual_unread,0)=1 OR (zalo_mark.marked_at IS NOT NULL AND zalo_mark.marked_at IS NOT read_mark.cleared_zalo_mark)) FROM conversations c JOIN accounts a ON c.account_id=a.id LEFT JOIN messages latest ON latest.id=(SELECT m.id FROM messages m WHERE m.conversation_id=c.id AND m.source_time=c.updated_at AND m.body=c.preview ORDER BY m.id DESC LIMIT 1) LEFT JOIN zalo_aliases peer ON c.kind='user' AND peer.account_id=c.account_id AND peer.source_id=c.source_id LEFT JOIN zalo_aliases author ON latest.self_sent=0 AND author.account_id=c.account_id AND author.source_id=latest.sender_source LEFT JOIN conversation_members peer_member ON a.platform='messenger' AND c.kind='user'
                  AND peer_member.account_id=c.account_id AND peer_member.thread_id=c.source_id
                  AND peer_member.kind=c.kind AND peer_member.source_id=CASE WHEN c.source_id LIKE '%@msgr' THEN substr(c.source_id,1,length(c.source_id)-5) ELSE c.source_id END
              LEFT JOIN conversation_members author_member ON a.platform='messenger' AND latest.self_sent=0
                  AND author_member.account_id=c.account_id AND author_member.thread_id=c.source_id
                  AND author_member.kind=c.kind AND author_member.source_id=CASE WHEN c.source_id LIKE '%@%' AND latest.sender_source LIKE '%@msgr' THEN substr(latest.sender_source,1,length(latest.sender_source)-5) ELSE latest.sender_source END
              LEFT JOIN zalo_unread_marks zalo_mark ON zalo_mark.account_id=c.account_id AND zalo_mark.thread_id=c.source_id AND zalo_mark.kind=c.kind
-             WHERE (?1 IS NULL OR c.updated_at < ?1 OR (c.updated_at=?1 AND c.id>?2)) ORDER BY c.updated_at DESC,c.id LIMIT 201")?;
-        let mut conversations = query
+             LEFT JOIN conversation_read_marks read_mark ON read_mark.conversation_id=c.id
+             WHERE (?1 IS NULL OR c.updated_at < ?1 OR (c.updated_at=?1 AND c.id>?2))
+               AND (?3 IS NULL OR (c.fixture=0 AND c.id IN (SELECT value FROM json_each(?3))))
+             ORDER BY c.updated_at DESC,c.id LIMIT ?4")?;
+        let conversations = query
             .query_map(
-                params![before.map(|c| c.updated_at), before.map(|c| c.id.as_str())],
+                params![
+                    before.map(|c| c.updated_at),
+                    before.map(|c| c.id.as_str()),
+                    ids,
+                    limit
+                ],
                 |r| {
                     Ok(Conversation {
                         id: r.get(0)?,
@@ -350,20 +394,7 @@ impl Database {
                 },
             )?
             .collect::<Result<Vec<_>, _>>()?;
-        let more = conversations.len() > 200;
-        conversations.truncate(200);
-        let next = if more {
-            conversations.last().map(|c| ConversationCursor {
-                updated_at: c.updated_at,
-                id: c.id.clone(),
-            })
-        } else {
-            None
-        };
-        Ok(ConversationPage {
-            conversations,
-            next,
-        })
+        Ok(conversations)
     }
     pub fn snapshot(&self) -> Result<Snapshot, CoreError> {
         let page = self.conversation_page(None)?;
@@ -385,13 +416,37 @@ impl Database {
         if id.is_empty() || id.len() > 128 {
             return Err(CoreError::Invalid);
         }
-        self.connection
-            .execute("UPDATE conversations SET unread=0 WHERE id=?1", [id])?;
-        self.connection.execute(
+        let tx = self.connection.unchecked_transaction()?;
+        tx.execute("UPDATE conversations SET unread=0 WHERE id=?1", [id])?;
+        tx.execute(
             "UPDATE messages SET local_read=1 WHERE conversation_id=?1",
             [id],
         )?;
-        self.connection.execute("INSERT INTO conversation_reads SELECT ?1,coalesce(max(source_time),0),'~' FROM messages WHERE conversation_id=?1 ON CONFLICT(conversation_id) DO UPDATE SET source_time=max(source_time,excluded.source_time),message_id='~'",[id])?;
+        tx.execute("INSERT INTO conversation_reads SELECT ?1,coalesce(max(m.source_time),0),'~' FROM conversations c LEFT JOIN messages m ON m.conversation_id=c.id WHERE c.id=?1 GROUP BY c.id ON CONFLICT(conversation_id) DO UPDATE SET source_time=max(source_time,excluded.source_time),message_id='~'",[id])?;
+        tx.execute(
+            "INSERT INTO conversation_read_marks(conversation_id,manual_unread,cleared_zalo_mark)
+             SELECT c.id,0,z.marked_at FROM conversations c LEFT JOIN zalo_unread_marks z
+               ON z.account_id=c.account_id AND z.thread_id=c.source_id AND z.kind=c.kind
+             WHERE c.id=?1
+             ON CONFLICT(conversation_id) DO UPDATE SET manual_unread=0,cleared_zalo_mark=excluded.cleared_zalo_mark",
+            [id],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+    pub fn mark_unread_local(&self, id: &str) -> Result<(), CoreError> {
+        if id.is_empty() || id.len() > 128 {
+            return Err(CoreError::Invalid);
+        }
+        let changed = self.connection.execute(
+            "INSERT INTO conversation_read_marks(conversation_id,manual_unread)
+             SELECT id,1 FROM conversations WHERE id=?1 AND fixture=0
+             ON CONFLICT(conversation_id) DO UPDATE SET manual_unread=1",
+            [id],
+        )?;
+        if changed == 0 {
+            return Err(CoreError::Invalid);
+        }
         Ok(())
     }
     pub fn message_page(&self, id: &str, before: Option<&str>) -> Result<Vec<Message>, CoreError> {

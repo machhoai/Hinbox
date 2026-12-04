@@ -401,6 +401,20 @@ fn get_conversation_page(
         .map_err(Into::into)
 }
 #[tauri::command]
+fn get_conversations_by_id(
+    version: u8,
+    ids: Vec<String>,
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<Conversation>, AppError> {
+    check_version(version)?;
+    state
+        .db
+        .lock()
+        .map_err(|_| CoreError::Storage)?
+        .conversations_by_id(&ids)
+        .map_err(Into::into)
+}
+#[tauri::command]
 async fn get_snapshot(
     version: u8,
     state: tauri::State<'_, AppState>,
@@ -485,6 +499,20 @@ fn mark_read_local(
         .lock()
         .map_err(|_| CoreError::Storage)?
         .mark_read_local(&conversation_id)
+        .map_err(Into::into)
+}
+#[tauri::command]
+fn mark_unread_local(
+    version: u8,
+    conversation_id: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), AppError> {
+    check_version(version)?;
+    state
+        .db
+        .lock()
+        .map_err(|_| CoreError::Storage)?
+        .mark_unread_local(&conversation_id)
         .map_err(Into::into)
 }
 #[tauri::command]
@@ -622,6 +650,8 @@ pub fn run() {
             get_message_page,
             get_shared_media_page,
             mark_read_local,
+            mark_unread_local,
+            get_conversations_by_id,
             get_draft,
             get_mention_draft,
             save_draft,

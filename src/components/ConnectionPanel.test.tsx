@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Connection } from "../contracts";
@@ -65,10 +66,13 @@ it("shows a local QR only after explicit connect and clears it on cancellation",
   render(<Example />);
   expect(calls.connectZalo).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Đăng nhập" }));
+  const dialog = await screen.findByRole("dialog", { name: "Đăng nhập Zalo" });
   expect(
-    await screen.findByRole("img", { name: "Mã QR đăng nhập Zalo" }),
+    within(dialog).getByRole("img", { name: "Mã QR đăng nhập Zalo" }),
   ).toHaveAttribute("src", qr.qr);
-  fireEvent.click(screen.getByRole("button", { name: "Hủy đăng nhập" }));
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Hủy đăng nhập" }),
+  );
   await waitFor(() =>
     expect(
       screen.queryByRole("img", { name: "Mã QR đăng nhập Zalo" }),
@@ -100,7 +104,14 @@ it("shows account actions and sends an explicit sync request", async () => {
   expect(screen.getByText("Synthetic account")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Ngắt kết nối" })).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: "Đồng bộ tin nhắn" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Đồng bộ tin nhắn Zalo",
+  });
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: "Đồng bộ tin nhắn" }),
+  );
   await waitFor(() => expect(calls.start).toHaveBeenCalledOnce());
+  fireEvent.click(within(dialog).getByRole("button", { name: "Đóng" }));
   expect(onChange).not.toHaveBeenCalled();
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "Đăng xuất" })).toBeEnabled(),

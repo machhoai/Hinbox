@@ -1,6 +1,8 @@
 import { useState, useEffect } from "react";
 import { api, errorText } from "../api";
 import type { Connection } from "../contracts";
+import { settingsButton } from "./PlatformCard";
+import { GlassButton } from "./liquid-glass/glass-button";
 export function RecoveryCheck({
   ready,
   onError,
@@ -57,8 +59,10 @@ export function RecoveryCheck({
   }
   if (!import.meta.env.DEV) return null;
   return (
-    <section className="my-6 rounded-2xl bg-[var(--brand-soft)] p-5">
-      <h2 className="text-base font-semibold">Kiểm tra phục hồi G2</h2>
+    <section aria-labelledby="system-recovery-title" className="p-5 pt-2">
+      <h2 id="system-recovery-title" className="text-lg font-bold">
+        Kiểm tra phục hồi G2
+      </h2>
       <p className="my-3 text-sm text-[var(--ink-muted)]">
         Ngắt riêng đường truyền của hai connector trong 45 giây rồi tự kết nối
         lại. Mạng các ứng dụng khác vẫn hoạt động. Không tự gửi tin.
@@ -91,15 +95,16 @@ export function RecoveryCheck({
           </p>
         </div>
       ) : null}
-      <button
+      <GlassButton
+        pull={false}
         disabled={!ready || (!!started && !finished)}
         onClick={() => void run()}
-        className="min-h-11 rounded-xl bg-[var(--selected)] px-4 py-3 text-sm focus-visible:outline-2 focus-visible:outline-[var(--brand)]"
+        className={settingsButton}
       >
         {started && !finished
           ? "Đang kiểm tra phục hồi…"
           : "Kiểm tra mất mạng 45 giây"}
-      </button>
+      </GlassButton>
     </section>
   );
 }

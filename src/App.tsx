@@ -1,18 +1,13 @@
 import { isTauri } from "@tauri-apps/api/core";
-import { MenuCheckboxItem } from "@ui-sdk/react/menu";
-import { ConnectionPanel } from "./components/ConnectionPanel";
+import { createMenuController, MenuCheckboxItem } from "@ui-sdk/react/menu";
+import { SystemSettings } from "./components/SystemSettings";
 import { MessengerMailbox } from "./components/MessengerMailbox";
-import { MessengerPanel } from "./components/MessengerPanel";
-import { UpcomingPlatforms } from "./components/UpcomingPlatforms";
-import { NotificationSettings } from "./components/NotificationSettings";
-import { MediaCacheSettings } from "./components/MediaCacheSettings";
-import { RecoveryCheck } from "./components/RecoveryCheck";
 import { listen } from "@tauri-apps/api/event";
 import type { Connection } from "./contracts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { watchDatabase } from "./database-updates";
 import { retainData, retainSnapshot } from "./poll-data";
-import { AlertCircle, MessageCircle, Search, X, Options, ChatBubbles, Users, Check } from "./icons";
+import { AlertCircle, MessageCircle, Search, X, Options, Check } from "./icons";
 import { PlatformFilters } from "./components/PlatformFilters";
 import { GlassSearch } from "./components/liquid-glass/glass-search";
 import { GlassTabs } from "./components/liquid-glass/glass-tabs";
@@ -34,7 +29,11 @@ import { useDarkTheme, useThemePreference, setThemePreference } from "./theme";
 import { useMessengerTheme } from "./messenger-theme";
 import { useUI } from "./store";
 import { api, errorText } from "./api";
-import type { Snapshot } from "./contracts";
+import type { Conversation, Snapshot } from "./contracts";
+import { InboxNavigation } from "./components/InboxNavigation";
+import { ConversationMenu, ConversationMenuButton, ConversationMenuRow } from "./components/ConversationMenu";
+import { allConversations, conversationIds, favorites, moveGroup, readGroups, useInboxPreference } from "./inbox-groups";
+
 const inboxSearchOptics = { shadow: 0 };
 
 export default function App() {
@@ -44,7 +43,6 @@ export default function App() {
     const [openedContact, setOpenedContact] = useState<OpenContact | null>(null);
     const inboxLoadLock = useRef(false);
     const inboxOptionsButton = useRef<HTMLButtonElement>(null);
-    const focusSystemFromWelcome = useRef(false);
     const searchPageRequest = useRef("");
     const [inboxPages, setInboxPages] = useState(1);
     const [loadingInbox, setLoadingInbox] = useState(false);
@@ -60,51 +58,80 @@ export default function App() {
         [showSystem, setShowSystem] = useState(false),
         [infoOpen, setInfoOpen] = useState(false);
     const { selected, select, filter, setFilter, query, setQuery } = useUI();
-    const [pinned, setPinned] = useState<string[]>(() => {
-        try {
-            const value: unknown = JSON.parse(
-                localStorage.getItem("unified-inbox.pinned.v1") ?? "[]",
-            );
-            const clean = Array.isArray(value)
-                ? value.filter(
-                    (item): item is string =>
-                        typeof item === "string" &&
-                        !item.startsWith("preview-") &&
-                        !item.startsWith("fixture-"),
-                )
-                : [];
-            if (Array.isArray(value) && clean.length !== value.length)
-                localStorage.setItem("unified-inbox.pinned.v1", JSON.stringify(clean));
-            return clean;
-        } catch {
-            return [];
+    const [pinned, setPinned] = useInboxPreference("unified-inbox.pinned.v1", conversationIds);
+    const [groups, setGroups] = useInboxPreference("unified-inbox.groups.v1", readGroups);
+    const [inboxPage, setInboxPage] = useState(allConversations);
+    const [menuId, setMenuId] = useState("");
+    const [menuController] = useState(() => createMenuController<string>());
+    const activeGroup = groups.find(group => group.id === inboxPage);
+    const scoped = inboxPage !== allConversations;
+    const included = activeGroup?.conversations ?? pinned;
+    const pageName = inboxPage === favorites ? "Yêu thích" : activeGroup?.name ?? "Tin nhắn";
+
+    const togglePin = (id: string) => setPinned(values =>
+        values.includes(id) ? values.filter(value => value !== id) : [...values, id],
+    );
+    const pin = (id: string) => setPinned(values => values.includes(id) ? values : [...values, id]);
+    function setMembership(id: string, groupId: string, member: boolean) {
+        setGroups(values => values.map(group => {
+            if (group.id !== groupId || group.conversations.includes(id) === member) return group;
+            return {
+                ...group,
+                conversations: member
+                    ? [...group.conversations, id]
+                    : group.conversations.filter(value => value !== id),
+            };
+        }));
+    }
+    function navigate(page: string) {
+        setShowContacts(page === "contacts");
+        setShowSystem(page === "system");
+        if (page !== "contacts" && page !== "system" && page !== inboxPage) {
+            setInboxPage(page);
+            setFilter("all");
+            setQuery("");
+            setUnreadOnly(false);
         }
-    });
-    const togglePin = useCallback((id: string) => {
-        const next = pinned.includes(id)
-            ? pinned.filter((value) => value !== id)
-            : [...pinned, id];
-        setPinned(next);
-        try {
-            localStorage.setItem("unified-inbox.pinned.v1", JSON.stringify(next));
-        } catch {
-            /* Pinning remains usable for this session. */
+    }
+    function saveGroup(id: string | null, name: string, icon: string) {
+        if (id) {
+            setGroups(values => values.map(group => group.id === id ? { ...group, name, icon } : group));
+        } else {
+            const newId = `group-${crypto.randomUUID()}`;
+            setGroups(values => [...values, { id: newId, name, icon, conversations: [] }]);
+            navigate(newId);
         }
-    }, [pinned]);
-    const selectConversation = useCallback((id: string) => {
+    }
+    function removeGroup(id: string) {
+        setGroups(values => values.filter(group => group.id !== id));
+        if (inboxPage === id) navigate(allConversations);
+    }
+    async function markConversation(conversation: Conversation, unread: boolean) {
+        try {
+            if (unread) await api.markUnreadLocal(conversation.id);
+            else await api.markReadLocal(conversation.id);
+            setSnapshot(current => current ? retainSnapshot(current, {
+                ...current,
+                conversations: current.conversations.map(row => row.id === conversation.id
+                    ? { ...row, unread: unread ? row.unread : 0, markedUnread: unread }
+                    : row),
+            }) : current);
+        } catch (e) {
+            onError(errorText(e));
+            throw e;
+        }
+    }
+    function selectConversation(id: string) {
         select(id);
         setShowSystem(false);
         setShowContacts(false);
         setOpenedContact(value => value?.conversation.id === id ? value : null);
-    }, [select]);
+    }
     const toggleInfo = useCallback(() => setInfoOpen(value => !value), []);
     const closeInfo = useCallback(() => setInfoOpen(false), []);
     const onError = useCallback((message: string) => setError(message), []);
     const focusSystemHeading = useCallback((heading: HTMLHeadingElement | null) => {
-        if (heading && focusSystemFromWelcome.current) {
-            focusSystemFromWelcome.current = false;
-            heading.focus();
-        }
+        heading?.focus();
     }, []);
     useEffect(() => {
         const read = (event: Event) => {
@@ -130,6 +157,8 @@ export default function App() {
             if (!active) return;
             setShowSystem(false);
             setShowContacts(false);
+            setInboxPage(allConversations);
+            setUnreadOnly(false);
             useUI.getState().setFilter("all");
             useUI.getState().setQuery("");
             useUI.getState().select(event.payload);
@@ -143,7 +172,7 @@ export default function App() {
         let active = true;
         const stop = watchDatabase(async () => {
             try {
-                const value = await api.snapshot(inboxPages);
+                const value = await (included.length ? api.snapshot(inboxPages, included) : api.snapshot(inboxPages));
                 if (active) setSnapshot(current => retainSnapshot(current, value));
             } catch (e) {
                 if (active) setError(errorText(e));
@@ -151,7 +180,7 @@ export default function App() {
             }
         });
         return () => { active = false; stop(); };
-    }, [inboxPages]);
+    }, [inboxPages, included]);
     useEffect(() => {
         if (!isTauri()) return;
         let active = true;
@@ -184,7 +213,7 @@ export default function App() {
         inboxLoadLock.current = true;
         setLoadingInbox(true);
         try {
-            const next = await api.snapshot(inboxPages + 1);
+            const next = await (pinned.length ? api.snapshot(inboxPages + 1, pinned) : api.snapshot(inboxPages + 1));
             setInboxPages((n) => n + 1);
             setSnapshot(current => retainSnapshot(current, next));
         } catch (e) {
@@ -193,9 +222,9 @@ export default function App() {
             inboxLoadLock.current = false;
             setLoadingInbox(false);
         }
-    }, [inboxPages, onError]);
+    }, [inboxPages, pinned, onError]);
     useEffect(() => {
-        if (!query) {
+        if (!query || scoped) {
             searchPageRequest.current = "";
             return;
         }
@@ -204,7 +233,7 @@ export default function App() {
         if (searchPageRequest.current === key) return;
         searchPageRequest.current = key;
         void loadMoreInbox();
-    }, [query, snapshot?.conversationNext, loadMoreInbox]);
+    }, [query, scoped, snapshot?.conversationNext, loadMoreInbox]);
     function connectionChanged(value: Connection) {
         setConnection(current => retainData(current, value));
         if (value.phase === "connecting") {
@@ -217,8 +246,11 @@ export default function App() {
     const conversations = (snapshot?.conversations ?? []).filter(
         (c) => !c.fixture,
     );
+    const includedIds = new Set(included);
+    const pinnedIds = new Set(pinned);
     const matching = conversations.filter(
         (c) =>
+            (!scoped || includedIds.has(c.id)) &&
             (filter === "all" || filter === c.platform) &&
             [c.title, c.originalTitle].some(name =>
                 name?.toLocaleLowerCase("vi").includes(query.toLocaleLowerCase("vi")),
@@ -228,12 +260,12 @@ export default function App() {
         .filter((c) => !unreadOnly || c.unread > 0 || c.markedUnread)
         .sort(
             (a, b) =>
-                Number(pinned.includes(b.id)) - Number(pinned.includes(a.id)) ||
+                Number(pinnedIds.has(b.id)) - Number(pinnedIds.has(a.id)) ||
                 b.updatedAt - a.updatedAt,
         );
     const current =
         matching.find((c) => c.id === selected) ??
-        (openedContact?.conversation.id === selected
+        (!scoped && openedContact?.conversation.id === selected
             ? openedContact.conversation
             : list[0]);
     const messengerId = current?.platform === "messenger" && !current.fixture ? current.id : null;
@@ -255,69 +287,31 @@ export default function App() {
                 data-conversation-palette={conversationTheme?.["--messenger-tint-light"] ? "" : undefined}
                 className="conversation-workspace relative flex min-h-0 flex-1 gap-2 bg-[var(--glass-rail)] pb-1 pr-1"
             >
-                <nav
-                    aria-label="Điều hướng chính"
-                    className="flex w-[84px] shrink-0 flex-col items-center bg-[var(--glass-rail)] px-2 pr-0 text-white/70"
+                <InboxNavigation
+                    page={showSystem ? "system" : showContacts ? "contacts" : inboxPage}
+                    groups={groups}
+                    onNavigate={navigate}
+                    onAddConversation={(id, groupId) => setMembership(id, groupId, true)}
+                    onPin={pin}
+                    onSave={saveGroup}
+                    onDelete={removeGroup}
+                    onMove={(source, target) => setGroups(values => moveGroup(values, source, target))}
                 >
-                    <button
-                        type="button"
-                        aria-label="Tin nhắn"
-                        aria-pressed={!showSystem && !showContacts}
-                        onClick={() => {
-                            setShowSystem(false);
-                            setShowContacts(false);
-                        }}
-                        className={`flex w-full aspect-square flex-col items-center justify-center gap-2 rounded-2xl text-[10px] transition-colors hover:bg-white/10 ${!showSystem && !showContacts ? "bg-white/15 text-white" : ""}`}
-                    >
-                        <ChatBubbles size={23} />
-                        <span>Tin nhắn</span>
-                    </button>
-                    <button
-                        type="button"
-                        aria-label="Danh bạ"
-                        aria-pressed={showContacts}
-                        onClick={() => {
-                            setShowContacts(true);
-                            setShowSystem(false);
-                        }}
-                        className={`mt-2 flex min-h-16 w-full flex-col items-center justify-center gap-2 rounded-2xl text-[10px] hover:bg-white/10 ${showContacts ? "bg-white/15 text-white" : ""}`}
-                    >
-                        <Users size={23} aria-hidden="true" />
-                        <span>Danh bạ</span>
-                    </button>
-                    <div className="mt-auto flex w-full flex-col items-center">
-                        <button
-                            aria-label="Hệ thống"
-                            aria-pressed={showSystem}
-                            onClick={() => {
-                                setShowSystem(!showSystem);
-                                setShowContacts(false);
-                            }}
-                            className={`flex w-full flex-col items-center gap-2 rounded-2xl py-3 text-[10px] hover:bg-white/10 ${showSystem ? "bg-white/15 text-white" : ""}`}
-                        >
-                            <Options size={23} />
-                            Hệ thống
-                        </button>
-                        <ThemeSwitcher value={theme} onChange={setThemePreference} />
-                    </div>
-                </nav>
+                    <ThemeSwitcher value={theme} onChange={setThemePreference} />
+                </InboxNavigation>
                 <div
                     className="conversation-frame relative isolate flex min-w-0 flex-1 overflow-hidden rounded-xl bg-[var(--surface)]"
                 >
                     <ConversationBackground wallpaper={wallpaper} />
                     <section
                         aria-label="Danh sách hội thoại"
-                        className="conversation-sidebar flex min-h-0 w-[320px] shrink-0 flex-col bg-[var(--surface)] p-3 max-[1250px]:w-[280px] max-[1100px]:w-[250px]"
+                        className={`conversation-sidebar min-h-0 w-[320px] shrink-0 flex-col bg-[var(--surface)] p-3 max-[1250px]:w-[280px] max-[1100px]:w-[250px] ${showSystem ? "hidden" : "flex"}`}
                     >
-                        <div className="sr-only">
-                            <h2 className="text-base font-bold tracking-[-0.5px]">
-                                Tin nhắn
+                        <div className={scoped ? "mb-2 min-w-0 shrink-0 px-1" : "sr-only"}>
+                            <h2 className="truncate text-base font-bold tracking-tight" title={pageName}>
+                                {pageName}
                             </h2>
-                            <span className="rounded-full bg-[var(--selected)] px-2 py-1 text-[9px] text-[var(--ink-muted)]">
-                                {connection?.phase === "connected"
-                                    ? "Zalo đã kết nối"
-                                    : "Chưa kết nối"}
-                            </span>
+                            {!scoped && <span>{connection?.phase === "connected" ? "Zalo đã kết nối" : "Chưa kết nối"}</span>}
                         </div>
                         <GlassSearch
                             label="Tìm hội thoại"
@@ -388,23 +382,27 @@ export default function App() {
                             orientation="vertical"
                             value={list.find((item) => item.id === current?.id)?.id ?? null}
                             onValueChange={selectConversation}
+                            renderRow={(row, id) => <ConversationMenuRow row={row} id={id} controller={menuController} />}
                             highlightClassName="bg-[color-mix(in_srgb,var(--selected)_60%,transparent)]"
                             options={list.map((conversation) => ({
                                 value: conversation.id,
                                 label: <ConversationRowContent conversation={conversation} selected={current?.id === conversation.id} />,
-                                accessory: <ConversationPin title={conversation.title} pinned={pinned.includes(conversation.id)} onPin={() => togglePin(conversation.id)} />,
+                                accessory: <>
+                                    <ConversationPin title={conversation.title} pinned={pinnedIds.has(conversation.id)} onPin={() => togglePin(conversation.id)} />
+                                    <ConversationMenuButton conversation={conversation} controller={menuController} />
+                                </>,
                             }))}
-                            className="inbox-scroll min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain"
+                            className="inbox-scroll [--glass-tabs-accessory:3.875rem] min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain"
                             onScroll={(event) => {
                                 const node = event.currentTarget;
                                 if (
-                                    snapshot?.conversationNext &&
+                                    !scoped && snapshot?.conversationNext &&
                                     node.scrollHeight - node.scrollTop - node.clientHeight < 160
                                 )
                                     void loadMoreInbox();
                             }}
                         >
-                            {snapshot?.conversationNext ? (
+                            {!scoped && snapshot?.conversationNext ? (
                                 <div className="px-2 py-3">
                                     <button
                                         aria-busy={loadingInbox}
@@ -423,7 +421,8 @@ export default function App() {
                                     {query
                                         ? "Không tìm thấy hội thoại."
                                         : unreadOnly ? "Không có hội thoại chưa đọc."
-                                            : "Hội thoại của bạn sẽ xuất hiện ở đây sau khi kết nối."}
+                                            : scoped ? "Chưa có hội thoại trong trang này."
+                                                : "Hội thoại của bạn sẽ xuất hiện ở đây sau khi kết nối."}
                                 </p>
                             ) : null}
                         </GlassTabs>
@@ -435,60 +434,27 @@ export default function App() {
                                 messengerConnected={messenger?.phase === "connected"}
                                 onOpen={(value) => {
                                     setOpenedContact(value);
+                                    setInboxPage(allConversations);
                                     setFilter("all");
                                     setQuery("");
                                     setUnreadOnly(false);
                                     select(value.conversation.id);
                                     setShowContacts(false);
                                     setShowSystem(false);
-                                    void api
-                                        .snapshot(inboxPages)
+                                    void (pinned.length ? api.snapshot(inboxPages, pinned) : api.snapshot(inboxPages))
                                         .then(value => setSnapshot(current => retainSnapshot(current, value)))
                                         .catch(() => { });
                                 }}
                             />
                         ) : showSystem ? (
-                            <section className="min-h-0 flex-1 overflow-auto p-2">
-                                <span className="flex gap-2 mt-2">
-                                    <Options size={30} className="mb-5 text-[var(--brand)]" />
-                                    <h1 ref={focusSystemHeading} tabIndex={-1} className="text-2xl font-semibold">Hệ thống</h1>
-                                </span>
-                                <section aria-label="Kết nối tài khoản" className="">
-                                    <h2 className="text-lg font-bold">Kết nối tài khoản</h2>
-                                    <p className="mt-1 text-sm text-[var(--ink-muted)]">
-                                        Quản lý các tài khoản của bạn trong một hộp thư.
-                                    </p>
-                                    <div className="mt-5 grid grid-cols-[repeat(auto-fit,minmax(min(100%,260px),1fr))] items-stretch gap-4">
-                                        <ConnectionPanel
-                                            connection={connection}
-                                            onChange={connectionChanged}
-                                            onError={onError}
-                                        />
-                                        <MessengerPanel
-                                            connection={messenger}
-                                            onChange={messengerChanged}
-                                            onError={onError}
-                                        />
-                                        <UpcomingPlatforms />
-                                    </div>
-                                </section>
-                                <NotificationSettings onError={onError} />
-                                <MediaCacheSettings onError={onError} />
-                                <details className="mt-6 rounded-2xl border border-[var(--divider)] p-5">
-                                    <summary className="text-sm font-semibold">
-                                        Kiểm tra hệ thống
-                                    </summary>
-                                    <RecoveryCheck
-                                        messenger={messenger}
-                                        zalo={connection}
-                                        ready={
-                                            connection?.phase === "connected" &&
-                                            messenger?.phase === "connected"
-                                        }
-                                        onError={onError}
-                                    />
-                                </details>
-                            </section>
+                            <SystemSettings
+                                headingRef={focusSystemHeading}
+                                zalo={connection}
+                                messenger={messenger}
+                                onZaloChange={connectionChanged}
+                                onMessengerChange={messengerChanged}
+                                onError={onError}
+                            />
                         ) : current ? (
                             <ConversationPane
                                 key={current.id}
@@ -528,10 +494,20 @@ export default function App() {
                                     Xóa bộ lọc
                                 </button>
                             </section>
+                        ) : scoped ? (
+                            <section className="flex min-w-0 flex-1 flex-col items-center justify-center px-8 text-center">
+                                <h1 className="text-xl font-semibold">{pageName}</h1>
+                                <p className="mt-2 max-w-xs text-sm leading-relaxed text-[var(--ink-muted)]">
+                                    {unreadOnly
+                                        ? "Không có hội thoại chưa đọc."
+                                        : inboxPage === favorites
+                                            ? "Đánh dấu sao một hội thoại để xem ở đây."
+                                            : "Kéo hội thoại vào biểu tượng nhóm hoặc chọn Đưa vào nhóm trong menu hội thoại."}
+                                </p>
+                            </section>
                         ) : (
                             <WelcomePane
                                 onSignIn={() => {
-                                    focusSystemFromWelcome.current = true;
                                     setShowSystem(true);
                                     setFilter("all");
                                     setQuery("");
@@ -566,6 +542,16 @@ export default function App() {
                     />
                 ) : null}
             </div>
+            <ConversationMenu
+                controller={menuController}
+                conversation={conversations.find(conversation => conversation.id === menuId)}
+                groups={groups}
+                pinned={pinnedIds.has(menuId)}
+                onTarget={setMenuId}
+                onPin={togglePin}
+                onRead={markConversation}
+                onMembership={setMembership}
+            />
         </main>
     );
 }

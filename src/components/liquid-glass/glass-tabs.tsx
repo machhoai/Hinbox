@@ -16,7 +16,7 @@
 // change `highlightClassName` to recolour the lens. COPY VERBATIM. MIT.
 
 import { SegmentedControl, SegmentedControlItem } from '@ui-sdk/react/segmented-control'
-import type { HTMLAttributes, ReactNode } from 'react'
+import { Fragment, type HTMLAttributes, type ReactElement, type ReactNode } from 'react'
 
 import { GlassLens } from './glass-lens'
 
@@ -32,6 +32,7 @@ export type GlassTabsProps<T extends string> = {
   size?: 'sm' | 'md' | 'lg'
   orientation?: 'horizontal' | 'vertical'
   children?: ReactNode
+  renderRow?: (row: ReactElement, value: T) => ReactElement
   /** Classes of the selected (resting) pill; its background colour is the lens colour. */
   highlightClassName?: string
   className?: string
@@ -51,6 +52,7 @@ export function GlassTabs<T extends string>({
   size = 'md',
   orientation = 'horizontal',
   children,
+  renderRow,
   highlightClassName = 'bg-white dark:bg-neutral-700',
   className = '',
   ...rootProps
@@ -78,7 +80,7 @@ export function GlassTabs<T extends string>({
             aria-label={o['aria-label']}
             aria-current={vertical && selected ? 'true' : undefined}
             className={vertical
-              ? `relative isolate flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl py-2.5 pl-2.5 text-left outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--brand)] ${o.accessory ? 'pr-9' : 'pr-2.5'}`
+              ? `relative isolate flex w-full min-w-0 cursor-pointer items-center gap-3 rounded-xl py-2.5 pl-2.5 text-left outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--brand)] ${o.accessory ? 'pr-[var(--glass-tabs-accessory,2.25rem)]' : 'pr-2.5'}`
               : `relative inline-flex cursor-pointer items-center justify-center rounded-full font-semibold whitespace-nowrap transition-colors duration-200 outline-none select-none focus-visible:ring-2 focus-visible:ring-[#3291FF] [&_svg]:shrink-0 ${sizes[size]} ${
               selected
                 ? 'text-neutral-900 dark:text-white [[data-glass-traveling]_&]:text-neutral-500 dark:[[data-glass-traveling]_&]:text-neutral-400'
@@ -96,12 +98,14 @@ export function GlassTabs<T extends string>({
             {o.label !== undefined && o.label !== null && o.label !== '' && (vertical ? o.label : <span className="relative z-20">{o.label}</span>)}
           </SegmentedControlItem>
         )
-        return vertical ? (
-          <div key={o.value} className={`group relative shrink-0 rounded-xl ${selected ? '' : 'hover:bg-[var(--brand-soft)]'}`}>
+        if (!vertical) return control
+        const row = (
+          <div className={`group relative shrink-0 rounded-xl ${selected ? '' : 'hover:bg-[var(--brand-soft)]'}`}>
             {control}
             {o.accessory && <div className="absolute inset-y-0 right-1.5 z-20 flex items-center">{o.accessory}</div>}
           </div>
-        ) : control
+        )
+        return <Fragment key={o.value}>{renderRow ? renderRow(row, o.value) : row}</Fragment>
       })}
       {children}
     </SegmentedControl>
