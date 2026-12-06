@@ -7,6 +7,7 @@ import { encodeAES, decodeAES } from "../../node_modules/zca-js/dist/utils.js";
 import { API } from "../../node_modules/zca-js/dist/apis.js";
 import { GroupMessage } from "../../node_modules/zca-js/dist/models/Message.js";
 import { ThreadType } from "../../node_modules/zca-js/dist/models/Enum.js";
+import { MuteAction, MuteDuration } from "../../node_modules/zca-js/dist/apis/setMute.js";
 
 function fixture({ data = "", code = 0, http = 200 } = {}) {
   const calls = [];
@@ -108,6 +109,43 @@ async function invoke(name, args, response) {
   const data = await api(...args);
   return { data, calls: f.calls };
 }
+test("Zalo mute sends the correct conversation type, action and duration", async () => {
+  for (const [threadType, muteType] of [[ThreadType.User, 1], [ThreadType.Group, 2]]) {
+    for (const [action, duration, wireAction, wireDuration] of [
+      [MuteAction.MUTE, MuteDuration.ONE_HOUR, 1, 3600],
+      [MuteAction.MUTE, MuteDuration.FOREVER, 1, -1],
+      [MuteAction.UNMUTE, MuteDuration.ONE_HOUR, 3, -1],
+    ]) {
+      const { data, calls } = await invoke("setMute", [
+        { action, duration }, "9007199254740993", threadType,
+      ]);
+      assert.equal(data, "");
+      assert.equal(calls.length, 1);
+      const { path, method, params } = calls[0];
+      assert.equal(path, "/api/social/profile/setmute");
+      assert.equal(method, "POST");
+      assert.equal(params.toid, "9007199254740993");
+      assert.equal(params.muteType, muteType);
+      assert.equal(params.action, wireAction);
+      assert.equal(params.duration, wireDuration);
+      assert.ok(Number.isInteger(params.startTime) && params.startTime > 0);
+    }
+  }
+  await assert.rejects(invoke("setMute", [{}, "100", ThreadType.User], { code: 216 }));
+});
+
+test("Zalo getMute keeps personal and group entries separate", async () => {
+  const entry = { id: "100", startTime: 1700000000, systemTime: 1700000100, currentTime: 1700000100, muteMode: 1 };
+  const expected = {
+    chatEntries: [{ ...entry, duration: 3600 }],
+    groupChatEntries: [{ ...entry, duration: -1 }],
+  };
+  const { data, calls } = await invoke("getMute", [], { data: expected });
+  assert.deepEqual(data, expected);
+  assert.deepEqual(calls, [{
+    path: "/api/social/profile/getmute", method: "GET", params: { imei: "fixture-device" },
+  }]);
+});
 test("installed API has the nine planned methods and no invented getReceivedFriendRequest", () => {
   const source = API.toString();
   for (const name of [

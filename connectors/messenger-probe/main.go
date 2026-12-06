@@ -35,7 +35,7 @@ func emit(value any) {
 }
 
 func main() {
-	if len(os.Args) > 1 && (os.Args[1] == "--g49-themes" || os.Args[1] == "--g49-theme-watch" || os.Args[1] == "--g49-read-theme" || os.Args[1] == "--g49-theme-sample") {
+	if len(os.Args) > 1 && (os.Args[1] == "--g49-themes" || os.Args[1] == "--g49-theme-watch" || os.Args[1] == "--g49-read-theme" || os.Args[1] == "--g49-theme-sample" || os.Args[1] == "--mute-watch") {
 		zerolog.SetGlobalLevel(zerolog.Disabled)
 	}
 	if len(os.Args) > 1 && os.Args[1] == "--g2" {
@@ -87,6 +87,10 @@ func main() {
 	if err != nil {
 		// Deliberately do not stringify upstream errors, which can include credentials.
 		emit(map[string]string{"event": "error", "code": "load_messages_page_failed"})
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "--mute-watch" {
+		probeMute(ctx, client, table)
 		return
 	}
 	if len(os.Args) > 1 && (os.Args[1] == "--g49-themes" || os.Args[1] == "--g49-theme-watch") {

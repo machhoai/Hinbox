@@ -1,5 +1,13 @@
 # Tiến độ Hinbox
 
+## Kiểm chứng tắt thông báo theo hội thoại, 06/12/2026
+
+- Công tắc thông báo hiện có áp dụng toàn bộ Hinbox. Thao tác theo hội thoại sẽ đồng bộ về Zalo hoặc Messenger. Phạm vi trên các thiết bị đăng nhập cùng tài khoản cần được đối chiếu trên ứng dụng chính chủ.
+- Zalo có kiểm thử offline cho `getMute()` và `setMute()` ở chat cá nhân và nhóm, với tắt có thời hạn, vô thời hạn và bật lại. Probe chỉ đọc dừng ở đăng nhập vì phiên thử lưu sẵn bị từ chối.
+- Messenger có kiểm thử offline cho mã hóa `MuteThreadTask` và giải mã `LSUpdateThreadMuteSetting`. Probe `--mute-watch` đọc dữ liệu khởi tạo và theo dõi sự kiện socket. Chưa có phiên thử lưu sẵn để chạy live. Chat thường và E2EE cần đối chiếu riêng.
+- Đã chạy đạt 30 kiểm thử G4 Node và bộ kiểm thử Go của connector Messenger.
+- Chưa bật thao tác trong Hinbox. Nghiệm thu live cần kiểm tra đọc trạng thái, tắt/bật lại trong cả hai chiều và nhận thông báo trên một thiết bị thứ hai, rồi khôi phục thiết lập ban đầu của hội thoại thử.
+
 ## Điều hướng, Yêu thích và nhóm hội thoại, 04/12/2026
 
 - **Tin nhắn** luôn ở đầu thanh điều hướng. Trang **Yêu thích** dùng danh sách ghim hiện có và tải được cả hội thoại nằm ngoài trang đầu của hộp thư.
