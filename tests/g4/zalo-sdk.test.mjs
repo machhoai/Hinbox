@@ -8,6 +8,29 @@ import { API } from "../../node_modules/zca-js/dist/apis.js";
 import { GroupMessage } from "../../node_modules/zca-js/dist/models/Message.js";
 import { ThreadType } from "../../node_modules/zca-js/dist/models/Enum.js";
 import { MuteAction, MuteDuration } from "../../node_modules/zca-js/dist/apis/setMute.js";
+import { readConversationMutes, setConversationMute } from "../../connectors/zalo/conversation-mutes.mjs";
+
+test("Zalo mute readback keeps user and group separate and only confirms the requested state", async () => {
+  const start = Math.floor(Date.now() / 1000);
+  const data = {
+    chatEntries: [{ id: "42", duration: -1 }],
+    groupChatEntries: [{ id: "42", duration: 3600, startTime: start }],
+  };
+  const writes = [];
+  const api = {
+    getMute: async () => data,
+    setMute: async (...args) => writes.push(args),
+  };
+  assert.deepEqual(await readConversationMutes(api), [
+    { threadId: "42", threadKind: "user", expiresAt: -1 },
+    { threadId: "42", threadKind: "group", expiresAt: (start + 3600) * 1000 },
+  ]);
+  const command = { threadId: "42", threadKind: "group", muteExpiresAt: 0 };
+  assert.equal((await setConversationMute(api, command)).confirmedExpiry, null);
+  data.groupChatEntries = [];
+  assert.equal((await setConversationMute(api, command)).confirmedExpiry, 0);
+  assert.deepEqual(writes[0], [{ action: MuteAction.UNMUTE, duration: -1 }, "42", ThreadType.Group]);
+});
 
 function fixture({ data = "", code = 0, http = 200 } = {}) {
   const calls = [];

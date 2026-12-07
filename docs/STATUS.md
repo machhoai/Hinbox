@@ -1,5 +1,18 @@
 # Tiến độ Hinbox
 
+## Khôi phục phiên lịch sử Messenger, 07/12/2026
+
+- Phiên desktop còn đăng nhập Messenger Web nhưng thiếu dữ liệu thiết bị mã hóa và thiết bị lịch sử. Khởi tạo phía Messenger trả HTTP 404 trước bước kiểm tra PIN. Đã phục hồi hai phần dữ liệu từ bản sao DPAPI của đúng tài khoản và giữ bản sao phiên trước thay đổi.
+- Desktop đã báo lịch sử sẵn sàng sau khi mở lại. Lượt đọc trực tiếp từ bản sao lưu Messenger giải mã được 20 tin của một hội thoại cá nhân. Chưa kiểm tra toàn bộ lịch sử.
+
+## Tắt thông báo theo hội thoại, 07/12/2026
+
+- Menu hội thoại hiện **Bật thông báo** trực tiếp khi hội thoại đang tắt. Mục **Tắt thông báo** có 1 giờ, 4 giờ và đến 8:00 sáng theo giờ thiết bị trên Zalo, hoặc 15 phút, 1 giờ, 8 giờ và 24 giờ trên Messenger. Cả hai có **Đến khi tôi thay đổi**. Menu giới hạn theo khoảng trống của cửa sổ và cuộn bên trong khi danh sách dài.
+- SQLite schema 31 lưu trạng thái theo hội thoại và khôi phục cột trạng thái nguồn cho hồ sơ đã chạy bản thử schema 30. Hinbox áp dụng lựa chọn ngay khi phát thông báo và tự tiếp tục thông báo sau khi hết hạn.
+- Người dùng xác nhận tắt thông báo hoạt động với nhóm Messenger và cả chat cá nhân lẫn nhóm Zalo. Hinbox hiển thị khi thao tác đang chờ đồng bộ hoặc chưa được xác nhận.
+- Messenger cá nhân mã hóa đầu cuối trước đó chỉ đổi trạng thái trong Hinbox ở ca thử. Đối chiếu thao tác tắt/bật trên Messenger Web tìm được nhóm đồng bộ 95. Connector dùng nhóm này và đọc lại đúng hội thoại khi phản hồi lệnh ghi thiếu trạng thái. Lượt thử connector trên tài khoản thật đã xác nhận tắt 15 phút và bật lại. Hội thoại thử được trả về trạng thái ban đầu. Ca Messenger cá nhân thường mới đối chiếu chiều đọc.
+- Kiểm tra sau khi mở lại Hinbox xác nhận desktop nhận cả trạng thái tắt 15 phút lẫn bật lại từ Messenger trên cùng hội thoại thử. Kênh Web tiếp tục đồng bộ cài đặt khi khởi tạo kết nối tin nhắn mã hóa thất bại. Trong lượt này kết nối tin nhắn mã hóa trả HTTP 404 và lịch sử hiển thị trạng thái một phần.
+
 ## Kiểm chứng tắt thông báo theo hội thoại, 06/12/2026
 
 - Công tắc thông báo hiện có áp dụng toàn bộ Hinbox. Thao tác theo hội thoại sẽ đồng bộ về Zalo hoặc Messenger. Phạm vi trên các thiết bị đăng nhập cùng tài khoản cần được đối chiếu trên ứng dụng chính chủ.

@@ -1,4 +1,5 @@
 import {
+  act,
   render,
   screen,
   fireEvent,
@@ -15,6 +16,7 @@ const calls = vi.hoisted(() => ({
   draft: vi.fn(),
   mentionDraft: async (id: string) => ({ body: await calls.draft(id), mentions: [] }),
   saveDraft: vi.fn(),
+  setConversationMute: vi.fn(),
 }));
 vi.mock("./api", () => ({ api: calls, errorText: () => "Lỗi thử nghiệm" }));
 const conversation = {
@@ -34,14 +36,17 @@ const empty = {
   storageMode: "sqlite_plaintext_dpapi_secrets",
   fixtureCount: 0,
 };
+const scrollIntoView = HTMLElement.prototype.scrollIntoView;
 beforeEach(() => {
   vi.resetAllMocks();
+  HTMLElement.prototype.scrollIntoView = vi.fn();
   vi.stubGlobal("ResizeObserver", class {
     observe() {}
     disconnect() {}
   });
   vi.stubGlobal("matchMedia", () => ({ matches: true }));
   localStorage.removeItem("unified-inbox.pinned.v1");
+  localStorage.removeItem("unified-inbox.groups.v1");
   useUI.setState({ selected: null, filter: "all", query: "" });
   calls.snapshot.mockResolvedValue(empty);
   calls.messages.mockResolvedValue([
@@ -61,6 +66,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  HTMLElement.prototype.scrollIntoView = scrollIntoView;
   vi.unstubAllGlobals();
 });
 it("remembers theme preference after remount", () => {
@@ -89,6 +95,35 @@ it("has no demo entry points and sends an empty inbox to account settings", () =
   expect(
     screen.queryByRole("button", { name: "Chạy kiểm tra hệ thống" }),
   ).not.toBeInTheDocument();
+});
+
+it("prevents duplicate group names while creating or editing a group", async () => {
+  localStorage.setItem("unified-inbox.groups.v1", JSON.stringify([
+    { id: "group-work", name: "Công việc", icon: "work", conversations: [] },
+    { id: "group-family", name: "Gia đình", icon: "home", conversations: [] },
+  ]));
+  render(<App />);
+  fireEvent.click(screen.getByRole("button", { name: "Tạo nhóm" }));
+  const create = await screen.findByRole("dialog", { name: "Tạo nhóm hội thoại" });
+  const newName = within(create).getByRole("textbox", { name: "Tên nhóm" });
+  fireEvent.input(newName, { target: { value: "  CÔNG   VIỆC  " } });
+  expect(newName).toHaveAccessibleDescription("Tên nhóm này đã được sử dụng.");
+  expect(within(create).getByRole("button", { name: "Tạo nhóm" })).toBeDisabled();
+  fireEvent.submit(newName.closest("form")!);
+  expect(create).toBeInTheDocument();
+  fireEvent.click(within(create).getByRole("button", { name: "Hủy" }));
+
+  fireEvent.doubleClick(screen.getByRole("button", { name: "Gia đình" }));
+  const edit = await screen.findByRole("dialog", { name: "Chỉnh sửa nhóm" });
+  const editName = within(edit).getByRole("textbox", { name: "Tên nhóm" });
+  const save = within(edit).getByRole("button", { name: "Lưu thay đổi" });
+  expect(save).toBeEnabled();
+  fireEvent.input(editName, { target: { value: "Công việc" } });
+  expect(save).toBeDisabled();
+  fireEvent.input(editName, { target: { value: "Người thân" } });
+  expect(save).toBeEnabled();
+  fireEvent.click(save);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Người thân" })).toBeInTheDocument());
 });
 it("ignores any stale fixture conversations returned by the backend", async () => {
   calls.snapshot.mockResolvedValue({
@@ -211,6 +246,86 @@ it("includes remotely marked conversations in the unread filter without opening 
   expect(within(marked).getByRole("img", { name: "Đánh dấu chưa đọc" })).toBeInTheDocument();
   expect(screen.queryByRole("radio", { name: /^An/ })).not.toBeInTheDocument();
   expect(screen.getByRole("heading", { name: "An", level: 1 })).toBeInTheDocument();
+});
+
+it.each([
+  ["zalo", ["Trong 1 giờ", "Trong 4 giờ", "Đến 8:00 sáng"], "Đến 8:00 sáng", "morning"],
+  ["messenger", ["Trong 15 phút", "Trong 1 giờ", "Trong 8 giờ", "Trong 24 giờ"], "Trong 24 giờ", "hours24"],
+] as const)(
+  "shows the %s mute durations and routes the selection from the conversation menu",
+  async (platform, labels, label, choice) => {
+    calls.snapshot.mockResolvedValue({
+      ...empty,
+      conversations: [{ ...conversation, platform }],
+    });
+    calls.setConversationMute.mockResolvedValue({
+      expiresAt: Date.now() + 3600000,
+      syncState: "queued",
+    });
+    render(<App />);
+    const trigger = await screen.findByRole("button", { name: "Thao tác hội thoại An" });
+    trigger.focus();
+    fireEvent.keyDown(trigger, { key: "ArrowDown" });
+    await waitFor(() =>
+      expect(screen.getByRole("menuitem", { name: "Đánh dấu sao", hidden: true })).toHaveFocus(),
+    );
+    const submenu = screen.getByRole("menuitem", { name: "Tắt thông báo", hidden: true });
+    submenu.focus();
+    fireEvent.keyDown(submenu, { key: "ArrowRight" });
+    const option = await screen.findByRole("menuitem", { name: label, hidden: true });
+    const choices = within(option.closest('[role="menu"]') as HTMLElement);
+    expect(choices.getAllByRole("menuitem", { hidden: true }).map(item => item.textContent))
+      .toEqual([...labels, "Đến khi tôi thay đổi"]);
+    fireEvent.click(option);
+    await waitFor(() =>
+      expect(calls.setConversationMute).toHaveBeenCalledWith(conversation.id, choice),
+    );
+  },
+);
+
+it("offers a direct unmute action in place of the mute submenu", async () => {
+  calls.snapshot.mockResolvedValue({
+    ...empty,
+    conversations: [{
+      ...conversation,
+      notificationMute: { expiresAt: -1, syncState: "synced" },
+    }],
+  });
+  calls.setConversationMute.mockResolvedValue({ expiresAt: 0, syncState: "queued" });
+  render(<App />);
+  const trigger = await screen.findByRole("button", { name: "Thao tác hội thoại An" });
+  fireEvent.click(trigger);
+  const unmute = screen.getByRole("menuitem", { name: "Bật thông báo", hidden: true });
+  expect(unmute).not.toHaveAttribute("aria-haspopup");
+  expect(screen.queryByRole("menuitem", { name: "Tắt thông báo", hidden: true }))
+    .not.toBeInTheDocument();
+  fireEvent.click(unmute);
+  await waitFor(() => expect(calls.setConversationMute).toHaveBeenCalledWith(conversation.id, "unmute"));
+});
+
+it("shows the mute icon in both conversation titles until the mute expires", async () => {
+  vi.useFakeTimers();
+  try {
+    calls.snapshot.mockResolvedValue({
+      ...empty,
+      conversations: [{
+        ...conversation,
+        notificationMute: { expiresAt: Date.now() + 5000, syncState: "synced" },
+      }],
+    });
+    await act(async () => { render(<App />); });
+    const row = screen.getByRole("radio", { name: /^An/ });
+    const pane = screen.getByRole("region", { name: "Hội thoại An" });
+    const status = { name: "Đã tắt thông báo" };
+    expect(within(row).getByRole("img", status).querySelector('[data-icon="notifications-off"]'))
+      .toBeInTheDocument();
+    expect(within(pane).getByRole("heading", { name: "An", level: 1 }).nextElementSibling)
+      .toBe(within(pane).getByRole("img", status));
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(screen.queryByRole("img", status)).not.toBeInTheDocument();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it("loads conversations beyond the first page and keeps the selected conversation", async () => {

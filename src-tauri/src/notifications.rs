@@ -9,6 +9,7 @@ use tauri_plugin_notification::NotificationExt;
 const APP_ID: &str = "dev.unifiedinbox.desktop";
 pub struct Notifications {
     pub enabled: Arc<AtomicBool>,
+    pub do_not_disturb: Arc<AtomicBool>,
     pub preview: Arc<AtomicBool>,
     pub path: std::path::PathBuf,
     pub shown: Arc<AtomicUsize>,
@@ -21,6 +22,15 @@ impl Notifications {
         std::fs::write(&self.path, if enabled { b"1" } else { b"0" })
             .map_err(|_| CoreError::Storage)?;
         self.enabled.store(enabled, Ordering::Relaxed);
+        Ok(())
+    }
+    pub fn set_do_not_disturb(&self, enabled: bool) -> Result<(), CoreError> {
+        std::fs::write(
+            self.path.with_extension("do-not-disturb"),
+            if enabled { b"1" } else { b"0" },
+        )
+        .map_err(|_| CoreError::Storage)?;
+        self.do_not_disturb.store(enabled, Ordering::Relaxed);
         Ok(())
     }
     pub fn set_preview(&self, enabled: bool) -> Result<(), CoreError> {
@@ -126,6 +136,12 @@ pub fn start(
     let enabled = Arc::new(AtomicBool::new(
         std::fs::read(&path).ok().as_deref() == Some(b"1"),
     ));
+    let do_not_disturb = Arc::new(AtomicBool::new(
+        std::fs::read(path.with_extension("do-not-disturb"))
+            .ok()
+            .as_deref()
+            == Some(b"1"),
+    ));
     let preview = Arc::new(AtomicBool::new(
         std::fs::read(path.with_extension("preview"))
             .ok()
@@ -139,6 +155,7 @@ pub fn start(
     let failed_worker = failed.clone();
     let error_worker = last_error.clone();
     let active = enabled.clone();
+    let quiet = do_not_disturb.clone();
     let show_preview = preview.clone();
     #[cfg(windows)]
     let identity_ready = register_identity().is_ok();
@@ -169,8 +186,9 @@ pub fn start(
             .is_ok();
             #[cfg(windows)]
             let mut retained = std::collections::VecDeque::new();
+            let can_notify = || active.load(Ordering::Relaxed) && !quiet.load(Ordering::Relaxed);
             while let Some(id) = events.blocking_recv() {
-                if !active.load(Ordering::Relaxed) {
+                if !can_notify() {
                     continue;
                 }
                 // The conversation may have been read while a toast was queued.
@@ -192,6 +210,9 @@ pub fn start(
                         "Bạn có tin nhắn mới. Bấm để mở hội thoại.".into(),
                     )
                 };
+                if !can_notify() {
+                    continue;
+                }
                 #[cfg(windows)]
                 {
                     // The Tauri plugin deliberately uses PowerShell's AUMID in target/debug.
@@ -244,6 +265,7 @@ pub fn start(
         });
     Notifications {
         enabled,
+        do_not_disturb,
         preview,
         path,
         shown,

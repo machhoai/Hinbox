@@ -106,6 +106,9 @@ func (h *productHost) startBootstrap(data *table.LSTable) <-chan struct{} {
 	go func() {
 		started := time.Now()
 		h.open(data, true)
+		if data != nil {
+			h.publishConversationMutes(data, false)
+		}
 		productTiming("bootstrap_ingest", started)
 		close(done)
 	}()
@@ -218,6 +221,9 @@ func (h *productHost) open(data *table.LSTable, historical bool) {
 	}
 	if len(data.LSDeleteThenInsertThread)+len(data.LSUpdateOrInsertThread)+len(data.LSVerifyHybridThreadExists)+len(data.LSUpdateThreadAuthorityAndMappingWithOTIDFromJID)+len(data.LSDeleteThenInsertContact) > 0 {
 		h.inventory()
+	}
+	if !historical {
+		h.publishConversationMutes(data, true)
 	}
 	rows := append([]*table.LSInsertMessage{}, data.LSInsertMessage...)
 	for _, r := range data.LSUpsertMessage {
@@ -444,6 +450,7 @@ func (h *productHost) message(thread, id, kind, title, body, content string, ts 
 func (h *productHost) encrypted(evt *events.FBMessage) { h.encryptedRich(evt) }
 
 type productCommand struct {
+	MuteExpiresAt   int64            `json:"muteExpiresAt"`
 	Direction       string           `json:"direction"`
 	AvatarSource    string           `json:"sourceId"`
 	AvatarScope     string           `json:"scope"`
@@ -621,11 +628,15 @@ func runProduct() {
 	})
 	productTiming("e2ee_init", e2eeStarted)
 	if err != nil {
-		return
+		// Conversation settings use the web connection, including for E2EE chats.
+		if client.WaitUntilCanSendMessages(ctx, 12*time.Second) != nil {
+			return
+		}
+	} else {
+		defer encrypted.close()
 	}
-	defer encrypted.close()
 	history := "partial"
-	if start.Session.History != nil && start.Session.History.ID != "" {
+	if encrypted != nil && start.Session.History != nil && start.Session.History.ID != "" {
 		history = "ready"
 		h.write(map[string]any{"kind": "status", "phase": "connected", "code": "history_restore_ready"})
 	}
@@ -636,14 +647,16 @@ func runProduct() {
 		case <-ctx.Done():
 			return
 		case targets := <-recentHistory:
-			for _, target := range targets {
-				h.refreshRecentHistory(encrypted, target)
+			if encrypted != nil {
+				for _, target := range targets {
+					h.refreshRecentHistory(encrypted, target)
+				}
 			}
 		case <-bootstrapReady:
 			bootstrapReady = nil
 			h.write(map[string]any{"kind": "status", "phase": "connected", "code": "history_" + history})
 		case <-h.catchup:
-			if h.catchupScheduled.CompareAndSwap(false, true) {
+			if encrypted != nil && h.catchupScheduled.CompareAndSwap(false, true) {
 				go func() {
 					defer h.catchupScheduled.Store(false)
 					select {
@@ -665,7 +678,7 @@ func runProduct() {
 				time.AfterFunc(45*time.Second, func() {
 					gate.setOffline(false)
 					client.ForceReconnect()
-					if !encrypted.client.IsConnected() {
+					if encrypted != nil && !encrypted.client.IsConnected() {
 						_ = encrypted.client.Connect()
 					}
 				})
@@ -674,7 +687,7 @@ func runProduct() {
 			if cmd.Kind == "network_resume" {
 				gate.setOffline(false)
 				client.ForceReconnect()
-				if !encrypted.client.IsConnected() {
+				if encrypted != nil && !encrypted.client.IsConnected() {
 					_ = encrypted.client.Connect()
 				}
 				continue
@@ -685,6 +698,8 @@ func runProduct() {
 				go h.friendRequests(ctx, client, cmd)
 			} else if cmd.Kind == "contacts_sync" {
 				go h.contacts(ctx, client, cmd)
+			} else if cmd.Kind == "set_conversation_mute" {
+				go h.setConversationMute(ctx, client, cmd)
 			} else if cmd.Kind == "g3_operation" {
 				operationCtx, cancelOperation := context.WithTimeout(ctx, 140*time.Second)
 				h.operations.Store(cmd.ID, cancelOperation)
@@ -700,7 +715,9 @@ func runProduct() {
 			} else if cmd.Kind == "send_text" {
 				h.send(ctx, client, encrypted, cmd)
 			} else if cmd.Kind == "restore_history" {
-				if h.restoringHistory.CompareAndSwap(false, true) {
+				if encrypted == nil {
+					h.write(map[string]any{"kind": "status", "phase": "connected", "code": "history_restore_failed"})
+				} else if h.restoringHistory.CompareAndSwap(false, true) {
 					pin := cmd.PIN
 					h.write(map[string]any{"kind": "status", "phase": "connected", "code": "history_restore_loading"})
 					go func() {
@@ -715,7 +732,7 @@ func runProduct() {
 				go h.archive(encrypted, cmd)
 			} else if cmd.Kind == "refresh_recent_history" {
 				target, err := waTypes.ParseJID(cmd.Thread)
-				if err == nil && target.User != "" && (target.Server == waTypes.MessengerServer || target.Server == waTypes.GroupServer) {
+				if encrypted != nil && err == nil && target.User != "" && (target.Server == waTypes.MessengerServer || target.Server == waTypes.GroupServer) {
 					h.refreshRecentHistory(encrypted, target)
 				}
 			} else {
@@ -851,6 +868,9 @@ func (h *productHost) archive(p *encryptedProbe, cmd productCommand) bool {
 			h.write(map[string]any{"kind": "status", "phase": "connected", "code": "history_" + state})
 		}
 	}()
+	if p == nil {
+		return false
+	}
 	if id, err := strconv.ParseInt(cmd.Thread, 10, 64); err == nil {
 		h.backfill.Store(id, true)
 		defer h.backfill.Delete(id)

@@ -349,6 +349,8 @@ impl LiveManager {
         }
         let ready={let view=state.lock().map_err(|_|CoreError::Storage)?;view.phase=="connected" && (view.history_state!="loading" || view.history_background)};
         if state.lock().map_err(|_|CoreError::Storage)?.phase=="connected" {
+            let mute=db.lock().map_err(|_|CoreError::Storage)?.claim_conversation_mute(account_id)?;
+            if let Some(command)=mute {write(&mut input,command).await?;}
             if key==KEY {
                 let action=db.lock().map_err(|_|CoreError::Storage)?.claim_friend_action(account_id)?;
                 if let Some(command)=action {write(&mut input,command).await?;}
@@ -439,6 +441,9 @@ impl LiveManager {
        if account_changed || disconnected {
            phone_lookup=None;
            if account_changed {directory_refresh=None;}
+           if let Some(account_id)=account.as_deref() {
+               db.lock().map_err(|_|CoreError::Storage)?.interrupt_conversation_mutes(account_id)?;
+           }
            if key==KEY && let Some(account_id)=account.as_deref() {
                db.lock().map_err(|_|CoreError::Storage)?.interrupt_friend_actions(account_id)?;
            }
@@ -504,6 +509,7 @@ impl LiveManager {
                 let _ = db.interrupt_contacts(account);
                 let _ = db.interrupt_friend_requests(account);
                 let _ = db.interrupt_friend_actions(account);
+                let _ = db.interrupt_conversation_mutes(account);
             }
             if let Ok(mut view) = state.lock() {
                 view.qr = None;
@@ -663,6 +669,20 @@ pub fn supervise(
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum Frame {
+    ConversationMuteResult {
+        version: u8,
+        id: String,
+        #[serde(rename = "requestId")]
+        request_id: String,
+        #[serde(rename = "confirmedExpiry")]
+        confirmed_expiry: Option<i64>,
+    },
+    ConversationMutes {
+        version: u8,
+        id: String,
+        complete: bool,
+        updates: Vec<crate::conversation_mutes::MuteUpdate>,
+    },
     ZaloMemberSnapshot {
         version: u8,
         id: String,
@@ -823,6 +843,8 @@ impl Frame {
         match self {
             Self::ZaloMemberSnapshot { version, .. }
             | Self::ConversationMemberUpdates { version, .. }
+            | Self::ConversationMuteResult { version, .. }
+            | Self::ConversationMutes { version, .. }
             | Self::ZaloAliases { version, .. }
             | Self::FriendActionResult { version, .. }
             | Self::FriendDirectoryChanged { version, .. }
@@ -933,6 +955,8 @@ async fn apply_frame(
         Frame::ContactsPage { id, .. }
         | Frame::ZaloMemberSnapshot { id, .. }
         | Frame::ConversationMemberUpdates { id, .. }
+        | Frame::ConversationMuteResult { id, .. }
+        | Frame::ConversationMutes { id, .. }
         | Frame::ZaloAliases { id, .. }
         | Frame::FriendActionResult { id, .. }
         | Frame::FriendRequestsResult { id, .. }
@@ -953,6 +977,42 @@ async fn apply_frame(
         _ => {}
     }
     let ack = match frame {
+        Frame::ConversationMuteResult {
+            id,
+            request_id,
+            confirmed_expiry,
+            ..
+        } => {
+            if uuid::Uuid::parse_str(&request_id).is_err() {
+                return Err(CoreError::Protocol);
+            }
+            db.lock()
+                .map_err(|_| CoreError::Storage)?
+                .settle_conversation_mute(
+                    account.as_deref().ok_or(CoreError::Protocol)?,
+                    &request_id,
+                    confirmed_expiry,
+                )?;
+            Some(id)
+        }
+        Frame::ConversationMutes {
+            id,
+            complete,
+            updates,
+            ..
+        } => {
+            if complete && key != KEY {
+                return Err(CoreError::Protocol);
+            }
+            db.lock()
+                .map_err(|_| CoreError::Storage)?
+                .sync_conversation_mutes(
+                    account.as_deref().ok_or(CoreError::Protocol)?,
+                    &updates,
+                    complete,
+                )?;
+            Some(id)
+        }
         Frame::ZaloMemberSnapshot { id, snapshot, .. } => {
             if key != KEY {
                 return Err(CoreError::Protocol);

@@ -57,6 +57,23 @@ import {
   bulb,
   grid,
   flag,
+  notifications,
+  notificationsOff,
+  airplane,
+  arrowDown,
+  arrowUp,
+  bagHandle,
+  book,
+  briefcase,
+  calendar,
+  flash,
+  folder,
+  gameController,
+  heart,
+  home,
+  keypad,
+  school,
+  trash,
 } from "ionicons/icons";
 
 type IconProps = Omit<
@@ -150,3 +167,20 @@ export const Football = icon(football, "football");
 export const Bulb = icon(bulb, "bulb");
 export const Grid = icon(grid, "grid");
 export const Flag = icon(flag, "flag");
+export const Notifications = icon(notifications, "notifications");
+export const NotificationsOff = icon(notificationsOff, "notifications-off");
+export const Airplane = icon(airplane, "airplane");
+export const ArrowDown = icon(arrowDown, "arrow-down");
+export const ArrowUp = icon(arrowUp, "arrow-up");
+export const BagHandle = icon(bagHandle, "bag-handle");
+export const Book = icon(book, "book");
+export const Briefcase = icon(briefcase, "briefcase");
+export const Calendar = icon(calendar, "calendar");
+export const Flash = icon(flash, "flash");
+export const Folder = icon(folder, "folder");
+export const GameController = icon(gameController, "game-controller");
+export const Heart = icon(heart, "heart");
+export const Home = icon(home, "home");
+export const Keypad = icon(keypad, "keypad");
+export const School = icon(school, "school");
+export const Trash = icon(trash, "trash");

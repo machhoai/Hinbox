@@ -32,6 +32,8 @@ pub struct Conversation {
     pub unread: i64,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub marked_unread: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub notification_mute: Option<crate::conversation_mutes::MuteView>,
     pub kind: String,
     pub fixture: bool,
 }

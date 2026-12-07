@@ -14,6 +14,7 @@ import {
     X,
 } from "../icons";
 import { MessageBubble, MessageMetadata, Avatar } from "./DesignSystem";
+import { ConversationMuteStatus } from "./ConversationMuteStatus";
 import { EmojiText } from "./Emoji";
 import { ExpressionPicker } from "./ExpressionPicker";
 import { api, errorText } from "../api";
@@ -438,7 +439,7 @@ export const ConversationPane = memo(function ConversationPane({
     return (
         <section
             aria-label={`Hội thoại ${conversation.title}`}
-            className="conversation-pane  flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--surface)]"
+            className="conversation-pane flex min-h-0 min-w-0 flex-1 flex-col bg-[var(--surface)]"
         >
             <header className="flex shrink-0 items-center justify-between gap-3 px-4 py-3 max-[1100px]:px-4">
                 <Avatar
@@ -447,10 +448,11 @@ export const ConversationPane = memo(function ConversationPane({
                     size="small"
                     conversationId={conversation.fixture ? undefined : conversation.id}
                 />
-                <div className="min-w-0 flex-1">
-                    <h1 className="truncate text-[29px] leading-normal font-semibold tracking-[-1px] max-[1100px]:text-xl">
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <h1 className="min-w-0 truncate text-[29px] leading-normal font-semibold tracking-[-1px] max-[1100px]:text-xl">
                         <EmojiText text={conversation.title} />
                     </h1>
+                    <ConversationMuteStatus expiresAt={conversation.notificationMute?.expiresAt} size={18} />
                 </div>
                 <div className="flex shrink-0 items-center gap-1">
                     <GlassButton

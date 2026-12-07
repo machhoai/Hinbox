@@ -13,8 +13,13 @@
         @apply [color-scheme:dark];
     }
 
+    html,
     body {
-        @apply m-0 min-w-[960px] min-h-[640px];
+        @apply h-full overflow-hidden;
+    }
+
+    body {
+        @apply m-0;
     }
 
     * {

@@ -2,6 +2,7 @@ mod activity;
 mod aliases;
 mod avatars;
 mod contacts;
+mod conversation_mutes;
 mod database;
 mod domain;
 mod error;
@@ -142,6 +143,26 @@ fn get_notifications(version: u8, state: tauri::State<'_, AppState>) -> Result<b
         .notifications
         .enabled
         .load(std::sync::atomic::Ordering::Relaxed))
+}
+#[tauri::command]
+fn get_do_not_disturb(version: u8, state: tauri::State<'_, AppState>) -> Result<bool, AppError> {
+    check_version(version)?;
+    Ok(state
+        .notifications
+        .do_not_disturb
+        .load(std::sync::atomic::Ordering::Relaxed))
+}
+#[tauri::command]
+fn set_do_not_disturb(
+    version: u8,
+    enabled: bool,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), AppError> {
+    check_version(version)?;
+    state
+        .notifications
+        .set_do_not_disturb(enabled)
+        .map_err(Into::into)
 }
 #[tauri::command]
 fn queue_text(
@@ -640,6 +661,8 @@ pub fn run() {
             get_notifications,
             test_connection_recovery,
             set_notifications,
+            get_do_not_disturb,
+            set_do_not_disturb,
             get_notification_preview,
             show_test_notification,
             get_notification_diagnostics,
@@ -651,6 +674,7 @@ pub fn run() {
             get_shared_media_page,
             mark_read_local,
             mark_unread_local,
+            conversation_mutes::set_conversation_mute,
             get_conversations_by_id,
             get_draft,
             get_mention_draft,

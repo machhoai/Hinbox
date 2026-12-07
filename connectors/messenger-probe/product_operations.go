@@ -194,7 +194,7 @@ func (h *productHost) richOperation(ctx context.Context, client *messagix.Client
 		var e error
 		if descriptor.Type == "url" {
 			data, e = downloadOpen(ctx, descriptor.URL, gate)
-		} else if descriptor.Type == "encrypted" && descriptor.Transport != nil && descriptor.Transport.GetAncillary().GetFileLength() <= maxMediaBytes {
+		} else if p != nil && descriptor.Type == "encrypted" && descriptor.Transport != nil && descriptor.Transport.GetAncillary().GetFileLength() <= maxMediaBytes {
 			data, e = p.client.DownloadFB(ctx, descriptor.Transport.GetIntegral(), descriptor.MediaType)
 		} else {
 			return
@@ -347,7 +347,7 @@ func (h *productHost) richOperation(ctx context.Context, client *messagix.Client
 		return
 	}
 	target, e := waTypes.ParseJID(cmd.Thread)
-	if e != nil || (target.Server != waTypes.MessengerServer && target.Server != waTypes.GroupServer) || targetKind(target) != cmd.ThreadKind || !p.client.IsConnected() {
+	if e != nil || (target.Server != waTypes.MessengerServer && target.Server != waTypes.GroupServer) || targetKind(target) != cmd.ThreadKind || p == nil || !p.client.IsConnected() {
 		return
 	}
 	key := &waCommon.MessageKey{RemoteJID: proto.String(target.String()), ID: &cmd.TargetMessageID, FromMe: &contextData.Self}

@@ -12,6 +12,17 @@ export const groupDragType = "application/x-unified-inbox-group";
 export const allConversations = "inbox";
 export const favorites = "favorites";
 
+export function isDuplicateGroupName(
+  groups: ConversationGroup[],
+  name: string,
+  editingId: string | null,
+) {
+  const key = (value: string) =>
+    value.trim().replace(/\s+/g, " ").normalize("NFC").toLocaleLowerCase("vi");
+  const submitted = key(name);
+  return groups.some((group) => group.id !== editingId && key(group.name) === submitted);
+}
+
 export function useInboxPreference<T>(
   key: string,
   read: (value: unknown) => T,

@@ -29,10 +29,10 @@ import { useDarkTheme, useThemePreference, setThemePreference } from "./theme";
 import { useMessengerTheme } from "./messenger-theme";
 import { useUI } from "./store";
 import { api, errorText } from "./api";
-import type { Conversation, Snapshot } from "./contracts";
+import type { Conversation, MuteChoice, Snapshot } from "./contracts";
 import { InboxNavigation } from "./components/InboxNavigation";
 import { ConversationMenu, ConversationMenuButton, ConversationMenuRow } from "./components/ConversationMenu";
-import { allConversations, conversationIds, favorites, moveGroup, readGroups, useInboxPreference } from "./inbox-groups";
+import { allConversations, conversationIds, favorites, isDuplicateGroupName, moveGroup, readGroups, useInboxPreference } from "./inbox-groups";
 
 const inboxSearchOptics = { shadow: 0 };
 
@@ -94,6 +94,7 @@ export default function App() {
         }
     }
     function saveGroup(id: string | null, name: string, icon: string) {
+        if (!name.trim() || isDuplicateGroupName(groups, name, id)) return;
         if (id) {
             setGroups(values => values.map(group => group.id === id ? { ...group, name, icon } : group));
         } else {
@@ -114,6 +115,20 @@ export default function App() {
                 ...current,
                 conversations: current.conversations.map(row => row.id === conversation.id
                     ? { ...row, unread: unread ? row.unread : 0, markedUnread: unread }
+                    : row),
+            }) : current);
+        } catch (e) {
+            onError(errorText(e));
+            throw e;
+        }
+    }
+    async function changeConversationMute(conversation: Conversation, choice: MuteChoice) {
+        try {
+            const notificationMute = await api.setConversationMute(conversation.id, choice);
+            setSnapshot(current => current ? retainSnapshot(current, {
+                ...current,
+                conversations: current.conversations.map(row => row.id === conversation.id
+                    ? { ...row, notificationMute }
                     : row),
             }) : current);
         } catch (e) {
@@ -280,7 +295,7 @@ export default function App() {
         if (current && selected === null) select(current.id);
     }, [current, selected, select]);
     return (
-        <main className="flex h-dvh min-h-[640px] flex-col overflow-hidden bg-[var(--surface)] text-[var(--ink)]">
+        <main className="flex h-dvh flex-col overflow-hidden bg-[var(--surface)] text-[var(--ink)]">
             <WindowTitleBar onError={onError} />
             <div
                 style={conversationTheme}
@@ -296,6 +311,7 @@ export default function App() {
                     onSave={saveGroup}
                     onDelete={removeGroup}
                     onMove={(source, target) => setGroups(values => moveGroup(values, source, target))}
+                    onError={onError}
                 >
                     <ThemeSwitcher value={theme} onChange={setThemePreference} />
                 </InboxNavigation>
@@ -305,7 +321,7 @@ export default function App() {
                     <ConversationBackground wallpaper={wallpaper} />
                     <section
                         aria-label="Danh sách hội thoại"
-                        className={`conversation-sidebar min-h-0 w-[320px] shrink-0 flex-col bg-[var(--surface)] p-3 max-[1250px]:w-[280px] max-[1100px]:w-[250px] ${showSystem ? "hidden" : "flex"}`}
+                        className={`conversation-sidebar min-h-0 w-[400px] shrink-0 flex-col bg-[var(--surface)] p-3 max-[1250px]:w-[350px] max-[1100px]:w-[320px] ${showSystem ? "hidden" : "flex"}`}
                     >
                         <div className={scoped ? "mb-2 min-w-0 shrink-0 px-1" : "sr-only"}>
                             <h2 className="truncate text-base font-bold tracking-tight" title={pageName}>
@@ -387,12 +403,12 @@ export default function App() {
                             options={list.map((conversation) => ({
                                 value: conversation.id,
                                 label: <ConversationRowContent conversation={conversation} selected={current?.id === conversation.id} />,
-                                accessory: <>
+                                accessory: <div className="flex flex-col gap-2">
                                     <ConversationPin title={conversation.title} pinned={pinnedIds.has(conversation.id)} onPin={() => togglePin(conversation.id)} />
                                     <ConversationMenuButton conversation={conversation} controller={menuController} />
-                                </>,
+                                </div>,
                             }))}
-                            className="inbox-scroll [--glass-tabs-accessory:3.875rem] min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain"
+                            className="inbox-scroll  min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain"
                             onScroll={(event) => {
                                 const node = event.currentTarget;
                                 if (
@@ -550,6 +566,7 @@ export default function App() {
                 onTarget={setMenuId}
                 onPin={togglePin}
                 onRead={markConversation}
+                onMute={changeConversationMute}
                 onMembership={setMembership}
             />
         </main>

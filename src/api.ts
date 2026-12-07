@@ -5,11 +5,13 @@ import {
   SnapshotSchema,
   ConversationPageSchema,
   ConversationSchema,
+  ConversationMuteSchema,
   MessageSchema,
   ConnectionSchema,
   OutboxSchema,
   MentionSchema,
   type Mention,
+  type MuteChoice,
 } from "./contracts";
 // Keep writes ordered even if a conversation pane unmounts and opens again.
 const draftWrites = new Map<string, Promise<void>>();
@@ -62,6 +64,14 @@ export const api = {
   async setNotifications(enabled: boolean) {
     requireDesktop();
     await invoke("set_notifications", { version: 1, enabled });
+  },
+  async doNotDisturbEnabled() {
+    requireDesktop();
+    return z.boolean().parse(await invoke("get_do_not_disturb", { version: 1 }));
+  },
+  async setDoNotDisturb(enabled: boolean) {
+    requireDesktop();
+    await invoke("set_do_not_disturb", { version: 1, enabled });
   },
   async fetchMessengerHistory(conversationId: string, before: number) {
     await invoke("fetch_messenger_history", {
@@ -217,6 +227,20 @@ export const api = {
   },
   async markUnreadLocal(conversationId: string) {
     await invoke("mark_unread_local", { version: 1, conversationId });
+  },
+  async setConversationMute(conversationId: string, choice: MuteChoice) {
+    const now = new Date();
+    const morning = new Date(now);
+    morning.setHours(8, 0, 0, 0);
+    if (morning <= now) morning.setDate(morning.getDate() + 1);
+    return ConversationMuteSchema.parse(
+      await invoke("set_conversation_mute", {
+        version: 1,
+        conversationId,
+        choice,
+        morning: choice === "morning" ? morning.getTime() : null,
+      }),
+    );
   },
   async mentionDraft(conversationId: string) {
     await draftWrites.get(conversationId)?.catch(() => {});

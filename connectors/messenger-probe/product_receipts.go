@@ -139,7 +139,7 @@ func (h *productHost) markRead(ctx context.Context, client *messagix.Client, p *
 		return false
 	}
 	target, e := waTypes.ParseJID(cmd.Thread)
-	if e != nil || (target.Server != waTypes.MessengerServer && target.Server != waTypes.GroupServer) {
+	if p == nil || e != nil || (target.Server != waTypes.MessengerServer && target.Server != waTypes.GroupServer) {
 		return false
 	}
 	grouped := map[waTypes.JID][]waTypes.MessageID{}

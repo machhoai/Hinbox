@@ -49,7 +49,7 @@
   "lastChange": {
     "by": "Codex",
     "via": "Codex",
-    "at": "2026-11-03T09:55:23.010Z",
-    "note": "Moved platform filters below conversation search, replaced platform sidebar items with shared inbox navigation; bundled attributed Messenger/Zalo SVG logos and Ionicons apps filled."
+    "at": "2026-12-07T03:11:47.800Z",
+    "note": "Show the filled Ionicons notifications-off glyph in the ConversationRow preview."
   }
 }

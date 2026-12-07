@@ -70,3 +70,20 @@ func TestMessengerMuteProbeCountsByConversationType(t *testing.T) {
 		}
 	}
 }
+
+func TestMuteUsesTheMappedWebThreadKeyForEncryptedConversations(t *testing.T) {
+	host := productHost{catalog: newCatalog()}
+	host.catalog.threads[42] = conversation{ID: 42, Type: table.ONE_TO_ONE}
+	host.catalog.threads[6001] = conversation{ID: 6001, JID: 42, Type: table.ENCRYPTED_OVER_WA_ONE_TO_ONE}
+	if key, group := host.muteThreadRoute(productCommand{Thread: "42", ThreadKind: "user"}); key != 42 || group != 1 {
+		t.Fatalf("ordinary route: got key %d, group %d", key, group)
+	}
+	encrypted := productCommand{Thread: "42@msgr", ThreadKind: "user"}
+	if key, group := host.muteThreadRoute(encrypted); key != 6001 || group != 95 {
+		t.Fatalf("encrypted route: got key %d, group %d", key, group)
+	}
+	host.catalog.threads[6002] = conversation{ID: 6002, JID: 42, Type: table.ENCRYPTED_OVER_WA_ONE_TO_ONE}
+	if key, group := host.muteThreadRoute(encrypted); key != 0 || group != 0 {
+		t.Fatalf("ambiguous encrypted route: got key %d, group %d", key, group)
+	}
+}

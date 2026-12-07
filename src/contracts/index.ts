@@ -22,6 +22,22 @@ export const AvatarSchema = z
       .optional(),
   })
   .strict();
+export const ConversationMuteSchema = z
+  .object({
+    expiresAt: z.number().int().min(-1),
+    syncState: z.enum(["local", "synced", "queued", "sending", "unconfirmed"]),
+  })
+  .strict();
+export type MuteChoice =
+  | "unmute"
+  | "forever"
+  | "minutes15"
+  | "hour1"
+  | "hours4"
+  | "hours8"
+  | "hours24"
+  | "morning";
+
 export const ConversationSchema = z
   .object({
     id: z.string(),
@@ -34,6 +50,7 @@ export const ConversationSchema = z
     updatedAt: z.number().int(),
     unread: z.number().int().nonnegative(),
     markedUnread: z.boolean().optional(),
+    notificationMute: ConversationMuteSchema.optional(),
     kind: z.enum(["user", "group"]),
     fixture: z.boolean(),
   })

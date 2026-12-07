@@ -2,7 +2,7 @@ use crate::{domain::*, error::CoreError};
 use rusqlite::{Connection, params};
 use std::path::Path;
 
-pub(crate) const SCHEMA_VERSION: i64 = 29;
+pub(crate) const SCHEMA_VERSION: i64 = 31;
 
 pub struct Database {
     pub(crate) connection: Connection,
@@ -277,6 +277,30 @@ impl Database {
             ))?;
             tx.commit()?;
         }
+        if version < 30 {
+            let tx = c.transaction()?;
+            tx.execute_batch(include_str!("../migrations/030_conversation_mutes.sql"))?;
+            tx.commit()?;
+        }
+        if version < 31 {
+            let tx = c.transaction()?;
+            let has_provider_expiry: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('conversation_mutes') WHERE name='provider_expires_at')",
+                [],
+                |row| row.get(0),
+            )?;
+            if !has_provider_expiry {
+                tx.execute_batch(include_str!(
+                    "../migrations/031_conversation_mute_provider_state.sql"
+                ))?;
+            }
+            tx.pragma_update(None, "user_version", 31)?;
+            tx.commit()?;
+        }
+        c.execute(
+            "UPDATE conversation_mutes SET sync_state='unconfirmed' WHERE sync_state='sending'",
+            [],
+        )?;
         c.execute("UPDATE friend_actions SET state=CASE state WHEN 'sending' THEN 'unknown' ELSE 'not_dispatched' END,message='' WHERE state IN ('queued','sending')", [])?;
         c.execute(
             "UPDATE friend_request_sync SET state='failed' WHERE state IN ('queued','syncing')",
@@ -350,7 +374,7 @@ impl Database {
         ids: Option<&str>,
         limit: i64,
     ) -> Result<Vec<Conversation>, CoreError> {
-        let mut query=self.connection.prepare("SELECT c.id,a.platform,coalesce(nullif(peer_member.nickname,''),peer.alias,c.title),c.preview,c.updated_at,c.unread,c.kind,c.fixture,coalesce(nullif(author_member.nickname,''),author.alias,latest.sender_name),latest.self_sent,c.title,(coalesce(read_mark.manual_unread,0)=1 OR (zalo_mark.marked_at IS NOT NULL AND zalo_mark.marked_at IS NOT read_mark.cleared_zalo_mark)) FROM conversations c JOIN accounts a ON c.account_id=a.id LEFT JOIN messages latest ON latest.id=(SELECT m.id FROM messages m WHERE m.conversation_id=c.id AND m.source_time=c.updated_at AND m.body=c.preview ORDER BY m.id DESC LIMIT 1) LEFT JOIN zalo_aliases peer ON c.kind='user' AND peer.account_id=c.account_id AND peer.source_id=c.source_id LEFT JOIN zalo_aliases author ON latest.self_sent=0 AND author.account_id=c.account_id AND author.source_id=latest.sender_source LEFT JOIN conversation_members peer_member ON a.platform='messenger' AND c.kind='user'
+        let mut query=self.connection.prepare("SELECT c.id,a.platform,coalesce(nullif(peer_member.nickname,''),peer.alias,c.title),c.preview,c.updated_at,c.unread,c.kind,c.fixture,coalesce(nullif(author_member.nickname,''),author.alias,latest.sender_name),latest.self_sent,c.title,(coalesce(read_mark.manual_unread,0)=1 OR (zalo_mark.marked_at IS NOT NULL AND zalo_mark.marked_at IS NOT read_mark.cleared_zalo_mark)),mute.expires_at,mute.sync_state FROM conversations c JOIN accounts a ON c.account_id=a.id LEFT JOIN messages latest ON latest.id=(SELECT m.id FROM messages m WHERE m.conversation_id=c.id AND m.source_time=c.updated_at AND m.body=c.preview ORDER BY m.id DESC LIMIT 1) LEFT JOIN zalo_aliases peer ON c.kind='user' AND peer.account_id=c.account_id AND peer.source_id=c.source_id LEFT JOIN zalo_aliases author ON latest.self_sent=0 AND author.account_id=c.account_id AND author.source_id=latest.sender_source LEFT JOIN conversation_members peer_member ON a.platform='messenger' AND c.kind='user'
                  AND peer_member.account_id=c.account_id AND peer_member.thread_id=c.source_id
                  AND peer_member.kind=c.kind AND peer_member.source_id=CASE WHEN c.source_id LIKE '%@msgr' THEN substr(c.source_id,1,length(c.source_id)-5) ELSE c.source_id END
              LEFT JOIN conversation_members author_member ON a.platform='messenger' AND latest.self_sent=0
@@ -358,6 +382,7 @@ impl Database {
                  AND author_member.kind=c.kind AND author_member.source_id=CASE WHEN c.source_id LIKE '%@%' AND latest.sender_source LIKE '%@msgr' THEN substr(latest.sender_source,1,length(latest.sender_source)-5) ELSE latest.sender_source END
              LEFT JOIN zalo_unread_marks zalo_mark ON zalo_mark.account_id=c.account_id AND zalo_mark.thread_id=c.source_id AND zalo_mark.kind=c.kind
              LEFT JOIN conversation_read_marks read_mark ON read_mark.conversation_id=c.id
+             LEFT JOIN conversation_mutes mute ON mute.conversation_id=c.id
              WHERE (?1 IS NULL OR c.updated_at < ?1 OR (c.updated_at=?1 AND c.id>?2))
                AND (?3 IS NULL OR (c.fixture=0 AND c.id IN (SELECT value FROM json_each(?3))))
              ORDER BY c.updated_at DESC,c.id LIMIT ?4")?;
@@ -388,6 +413,7 @@ impl Database {
                         updated_at: r.get(4)?,
                         unread: r.get(5)?,
                         marked_unread: r.get(11)?,
+                        notification_mute: crate::conversation_mutes::MuteView::from_row(r, 12)?,
                         kind: r.get(6)?,
                         fixture: r.get(7)?,
                     })
@@ -1018,6 +1044,10 @@ impl Database {
         self.notification_since.insert(account.to_string(), since);
     }
     pub(crate) fn notification_pending(&self, conversation: &str) -> Result<bool, CoreError> {
+        use crate::conversation_mutes::{is_muted, now_ms};
+        if is_muted(&self.connection, conversation, now_ms())? {
+            return Ok(false);
+        }
         let account: String = self.connection.query_row(
             "SELECT account_id FROM conversations WHERE id=?1",
             [conversation],
@@ -1175,6 +1205,11 @@ impl Database {
                             .get(account)
                             .copied()
                             .unwrap_or(i64::MIN)
+                    && !crate::conversation_mutes::is_muted(
+                        &tx,
+                        &cid,
+                        crate::conversation_mutes::now_ms(),
+                    )?
                 {
                     notify.insert(cid.clone());
                 }
@@ -1203,6 +1238,68 @@ impl Database {
 #[cfg(test)]
 mod live_tests {
     use super::*;
+    #[test]
+    fn a_muted_conversation_keeps_unread_messages_without_toasts_and_resumes_after_expiry() {
+        use crate::conversation_mutes::{MuteChoice, now_ms};
+
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("mute.db");
+        let mut db = Database::open(&path).unwrap();
+        let account = db.provider_account("zalo", "42", "A").unwrap();
+        db.ingest_live(
+            &account,
+            &uuid::Uuid::new_v4().to_string(),
+            &[message("history", 100, true, "user")],
+        )
+        .unwrap();
+        let id = db
+            .conversation_page(None)
+            .unwrap()
+            .conversations
+            .remove(0)
+            .id;
+        assert!(
+            db.set_conversation_mute(&id, MuteChoice::Minutes15, None)
+                .is_err()
+        );
+        let mute = db
+            .set_conversation_mute(&id, MuteChoice::Hour1, None)
+            .unwrap();
+        assert!(mute.expires_at > now_ms());
+        drop(db);
+
+        let mut db = Database::open(&path).unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        db.notification_sink = Some(tx);
+        db.ingest_live(
+            &account,
+            &uuid::Uuid::new_v4().to_string(),
+            &[message("muted", 200, false, "user")],
+        )
+        .unwrap();
+        assert!(rx.try_recv().is_err());
+        assert!(!db.notification_pending(&id).unwrap());
+        assert_eq!(
+            db.conversation_page(None).unwrap().conversations[0].unread,
+            1
+        );
+
+        db.connection
+            .execute(
+                "UPDATE conversation_mutes SET expires_at=?2 WHERE conversation_id=?1",
+                params![id, now_ms() - 1],
+            )
+            .unwrap();
+        assert!(db.claim_conversation_mute(&account).unwrap().is_none());
+        db.ingest_live(
+            &account,
+            &uuid::Uuid::new_v4().to_string(),
+            &[message("unmuted", 300, false, "user")],
+        )
+        .unwrap();
+        assert_eq!(rx.try_recv().unwrap(), id);
+    }
+
     #[test]
     fn session_replay_never_toasts_old_or_already_read_messages_even_if_mislabelled_live() {
         let temp = tempfile::tempdir().unwrap();

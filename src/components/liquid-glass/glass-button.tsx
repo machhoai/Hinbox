@@ -21,7 +21,7 @@ import { Children, cloneElement, type ComponentProps, type ReactElement, type Re
 
 import { GlassLayer, type GlassMaterial } from './glass-layer'
 
-export type GlassButtonSize = 'sm' | 'md' | 'lg' | 'xl'
+export type GlassButtonSize = 'sm' | 'md' | 'lg' | 'xl' | 'icon'
 
 export type GlassButtonProps = {
   children?: ReactNode
@@ -47,6 +47,7 @@ const sizes: Record<GlassButtonSize, string> = {
   md: 'h-10 gap-2 px-5 text-sm [&_svg]:size-4',
   lg: 'h-12 gap-2 px-6 text-[15px] [&_svg]:size-[18px]',
   xl: 'h-16 gap-2.5 px-8 text-lg [&_svg]:size-5',
+  icon: 'size-6 p-0 [&_svg]:size-3.5',
 }
 
 // The look before the glass draws (first paint, and the permanent look without WebGL2).

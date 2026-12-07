@@ -22,6 +22,10 @@ import { friendEventInvalidation } from "./contact-contract.mjs";
 import { executeFriendAction } from "./friend-actions.mjs";
 import { readZaloAliases } from "./aliases.mjs";
 import {
+  readConversationMutes,
+  setConversationMute,
+} from "./conversation-mutes.mjs";
+import {
   createUnreadMarkReader,
   clearObservedUnreadMark,
 } from "./unread-marks.mjs";
@@ -36,6 +40,33 @@ let mobileSync;
 let readUnreadMarks;
 let unreadWork = Promise.resolve();
 let unreadRefreshPending = false;
+let muteWork = Promise.resolve();
+let muteRefreshPending = false;
+function queueMuteWork(task) {
+  const result = muteWork.then(task);
+  muteWork = result.catch(() => {});
+  return result;
+}
+function canSyncMutes() {
+  return api && !stopped && lastPhase === "connected" && !network.offline;
+}
+function refreshConversationMutes() {
+  if (!canSyncMutes() || muteRefreshPending) return;
+  muteRefreshPending = true;
+  void queueMuteWork(async () => {
+    if (!canSyncMutes()) return;
+    const updates = await requestSignalScope.run(
+      AbortSignal.timeout(8000),
+      () => readConversationMutes(api),
+    );
+    if (canSyncMutes())
+      await acknowledged("conversation_mutes", { complete: true, updates });
+  })
+    .catch(() => {})
+    .finally(() => {
+      muteRefreshPending = false;
+    });
+}
 function queueUnreadWork(task) {
   const result = unreadWork.then(task);
   unreadWork = result.catch(() => {});
@@ -415,6 +446,8 @@ async function start(params) {
   readUnreadMarks = createUnreadMarkReader(api);
   api.listener.on("connected", () => queueMicrotask(refreshUnreadMarks));
   setInterval(refreshUnreadMarks, 15000).unref();
+  api.listener.on("connected", () => queueMicrotask(refreshConversationMutes));
+  setInterval(refreshConversationMutes, 15000).unref();
   startListener(api.listener, status, () => {
     if (network.offline) terminalDuringTest = true;
     else fail();
@@ -455,6 +488,26 @@ input.on("line", (line) => {
             phoneLookupPending = false;
           });
       }
+    } else if (frame.kind === "set_conversation_mute") {
+      if (!/^[\da-f-]{36}$/.test(frame.id)) throw Error("MUTE_INVALID");
+      void queueMuteWork(async () => {
+        const result = canSyncMutes()
+          ? await requestSignalScope
+              .run(AbortSignal.timeout(12000), () =>
+                setConversationMute(api, frame),
+              )
+              .catch(() => null)
+          : null;
+        await acknowledged("conversation_mute_result", {
+          requestId: frame.id,
+          confirmedExpiry: result?.confirmedExpiry ?? null,
+        });
+        if (result && canSyncMutes())
+          await acknowledged("conversation_mutes", {
+            complete: true,
+            updates: result.updates,
+          });
+      }).catch(fail);
     } else if (frame.kind === "friend_action") {
       if (!/^[\da-f-]{36}$/.test(frame.actionId))
         throw Error("FRIEND_ACTION_INVALID");

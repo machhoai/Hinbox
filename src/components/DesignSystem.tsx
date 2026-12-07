@@ -4,6 +4,7 @@ import { zaloDisplayMarks, zaloParts } from "../zalo-format";
 import { mediaURL } from "../rich-api";
 import { MessageStatus } from "./MessageStatus";
 import { Emoji, EmojiText } from "./Emoji";
+import { ConversationMuteStatus } from "./ConversationMuteStatus";
 import { conversationPreview } from "../conversation-preview";
 import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from "react";
 import { Fragment, memo } from "react";
@@ -34,17 +35,20 @@ export function ThemeSwitcher({
                     { value: "system", label: "Theo hệ thống", Icon: Monitor },
                 ] as const
             ).map(({ value: choice, label, Icon }) => (
-                <button
+                <GlassButton
                     key={choice}
-                    type="button"
+                    material="tinted"
+                    size="icon"
+                    pull={false}
+                    shadow={false}
                     title={label}
                     aria-label={label}
                     aria-pressed={value === choice}
                     onClick={() => onChange(choice)}
-                    className={`grid size-5.5 place-items-center rounded-full transition-colors ${value === choice ? "bg-[#dfdaf8] text-[#30294f]" : "text-[#b2afbb] hover:bg-white/10 hover:text-white"}`}
+                    className={`size-5.5! rounded-full transition-colors ${value === choice ? "bg-[#dfdaf8] text-[#30294f]" : "text-[#b2afbb] hover:bg-white/10 hover:text-white"}`}
                 >
                     <Icon size={14} />
-                </button>
+                </GlassButton>
             ))}
         </div>
     );
@@ -151,6 +155,13 @@ export const ConversationRowContent = memo(function ConversationRowContent({
     conversation: Conversation;
     selected: boolean;
 }) {
+    const hasUnread = c.unread > 0 || c.markedUnread;
+    const previewColor = selected
+        ? "text-[var(--brand)]"
+        : hasUnread
+            ? "text-[var(--ink)]"
+            : "text-[var(--ink-muted)]";
+
     return (
         <>
             <Avatar
@@ -159,34 +170,40 @@ export const ConversationRowContent = memo(function ConversationRowContent({
                 platform={c.platform}
             />
             <div className="min-w-0 flex-1">
-                <div className="mb-1 flex items-center justify-between gap-2">
-                    <strong className="truncate text-[14px] font-semibold text-[var(--ink)]">
-                        <EmojiText text={c.title} />
-                    </strong>
+                <div className="mb-1 flex items-end justify-between gap-2">
+                    <div className="flex min-w-0 gap-1.5 w-full items-center">
+                        <div className="flex items-center gap-1.5 flex-1">
+                            <strong className={`min-w-0 max-w-40 truncate text-[14px] text-[var(--ink)] ${hasUnread ? "font-bold" : "font-semibold"}`}>
+                                <EmojiText text={c.title} />
+                            </strong>
+                            <ConversationMuteStatus expiresAt={c.notificationMute?.expiresAt} size={14} />
+                        </div>
+                        {c.unread > 0 ? (
+                            <span className="grid aspect-square flex items-center justify-center bg-red-500 rounded-full p-1 text-[11px] text-white leading-none">
+                                {c.unread}
+                            </span>
+                        ) : c.markedUnread ? (
+                            <span
+                                role="img"
+                                aria-label="Đánh dấu chưa đọc"
+                                className="size-2 shrink-0 rounded-full bg-red-500"
+                            />
+                        ) : null}
+
+                    </div>
+                </div>
+                <div className="flex items-center gap-2">
+                    <p
+                        className={`min-w-0 flex-1 truncate text-[12px] ${hasUnread ? "font-semibold" : "font-normal"} ${previewColor}`}
+                    >
+                        <EmojiText text={conversationPreview(c)} />
+                    </p>
                     <time className="shrink-0 text-[11px] text-[var(--ink-subtle)]">
                         {new Date(c.updatedAt).toLocaleTimeString("vi-VN", {
                             hour: "2-digit",
                             minute: "2-digit",
                         })}
                     </time>
-                </div>
-                <div className="flex items-center gap-2">
-                    <p
-                        className={`min-w-0 flex-1 truncate text-[12px] ${selected ? "text-[var(--brand)]" : "text-[var(--ink-muted)]"}`}
-                    >
-                        <EmojiText text={conversationPreview(c)} />
-                    </p>
-                    {c.unread > 0 ? (
-                        <span className="grid min-w-5 place-items-center rounded-full bg-[var(--signal)] px-1.5 py-0.5 text-[10px] text-white">
-                            {c.unread}
-                        </span>
-                    ) : c.markedUnread ? (
-                        <span
-                            role="img"
-                            aria-label="Đánh dấu chưa đọc"
-                            className="size-2 shrink-0 rounded-full bg-[var(--signal)]"
-                        />
-                    ) : null}
                 </div>
                 <span className="mt-0.5 block text-[10px] text-[var(--ink-subtle)]">
                     {c.platform === "messenger" ? "Messenger" : "Zalo"}
@@ -198,16 +215,16 @@ export const ConversationRowContent = memo(function ConversationRowContent({
 
 export function ConversationPin({ title, pinned, onPin }: { title: string; pinned: boolean; onPin: () => void }) {
     return (
-        <GlassButton material="tinted" shadow={false} pull={false}
+        <GlassButton size="icon" material="clear" tint={0.1} shadow={false} pull={false}
             type="button"
             aria-label={`${pinned ? "Bỏ ghim" : "Ghim"} hội thoại ${title}`}
             aria-pressed={pinned}
             onClick={onPin}
             onDragStart={event => event.preventDefault()}
             title={pinned ? "Bỏ ghim" : "Ghim hội thoại"}
-            className={`grid h-8! w-7 place-items-center px-0! rounded-lg text-[var(--brand)] hover:bg-[var(--brand-soft)] ${pinned ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"}`}
+            className={`rounded-lg text-[var(--brand)] hover:bg-[var(--brand-soft)] ${pinned ? "" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100 pointer-coarse:opacity-100"}`}
         >
-            <Star size={16} className={pinned ? "fill-[var(--brand)]" : ""} />
+            <Star className={`${pinned ? "fill-[var(--brand)]" : undefined} w-[13px]!`} />
         </GlassButton>
     );
 }
