@@ -20,6 +20,21 @@ export const AvatarSchema = z
       ])
       .nullable()
       .optional(),
+    group: z
+      .object({
+        total: z.number().int().min(1).max(2000),
+        members: z
+          .array(
+            z.object({
+              name: z.string(),
+              fileId: z.string().uuid().nullable(),
+            }),
+          )
+          .min(1)
+          .max(4),
+        loading: z.boolean(),
+      })
+      .optional(),
   })
   .strict();
 export const ConversationMuteSchema = z
@@ -63,16 +78,30 @@ export const MentionSchema = z
   })
   .strict();
 export type Mention = z.infer<typeof MentionSchema>;
-const AttachmentSchema = z.object({
-  id: z.string().uuid(),
-  name: z.string(),
-  kind: z.string(),
-  mime: z.string().nullable(),
-  size: z.number().nullable(),
-  state: z.string(),
-  fileId: z.string().uuid().nullable(),
-  errorCode: z.string().nullable().optional(),
-}).strict();
+const AttachmentSchema = z
+  .object({
+    id: z.string().uuid(),
+    name: z.string(),
+    kind: z.string(),
+    mime: z.string().nullable(),
+    size: z.number().nullable(),
+    state: z.string(),
+    fileId: z.string().uuid().nullable(),
+    errorCode: z.string().nullable().optional(),
+  })
+  .strict();
+
+export const MessengerReadMarkerSchema = z
+  .object({
+    readerKey: z.string(),
+    messageId: z.string(),
+    name: z.string(),
+    readAt: z.number().int().positive().nullable(),
+    sentAt: z.number().int().positive().nullable().optional(),
+    authorMessageId: z.string().nullable().optional(),
+  })
+  .strict();
+export type MessengerReadMarker = z.infer<typeof MessengerReadMarkerSchema>;
 
 export const MessageSchema = z
   .object({
@@ -83,19 +112,33 @@ export const MessageSchema = z
     sourceTime: z.number().int(),
     selfSent: z.boolean(),
     deliveryState: z.enum(["sent", "delivered", "read"]).nullable().optional(),
+    readBy: z
+      .object({
+        names: z.array(z.string()),
+        unknownCount: z.number().int().nonnegative(),
+      })
+      .strict()
+      .optional(),
     contentType: z.string(),
     rich: z
       .object({
         contextAvailable: z.boolean(),
-        attachments: z.array(AttachmentSchema),
+        attachments: z.array(AttachmentSchema.extend({ preview: AttachmentSchema.optional() })),
         zaloStyles: ZaloStyles.optional(),
-        linkPreviews: z.array(z.object({
-          url: z.string().url(),
-          title: z.string(),
-          description: z.string(),
-          thumbnailId: z.string().uuid().nullable(),
-          thumbnail: AttachmentSchema.optional(),
-        }).strict()).max(4).optional(),
+        linkPreviews: z
+          .array(
+            z
+              .object({
+                url: z.string().url(),
+                title: z.string(),
+                description: z.string(),
+                thumbnailId: z.string().uuid().nullable(),
+                thumbnail: AttachmentSchema.optional(),
+              })
+              .strict(),
+          )
+          .max(4)
+          .optional(),
         reactions: z.array(
           z
             .object({

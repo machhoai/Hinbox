@@ -18,6 +18,7 @@ type productReceipt struct {
 	Kind     string `json:"kind"`
 	Source   string `json:"sourceId"`
 	Through  int64  `json:"throughTime"`
+	ReadAt   int64  `json:"readAt,omitempty"`
 	Actor    string `json:"actorId"`
 	State    string `json:"state"`
 	SelfRead bool   `json:"selfRead"`
@@ -25,29 +26,46 @@ type productReceipt struct {
 
 func (h *productHost) openReceipts(data *table.LSTable) {
 	receipts := []productReceipt{}
-	scope := func(id int64) (string, string) {
+	scope := func(id, actor int64) (string, string) {
 		h.catalog.mutex.Lock()
 		t, ok := h.catalog.threads[id]
 		h.catalog.mutex.Unlock()
-		kind := "group"
-		if ok && t.Type.IsOneToOne() {
+		kind, thread := "group", fmt.Sprint(id)
+		if t.Type.IsOneToOne() || (!ok && actor == id) {
 			kind = "user"
 		}
-		return fmt.Sprint(id), kind
+		if t.Type.IsWhatsApp() && t.JID > 0 {
+			server := waTypes.GroupServer
+			if kind == "user" {
+				server = waTypes.MessengerServer
+			}
+			thread = waTypes.NewJID(fmt.Sprint(t.JID), server).String()
+		}
+		return thread, kind
+	}
+	appendRead := func(threadID, actor, watermark, readAt int64) {
+		if threadID <= 0 || actor <= 0 || watermark <= 0 {
+			return
+		}
+		thread, kind := scope(threadID, actor)
+		receipts = append(receipts, productReceipt{Thread: thread, Kind: kind, Through: watermark, ReadAt: max(0, readAt), Actor: fmt.Sprint(actor), State: "read", SelfRead: actor == h.catalog.selfID})
+	}
+	appendDelivery := func(threadID, actor, watermark int64) {
+		if threadID <= 0 || actor <= 0 || watermark <= 0 || actor == h.catalog.selfID {
+			return
+		}
+		thread, kind := scope(threadID, actor)
+		receipts = append(receipts, productReceipt{Thread: thread, Kind: kind, Through: watermark, Actor: fmt.Sprint(actor), State: "delivered"})
 	}
 	for _, r := range data.LSUpdateReadReceipt {
-		if r.ReadWatermarkTimestampMs <= 0 {
-			continue
-		}
-		thread, kind := scope(r.ThreadKey)
-		receipts = append(receipts, productReceipt{Thread: thread, Kind: kind, Through: r.ReadWatermarkTimestampMs, Actor: fmt.Sprint(r.ContactId), State: "read", SelfRead: r.ContactId == h.catalog.selfID})
+		appendRead(r.ThreadKey, r.ContactId, r.ReadWatermarkTimestampMs, r.ReadActionTimestampMs)
 	}
 	for _, r := range data.LSUpdateDeliveryReceipt {
-		if r.DeliveredWatermarkTimestampMs <= 0 || r.ContactId == h.catalog.selfID {
-			continue
-		}
-		thread, kind := scope(r.ThreadKey)
-		receipts = append(receipts, productReceipt{Thread: thread, Kind: kind, Through: r.DeliveredWatermarkTimestampMs, Actor: fmt.Sprint(r.ContactId), State: "delivered"})
+		appendDelivery(r.ThreadKey, r.ContactId, r.DeliveredWatermarkTimestampMs)
+	}
+	for _, r := range data.LSAddParticipantIdToGroupThread {
+		appendRead(r.ThreadKey, r.ContactId, r.ReadWatermarkTimestampMs, r.ReadActionTimestampMs)
+		appendDelivery(r.ThreadKey, r.ContactId, r.DeliveredWatermarkTimestampMs)
 	}
 	// A thread snapshot also carries this account's read watermark. This
 	// reconciles reads performed while the desktop listener was offline.
@@ -77,13 +95,13 @@ func (h *productHost) openReceipts(data *table.LSTable) {
 	}
 	for _, r := range data.LSMarkThreadRead {
 		if r.LastReadWatermarkTimestampMs > 0 {
-			thread, kind := scope(r.ThreadKey)
+			thread, kind := scope(r.ThreadKey, 0)
 			receipts = append(receipts, productReceipt{Thread: thread, Kind: kind, Through: r.LastReadWatermarkTimestampMs, State: "read", SelfRead: true})
 		}
 	}
 	for _, r := range data.LSMarkThreadReadV2 {
 		if r.LastReadWatermarkTimestampMs > 0 {
-			thread, kind := scope(r.ThreadKey)
+			thread, kind := scope(r.ThreadKey, 0)
 			receipts = append(receipts, productReceipt{Thread: thread, Kind: kind, Through: r.LastReadWatermarkTimestampMs, State: "read", SelfRead: true})
 		}
 	}
@@ -96,19 +114,32 @@ func (h *productHost) openReceipts(data *table.LSTable) {
 	}
 }
 func (h *productHost) encryptedReceipt(evt *events.Receipt) {
+	self := evt.Type == waTypes.ReceiptTypeReadSelf || evt.IsFromMe ||
+		(h.catalog.selfID > 0 && evt.Sender.User == strconv.FormatInt(h.catalog.selfID, 10))
 	state := ""
 	switch evt.Type {
 	case waTypes.ReceiptTypeRead, waTypes.ReceiptTypeReadSelf:
 		state = "read"
 	case waTypes.ReceiptTypeDelivered:
+		if self {
+			return
+		}
 		state = "delivered"
 	default:
 		return
 	}
+	chat := evt.Chat.ToNonAD()
+	if chat.IsEmpty() || (!self && evt.Sender.IsEmpty()) {
+		return
+	}
 	rows := []productReceipt{}
+	var readAt int64
+	if state == "read" {
+		readAt = max(0, evt.Timestamp.UnixMilli())
+	}
 	for _, id := range evt.MessageIDs {
 		if id != "" {
-			rows = append(rows, productReceipt{Thread: evt.Chat.String(), Kind: targetKind(evt.Chat), Source: string(id), Actor: evt.Sender.ToNonAD().String(), State: state, SelfRead: evt.Type == waTypes.ReceiptTypeReadSelf})
+			rows = append(rows, productReceipt{Thread: chat.String(), Kind: targetKind(chat), Source: string(id), ReadAt: readAt, Actor: evt.Sender.ToNonAD().String(), State: state, SelfRead: self})
 		}
 	}
 	for i := 0; i < len(rows); i += 100 {

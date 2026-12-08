@@ -16,6 +16,7 @@ import {
     GlassButton,
     type GlassButtonProps,
 } from "./liquid-glass/glass-button";
+import { GlassBadge } from "./liquid-glass/glass-badge";
 import { GroupDialog, GroupIcon } from "./GroupDialog";
 
 gsap.registerPlugin(useGSAP);
@@ -153,6 +154,7 @@ function DoNotDisturbButton({ onError }: { onError: (message: string) => void })
 export function InboxNavigation({
     page,
     groups,
+    unreadCounts,
     onNavigate,
     onAddConversation,
     onPin,
@@ -164,6 +166,7 @@ export function InboxNavigation({
 }: {
     page: string;
     groups: ConversationGroup[];
+    unreadCounts: ReadonlyMap<string, number>;
     onNavigate: (id: string) => void;
     onAddConversation: (id: string, groupId: string) => void;
     onPin: (id: string) => void;
@@ -175,7 +178,9 @@ export function InboxNavigation({
 }) {
     const [editing, setEditing] = useState<string | null>(null);
     const [dropTarget, setDropTarget] = useState<string | null>(null);
+    const [dropSuccess, setDropSuccess] = useState<{ id: string; name: string; hadUnread: boolean } | null>(null);
     const stack = useRef<HTMLDivElement>(null);
+    const animatedBadge = useRef<HTMLSpanElement>(null);
     const newButton = useRef<HTMLButtonElement>(null);
     const returnFocus = useRef<HTMLElement | null>(null);
     const previousPositions = useRef(new Map<string, number>());
@@ -215,6 +220,34 @@ export function InboxNavigation({
         { scope: stack, dependencies: [order], revertOnUpdate: true },
     );
 
+    useGSAP(
+        () => {
+            const badge = animatedBadge.current;
+            if (!badge || !dropSuccess) return;
+
+            const dismiss = () => setDropSuccess(current => current === dropSuccess ? null : current);
+            const select = gsap.utils.selector(badge);
+            const success = select("[data-success-fill]");
+            if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+                gsap.set(success, { opacity: 1 });
+                gsap.delayedCall(1.6, dismiss);
+                return;
+            }
+
+            const check = select("[data-success-check]");
+            const transition = gsap.timeline({ defaults: { ease: "power2.out" }, onComplete: dismiss });
+            if (dropSuccess.hadUnread) {
+                transition.to(success, { opacity: 1, duration: 0.24 }, 0);
+            } else {
+                transition.from(badge, { opacity: 0, scale: 0.82, duration: 0.24, ease: "back.out(1.4)" }, 0);
+            }
+            transition
+                .from(check, { attr: { "stroke-dashoffset": 1 }, duration: 0.28 }, 0.12)
+                .to(success, { opacity: 0, duration: 0.26, ease: "sine.inOut" }, 1.38);
+        },
+        { scope: stack, dependencies: [dropSuccess], revertOnUpdate: true },
+    );
+
     function edit(id: string, trigger: HTMLElement) {
         returnFocus.current = trigger;
         setEditing(id);
@@ -252,10 +285,54 @@ export function InboxNavigation({
                 setDropTarget(null);
                 if (conversation) {
                     if (id === favorites) onPin(conversation);
-                    else onAddConversation(conversation, id);
+                    else {
+                        const destination = groups.find(item => item.id === id);
+                        if (!destination || destination.conversations.includes(conversation)) return;
+                        onAddConversation(conversation, id);
+                        setDropSuccess({ id, name: destination.name, hadUnread: (unreadCounts.get(id) ?? 0) > 0 });
+                    }
                 } else onMove(group, id);
             },
         };
+    }
+
+    function groupBadge(id: string) {
+        const unread = unreadCounts.get(id) ?? 0;
+        const success = dropSuccess?.id === id ? dropSuccess : null;
+        if (unread === 0 && !success) return null;
+
+        return (
+            <span
+                ref={success ? animatedBadge : undefined}
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1 right-1 z-10 inline-flex"
+            >
+                <GlassBadge
+                    mode="static"
+                    showGlass={unread > 0}
+                    tint={0.96}
+                    className={`relative h-[18px] min-w-[18px] text-[10px]! text-white tabular-nums ${unread > 0 ? "bg-red-700 shadow-[inset_0_1px_0_#ffffff55]" : ""}`}
+                >
+                    <span className="px-1.5">{unread > 0 ? unread : null}</span>
+                    {success && (
+                        <span
+                            data-success-fill=""
+                            className={`absolute inset-0 grid place-items-center rounded-full bg-green-700 bg-linear-to-b from-white/20 to-transparent text-white shadow-[inset_0_1px_0_#ffffff55] ${success.hadUnread ? "opacity-0" : ""}`}
+                        >
+                            <svg viewBox="0 0 16 16" className="size-3" fill="none" aria-hidden="true">
+                                <path
+                                    data-success-check=""
+                                    d="m3 8 3.2 3.2L13 4.4"
+                                    pathLength="1"
+                                    stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"
+                                    strokeDasharray="1" strokeDashoffset="0"
+                                />
+                            </svg>
+                        </span>
+                    )}
+                </GlassBadge>
+            </span>
+        );
     }
 
     return (
@@ -263,6 +340,9 @@ export function InboxNavigation({
             aria-label="Điều hướng chính"
             className="flex w-[84px] shrink-0 flex-col items-center gap-1 bg-[var(--glass-rail)] px-2 pr-0"
         >
+            <span role="status" className="sr-only">
+                {dropSuccess && `Đã thêm hội thoại vào nhóm ${dropSuccess.name}`}
+            </span>
             <NavButton
                 label="Tin nhắn"
                 icon={<ChatBubbles aria-hidden="true" />}
@@ -284,13 +364,14 @@ export function InboxNavigation({
                     <div
                         key={group.id}
                         data-group-position={group.id}
-                        className="shrink-0"
+                        className="relative shrink-0"
                     >
                         <NavButton
                             label={group.name}
                             icon={<GroupIcon name={group.icon} />}
                             title={`${group.name} · Nhấp đúp hoặc F2 để chỉnh sửa`}
                             aria-pressed={page === group.id}
+                            aria-description={unreadCounts.get(group.id) ? `${unreadCounts.get(group.id)} tin nhắn chưa đọc` : undefined}
                             aria-keyshortcuts="F2"
                             draggable
                             onClick={() => onNavigate(group.id)}
@@ -311,6 +392,7 @@ export function InboxNavigation({
                             onDragEnd={() => setDropTarget(null)}
                             {...targetProps(group.id, true)}
                         />
+                        {groupBadge(group.id)}
                     </div>
                 ))}
                 <NavButton

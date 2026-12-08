@@ -18,10 +18,7 @@ export async function saveMessageAttachment(
         break;
       }
       if (["failed", "recalled"].includes(current.state))
-        throw {
-          code:
-            current.errorCode === "disk_full" ? "disk_full" : "storage_failed",
-        };
+        throw { code: current.errorCode ?? "download_failed" };
       await new Promise((resolve) => setTimeout(resolve, 400));
     }
     if (!active()) return;
@@ -92,6 +89,16 @@ export type Action =
 export const mediaURL = (id: string) => convertFileSrc(id, "uim");
 export const mediaThumbnailURL = (id: string, attachmentId: string) =>
   `${mediaURL(id)}/thumbnail/${encodeURIComponent(attachmentId)}`;
+export function attachmentPreviewURL(
+  file: NonNullable<Message["rich"]>["attachments"][number],
+) {
+  if (file.kind === "sticker" && file.state === "ready" && file.fileId)
+    return mediaURL(file.fileId);
+  if (file.preview?.state === "ready" && file.preview.fileId)
+    return mediaURL(file.preview.fileId);
+  if (file.kind === "image" && file.state === "ready" && file.fileId)
+    return mediaThumbnailURL(file.fileId, file.id);
+}
 export const richApi = {
   openMessageLink: async (messageId: string, index: number) => {
     await invoke("g3_open_message_link", { version: 1, messageId, index });

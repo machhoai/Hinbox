@@ -1013,6 +1013,8 @@ export function GlassLayer({
       dirty()
     }
     const target: HTMLElement = (trigger ? host.closest<HTMLElement>(trigger) : null) ?? host
+    // A layer mounted by a hover can already be under the mouse on its first frame.
+    hovered = swell && !isDisabled() && target.matches(':hover') && window.matchMedia('(hover: hover)').matches
     if (target !== host) view.pressArea = target
     target.addEventListener('pointerdown', onDown)
     target.addEventListener('pointerup', onUp)

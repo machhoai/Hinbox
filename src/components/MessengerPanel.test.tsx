@@ -125,7 +125,9 @@ it("validates the PIN and clears it after an explicit restore request", async ()
   fireEvent.change(within(dialog).getByLabelText("Mã PIN Messenger"), {
     target: { value: "123456" },
   });
-  fireEvent.click(within(dialog).getByRole("button", { name: "Đóng" }));
+  const closeButton = within(dialog).getByRole("button", { name: "Đóng" });
+  expect(closeButton).toHaveAttribute("data-glass-host");
+  fireEvent.click(closeButton);
   await waitFor(() => expect(dialog).not.toBeInTheDocument());
   expect(calls.restoreMessengerHistory).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Khôi phục tin nhắn" }));

@@ -15,6 +15,7 @@ test("uses a complete declared roster even when only some names are included", (
   assert.deepEqual(zaloGroupMembers("123", source), {
     threadId: "123",
     complete: true,
+    totalMember: 2,
     members: [
       { sourceId: "11", name: "Tên gốc" },
       { sourceId: "22", name: "" },
@@ -29,6 +30,7 @@ test("uses a complete declared roster even when only some names are included", (
     assert.deepEqual(zaloGroupMembers("123", { ...source, ...invalid }), {
       threadId: "123",
       complete: false,
+      totalMember: invalid.totalMember ?? 2,
       members: [{ sourceId: "11", name: "Tên gốc" }],
     });
   }
@@ -69,6 +71,9 @@ test("loads versioned roster IDs and enriches only exact member profiles", async
     ["11_0", "22_1", "33_wrong"],
     ["11_0", "11_1", "33_0"],
   ]) {
-    assert.equal(zaloGroupMembers("123", { ...group, memVerList }).complete, false);
+    assert.equal(
+      zaloGroupMembers("123", { ...group, memVerList }).complete,
+      false,
+    );
   }
 });

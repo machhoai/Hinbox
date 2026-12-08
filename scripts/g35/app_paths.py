@@ -1,6 +1,10 @@
-"""Resolve the host-owned database path before opening a read-only reference."""
+"""Resolve the desktop database and mobile sync working paths."""
 import os
 from pathlib import Path
+
+
+def mobile_run_directory(run):
+    return Path(os.environ.get("UNIFIEDINBOX_MOBILE_RUNS") or ".g35/runs") / run
 
 
 def app_database(environ=None):

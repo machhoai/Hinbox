@@ -22,10 +22,34 @@ pub struct ReceiptUpdate {
     #[serde(default)]
     pub through_time: i64,
     #[serde(default)]
+    pub read_at: Option<i64>,
+    #[serde(default)]
     pub actor_id: String,
     pub state: String,
     #[serde(default)]
     pub self_read: bool,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageReaders {
+    pub names: Vec<String>,
+    pub unknown_count: usize,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessengerReadMarker {
+    pub(crate) reader_key: String,
+    message_id: String,
+    name: String,
+    read_at: Option<i64>,
+    sent_at: Option<i64>,
+    author_message_id: Option<String>,
+    #[serde(skip)]
+    pub(crate) account: String,
+    #[serde(skip)]
+    pub(crate) avatar_source: String,
 }
 
 #[derive(Deserialize, serde::Serialize)]
@@ -37,6 +61,91 @@ pub struct ZaloUnreadMark {
 }
 
 impl Database {
+    pub(crate) fn messenger_read_markers(
+        &self,
+        conversation: &str,
+    ) -> Result<Vec<MessengerReadMarker>, CoreError> {
+        use sha2::{Digest, Sha256};
+        if conversation.len() > 128 {
+            return Err(CoreError::Invalid);
+        }
+        let mut query = self.connection.prepare_cached(
+            "WITH scope AS (
+                SELECT c.id,c.account_id,c.source_id AS thread,a.source_id AS own_id
+                FROM conversations c JOIN accounts a ON a.id=c.account_id
+                WHERE c.id=?1 AND c.kind='group' AND c.fixture=0 AND a.platform='messenger'
+             ), authors AS (
+                SELECT m.id,m.source_time,m.sender_name,
+                       CASE WHEN m.sender_source LIKE '%@msgr' AND instr(m.sender_source,':')>0
+                            THEN substr(m.sender_source,1,instr(m.sender_source,':')-1)
+                            WHEN m.sender_source LIKE '%@msgr' THEN substr(m.sender_source,1,length(m.sender_source)-5)
+                            ELSE m.sender_source END AS actor,
+                       s.own_id
+                FROM scope s JOIN messages m ON m.conversation_id=s.id
+                WHERE m.self_sent=0 AND m.fixture=0 AND m.content_type NOT IN ('system','call')
+             ), last_sent AS (
+                SELECT actor,id,source_time,sender_name,
+                       row_number() OVER (PARTITION BY actor ORDER BY source_time DESC,id DESC) AS rank
+                FROM authors
+                WHERE actor NOT IN ('','0',own_id) AND actor NOT GLOB '*[^0-9]*'
+             ), candidates AS (
+                SELECT CASE WHEN r.actor_id LIKE '%@msgr' THEN substr(r.actor_id,1,length(r.actor_id)-5)
+                            ELSE r.actor_id END AS actor,r.read_at,NULL AS sent_at,
+                       CASE WHEN r.source_id='' THEN
+                           (SELECT m.id FROM messages m WHERE m.conversation_id=s.id
+                            AND m.source_time<=r.through_time ORDER BY m.source_time DESC,m.id DESC LIMIT 1)
+                       ELSE (SELECT m.id FROM messages m WHERE m.conversation_id=s.id AND m.source_id=r.source_id)
+                       END AS message_id
+                FROM scope s JOIN receipt_events r ON r.account_id=s.account_id AND r.thread_id=s.thread
+                    AND r.kind='group' AND r.state='read'
+                WHERE r.actor_id NOT IN ('__self__',s.own_id,s.own_id||'@msgr')
+                UNION ALL
+                SELECT actor,NULL,source_time,id FROM last_sent WHERE rank=1
+             ), positions AS (
+                SELECT c.actor,c.read_at,c.sent_at,m.id,
+                       row_number() OVER (PARTITION BY c.actor
+                           ORDER BY m.source_time DESC,m.id DESC,c.sent_at IS NULL DESC,c.read_at DESC) AS rank
+                FROM candidates c JOIN messages m ON m.id=c.message_id
+             )
+             SELECT p.actor,p.id,p.read_at,s.account_id,s.thread,
+                    coalesce(nullif(member.nickname,''),nullif(member.name,''),
+                             nullif(contact.profile_name,''),nullif(contact.display_name,''),
+                             nullif(nullif(author.sender_name,''),'Thành viên'),
+                             (SELECT old.sender_name FROM authors old WHERE old.actor=p.actor
+                              AND old.sender_name NOT IN ('','Thành viên')
+                              ORDER BY old.source_time DESC,old.id DESC LIMIT 1),
+                             'Thành viên') AS name,p.sent_at,author.id
+             FROM scope s CROSS JOIN positions p
+             LEFT JOIN last_sent author ON author.actor=p.actor AND author.rank=1
+             LEFT JOIN conversation_members member ON member.account_id=s.account_id AND member.thread_id=s.thread
+                 AND member.kind='group' AND member.source_id=p.actor
+             LEFT JOIN contacts contact ON contact.account_id=s.account_id AND contact.source_id=p.actor
+             WHERE p.rank=1 ORDER BY name COLLATE NOCASE,p.actor",
+        )?;
+        Ok(query
+            .query_map([conversation], |row| {
+                let actor: String = row.get(0)?;
+                let thread: String = row.get(4)?;
+                Ok(MessengerReadMarker {
+                    reader_key: format!("{:x}", Sha256::digest(format!("{conversation}\0{actor}"))),
+                    message_id: row.get(1)?,
+                    read_at: row.get(2)?,
+                    sent_at: row.get(6)?,
+                    author_message_id: row.get(7)?,
+                    account: row.get(3)?,
+                    avatar_source: if thread.contains('@')
+                        && actor.bytes().all(|b| b.is_ascii_digit())
+                    {
+                        format!("{actor}@msgr")
+                    } else {
+                        actor
+                    },
+                    name: row.get(5)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?)
+    }
+
     pub fn replace_zalo_unread_marks(
         &mut self,
         account: &str,
@@ -112,18 +221,82 @@ impl Database {
         )?;
         Ok(())
     }
-    pub fn delivery_state(&self, mid: &str) -> Result<Option<String>, CoreError> {
-        let row:Option<(bool,i64)>=self.connection.query_row("SELECT m.self_sent,coalesce((SELECT max(CASE r.state WHEN 'read' THEN 2 ELSE 1 END) FROM receipt_events r WHERE r.account_id=c.account_id AND r.thread_id=c.source_id AND r.kind=c.kind AND r.actor_id<>'__self__' AND (r.source_id=m.source_id OR (r.source_id='' AND r.through_time>=m.source_time))),0) FROM messages m JOIN conversations c ON c.id=m.conversation_id WHERE m.id=?1",[mid],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
-        Ok(row.and_then(|(own, rank)| {
-            own.then(|| {
-                match rank {
-                    2 => "read",
-                    1 => "delivered",
-                    _ => "sent",
+    pub(crate) fn peer_read_through(&self, cid: &str) -> Result<i64, CoreError> {
+        Ok(self.connection.query_row(
+            "SELECT coalesce(max(CASE WHEN r.source_id='' THEN r.through_time ELSE anchor.source_time-1 END),0)
+             FROM conversations c JOIN accounts a ON a.id=c.account_id
+             JOIN receipt_events r ON r.account_id=c.account_id AND r.thread_id=c.source_id AND r.kind=c.kind
+             LEFT JOIN messages anchor ON anchor.conversation_id=c.id AND anchor.source_id=r.source_id AND anchor.self_sent=1
+             WHERE c.id=?1 AND c.kind='user' AND r.state='read'
+               AND r.actor_id NOT IN ('__self__',a.source_id,a.source_id||'@msgr')",
+            [cid],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub(crate) fn message_delivery(
+        &self,
+        mid: &str,
+    ) -> Result<(String, Option<MessageReaders>), CoreError> {
+        let mut query = self.connection.prepare_cached(
+            "WITH scope AS (
+                 SELECT c.id,c.account_id,c.source_id AS thread_id,c.kind,
+                        a.platform,a.source_id AS own_id,m.source_id,m.source_time
+                 FROM messages m JOIN conversations c ON c.id=m.conversation_id
+                 JOIN accounts a ON a.id=c.account_id WHERE m.id=?1
+             ), matched AS (
+                 SELECT CASE WHEN r.actor_id LIKE '%@msgr' THEN substr(r.actor_id,1,length(r.actor_id)-5)
+                             ELSE r.actor_id END AS actor,
+                        max(CASE r.state WHEN 'read' THEN 2 ELSE 1 END) AS rank
+                 FROM scope s JOIN receipt_events r ON r.account_id=s.account_id AND r.thread_id=s.thread_id AND r.kind=s.kind
+                 WHERE r.actor_id NOT IN ('__self__',s.own_id,s.own_id||'@msgr')
+                   AND r.source_id IN ('',s.source_id)
+                   AND (r.source_id<>'' OR r.through_time>=s.source_time)
+                 GROUP BY actor
+             )
+             SELECT r.rank, s.kind='group' AND s.platform='messenger',
+                    CASE WHEN r.rank=2 AND s.kind='group' AND s.platform='messenger' THEN
+                        coalesce(nullif(member.nickname,''),nullif(member.name,''),
+                                 nullif(contact.profile_name,''),nullif(contact.display_name,''),
+                                 (SELECT m.sender_name FROM messages m
+                                  WHERE m.conversation_id=s.id AND m.self_sent=0
+                                    AND m.sender_source IN (r.actor,r.actor||'@msgr')
+                                    AND m.sender_name NOT IN ('','Thành viên')
+                                  ORDER BY m.source_time DESC,m.id DESC LIMIT 1))
+                    END AS name
+             FROM scope s CROSS JOIN matched r
+             LEFT JOIN conversation_members member ON s.kind='group' AND s.platform='messenger'
+               AND member.account_id=s.account_id AND member.thread_id=s.thread_id AND member.kind=s.kind AND member.source_id=r.actor
+             LEFT JOIN contacts contact ON s.kind='group' AND s.platform='messenger'
+               AND contact.account_id=s.account_id AND contact.source_id=r.actor
+             ORDER BY name COLLATE NOCASE,r.actor",
+        )?;
+        let mut rank = 0;
+        let mut readers = MessageReaders {
+            names: vec![],
+            unknown_count: 0,
+        };
+        let mut rows = query.query([mid])?;
+        while let Some(row) = rows.next()? {
+            let actor_rank: i64 = row.get(0)?;
+            rank = rank.max(actor_rank);
+            if actor_rank == 2 && row.get::<_, bool>(1)? {
+                if let Some(name) = row.get::<_, Option<String>>(2)? {
+                    readers.names.push(name);
+                } else {
+                    readers.unknown_count += 1;
                 }
-                .to_owned()
-            })
-        }))
+            }
+        }
+        let state = match rank {
+            2 => "read",
+            1 => "delivered",
+            _ => "sent",
+        };
+        Ok((
+            state.into(),
+            (!readers.names.is_empty() || readers.unknown_count > 0).then_some(readers),
+        ))
     }
     pub fn ingest_receipts(
         &mut self,
@@ -141,6 +314,8 @@ impl Database {
                 || r.actor_id.len() > 128
                 || r.through_time < 0
                 || r.through_time > 9_007_199_254_740_991
+                || r.read_at
+                    .is_some_and(|stamp| !(1..=253_402_300_799_999).contains(&stamp))
                 || !["delivered", "read"].contains(&r.state.as_str())
                 || r.source_id.is_empty() && r.through_time == 0
                 || !r.self_read && r.actor_id.is_empty()
@@ -164,7 +339,18 @@ impl Database {
                     tx.execute("UPDATE conversations SET unread=(SELECT count(*) FROM messages WHERE conversation_id=?1 AND self_sent=0 AND local_read=0) WHERE id=?1",[cid])?;
                 }
             } else {
-                tx.execute("INSERT INTO receipt_events(account_id,thread_id,kind,source_id,through_time,actor_id,state) VALUES(?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(account_id,thread_id,kind,source_id,actor_id,state) DO UPDATE SET through_time=max(through_time,excluded.through_time)",params![account,r.thread_id,r.kind,r.source_id,r.through_time,r.actor_id,r.state])?;
+                tx.execute(
+                    "INSERT INTO receipt_events(account_id,thread_id,kind,source_id,through_time,actor_id,state,read_at)
+                     VALUES(?1,?2,?3,?4,?5,?6,?7,?8)
+                     ON CONFLICT(account_id,thread_id,kind,source_id,actor_id,state) DO UPDATE SET
+                       through_time=excluded.through_time,
+                       read_at=CASE WHEN excluded.through_time>through_time THEN excluded.read_at
+                                    ELSE coalesce(max(read_at,excluded.read_at),read_at,excluded.read_at) END
+                     WHERE excluded.through_time>through_time
+                        OR (excluded.through_time=through_time AND excluded.read_at IS NOT NULL
+                            AND (read_at IS NULL OR excluded.read_at>read_at))",
+                    params![account,r.thread_id,r.kind,r.source_id,r.through_time,r.actor_id,r.state,r.read_at],
+                )?;
             }
         }
         tx.commit()?;
@@ -361,6 +547,7 @@ mod tests {
             kind: "user".into(),
             source_id: source.into(),
             through_time: 0,
+            read_at: None,
             actor_id: "peer".into(),
             state: "read".into(),
             self_read: own,
@@ -428,17 +615,159 @@ mod tests {
         assert_eq!(db.snapshot().unwrap().conversations[0].unread, 0);
         ingest(&mut db, &account, event("out", 300, true));
         let cid = db.snapshot().unwrap().conversations[0].id.clone();
-        let mid = db.messages(&cid).unwrap().last().unwrap().id.clone();
+        let state = |db: &Database| db.messages(&cid).unwrap().pop().unwrap().delivery_state;
         db.ingest_receipts(&account, &[receipt("out", true)])
             .unwrap();
-        assert_eq!(db.delivery_state(&mid).unwrap().as_deref(), Some("sent"));
+        assert_eq!(state(&db).as_deref(), Some("sent"));
         let other = db.provider_account("zalo", "other", "Synthetic").unwrap();
         db.ingest_receipts(&other, &[receipt("out", false)])
             .unwrap();
-        assert_eq!(db.delivery_state(&mid).unwrap().as_deref(), Some("sent"));
+        assert_eq!(state(&db).as_deref(), Some("sent"));
         db.ingest_receipts(&account, &[receipt("out", false)])
             .unwrap();
-        assert_eq!(db.delivery_state(&mid).unwrap().as_deref(), Some("read"));
+        assert_eq!(state(&db).as_deref(), Some("read"));
+    }
+    #[test]
+    fn direct_peer_read_marks_earlier_sends_but_an_incoming_message_alone_does_not() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&temp.path().join("inbox.db")).unwrap();
+        let account = db.provider_account("messenger", "42", "Synthetic").unwrap();
+        for row in [
+            event("first", 100, true),
+            event("anchor", 200, true),
+            event("incoming", 300, false),
+            event("newer", 400, true),
+        ] {
+            ingest(&mut db, &account, row);
+        }
+        let cid = db.snapshot().unwrap().conversations[0].id.clone();
+        let states = |db: &Database| {
+            db.messages(&cid)
+                .unwrap()
+                .into_iter()
+                .filter_map(|m| m.delivery_state)
+                .collect::<Vec<_>>()
+        };
+        let mut legacy_self = receipt("newer", false);
+        legacy_self.actor_id = "42@msgr".into();
+        db.ingest_receipts(&account, &[legacy_self, receipt("incoming", false)])
+            .unwrap();
+        assert_eq!(states(&db), ["sent", "sent", "sent"]);
+        db.ingest_receipts(&account, &[receipt("anchor", false)])
+            .unwrap();
+        assert_eq!(states(&db), ["read", "read", "sent"]);
+    }
+    #[test]
+    fn messenger_group_resolves_readers_by_identity_and_counts_unknown_actors() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&temp.path().join("inbox.db")).unwrap();
+        let account = db.provider_account("messenger", "42", "Synthetic").unwrap();
+        let mut sent = event("first", 100, true);
+        sent.kind = "group".into();
+        ingest(&mut db, &account, sent);
+        let cid = db.snapshot().unwrap().conversations[0].id.clone();
+        db.connection.execute(
+            "INSERT INTO conversation_members(account_id,thread_id,kind,source_id,name,nickname)
+             VALUES(?1,'thread','group','17','An','An trong nhóm')",
+            [&account],
+        ).unwrap();
+        let receipts = ["17", "17@msgr", "23", "42@msgr"].map(|actor| {
+            let mut row = receipt("", false);
+            row.kind = "group".into();
+            row.through_time = 100;
+            row.actor_id = actor.into();
+            row
+        });
+        db.ingest_receipts(&account, &receipts).unwrap();
+        let message = db.messages(&cid).unwrap().pop().unwrap();
+        assert_eq!(message.delivery_state.as_deref(), Some("read"));
+        let readers = message.read_by.unwrap();
+        assert_eq!(readers.names, ["An trong nhóm"]);
+        assert_eq!(readers.unknown_count, 1);
+    }
+    #[test]
+    fn messenger_read_marker_moves_to_the_latest_message_even_when_it_is_incoming() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&temp.path().join("inbox.db")).unwrap();
+        let account = db.provider_account("messenger", "42", "Synthetic").unwrap();
+        for mut row in [event("sent", 100, true), event("incoming", 200, false)] {
+            row.kind = "group".into();
+            ingest(&mut db, &account, row);
+        }
+        let cid = db.snapshot().unwrap().conversations[0].id.clone();
+        let messages = db.messages(&cid).unwrap();
+        let mut seen = receipt("", false);
+        seen.kind = "group".into();
+        seen.actor_id = "17".into();
+        seen.through_time = 100;
+        seen.read_at = Some(180);
+        db.ingest_receipts(&account, std::slice::from_ref(&seen))
+            .unwrap();
+        let marker = db.messenger_read_markers(&cid).unwrap().pop().unwrap();
+        assert_eq!(marker.message_id, messages[0].id);
+        assert_eq!(marker.read_at, Some(180));
+
+        seen.through_time = 200;
+        seen.read_at = Some(250);
+        db.ingest_receipts(&account, std::slice::from_ref(&seen))
+            .unwrap();
+        seen.through_time = 100;
+        seen.read_at = Some(300);
+        db.ingest_receipts(&account, std::slice::from_ref(&seen))
+            .unwrap();
+        let markers = db.messenger_read_markers(&cid).unwrap();
+        assert_eq!(markers.len(), 1);
+        assert_eq!(markers[0].reader_key, marker.reader_key);
+        assert_eq!(markers[0].message_id, messages[1].id);
+        assert_eq!(markers[0].read_at, Some(250));
+    }
+    #[test]
+    fn messenger_marker_uses_the_latest_authored_message_until_a_newer_read() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut db = Database::open(&temp.path().join("inbox.db")).unwrap();
+        let account = db.provider_account("messenger", "42", "Synthetic").unwrap();
+        for mut row in [
+            event("old", 100, false),
+            event("sent-by-reader", 200, false),
+            event("newer", 300, true),
+            event("synthetic-device-id", 400, false),
+        ] {
+            row.kind = "group".into();
+            ingest(&mut db, &account, row);
+        }
+        db.connection
+            .execute(
+                "UPDATE messages SET sender_source=CASE source_id
+                WHEN 'old' THEN '17' WHEN 'sent-by-reader' THEN '17:3@msgr' ELSE 'mobile:17' END",
+                [],
+            )
+            .unwrap();
+        let cid = db.snapshot().unwrap().conversations[0].id.clone();
+        let messages = db.messages(&cid).unwrap();
+        let mut seen = receipt("old", false);
+        seen.kind = "group".into();
+        seen.actor_id = "17@msgr".into();
+        seen.read_at = Some(150);
+        db.ingest_receipts(&account, std::slice::from_ref(&seen))
+            .unwrap();
+        let markers = db.messenger_read_markers(&cid).unwrap();
+        assert_eq!(markers.len(), 1);
+        assert_eq!(markers[0].message_id, messages[1].id);
+        assert_eq!(
+            markers[0].author_message_id.as_deref(),
+            Some(messages[1].id.as_str())
+        );
+        assert_eq!(markers[0].sent_at, Some(200));
+        assert_eq!(markers[0].read_at, None);
+
+        seen.source_id = "newer".into();
+        seen.read_at = Some(350);
+        db.ingest_receipts(&account, &[seen]).unwrap();
+        let markers = db.messenger_read_markers(&cid).unwrap();
+        assert_eq!(markers.len(), 1);
+        assert_eq!(markers[0].message_id, messages[2].id);
+        assert_eq!(markers[0].read_at, Some(350));
+        assert_eq!(markers[0].sent_at, None);
     }
     #[test]
     fn zalo_unread_marks_reconcile_without_changing_the_message_count() {

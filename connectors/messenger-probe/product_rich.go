@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"go.mau.fi/mautrix-meta/pkg/messagix/table"
+	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waCommon"
 	"go.mau.fi/whatsmeow/proto/waConsumerApplication"
 	"go.mau.fi/whatsmeow/proto/waMediaTransport"
@@ -84,71 +85,112 @@ func mediaLabel(kind string) string {
 		return "[Tệp đính kèm]"
 	}
 }
-func openAttachments(data *table.LSTable, message string) []productAttachment {
+func openAttachments(data *table.LSTable, message string, thread int64) []productAttachment {
 	result := []productAttachment{}
+	previews := []productAttachment{}
 	seen := map[string]bool{}
-	add := func(id, name, url, mime string, size int64) {
-		if id == "" || seen[id] || !safeMediaURL(url) || len(result) >= 20 {
+	add := func(id, name, mime string, size int64, kind string, originals, small []string) {
+		if id == "" || seen[id] || len(result) >= 20 {
+			return
+		}
+		urls := mediaURLs(kind, originals...)
+		preview := mediaURLs("image", small...)
+		if kind == "" {
+			kind = "file"
+			for _, prefix := range []string{"image", "video", "audio"} {
+				if strings.HasPrefix(mime, prefix+"/") {
+					kind = prefix
+				}
+			}
+		}
+		if len(urls) == 0 && kind != "video" && kind != "sticker" {
+			urls, preview = preview, nil
+			size = 0
+		}
+		if len(urls) == 0 && kind != "sticker" && !(kind == "video" && len(preview) > 0) {
 			return
 		}
 		seen[id] = true
-		kind := "file"
-		for _, prefix := range []string{"image", "video", "audio"} {
-			if strings.HasPrefix(mime, prefix+"/") {
-				kind = prefix
-			}
-		}
 		if name == "" {
 			name = mediaLabel(kind)
 		}
 		if size < 0 {
 			size = 0
 		}
-		result = append(result, productAttachment{id, name, kind, &mime, &size, map[string]any{"type": "url", "url": url}})
+		desc := openMediaDescriptor{Type: "url", Sticker: kind == "sticker"}
+		if len(urls) > 0 {
+			desc.URL, desc.Fallbacks = urls[0], urls[1:]
+		}
+		result = append(result, productAttachment{id, name, kind, &mime, &size, desc})
+		if (kind == "image" || kind == "video") && len(preview) > 0 && preview[0] != desc.URL && len(id) <= 110 {
+			previews = append(previews, productAttachment{"media-preview:" + id, "Ảnh xem trước", "image", nil, nil,
+				openMediaDescriptor{Type: "url", URL: preview[0], Fallbacks: preview[1:], Preview: true}})
+		}
 	}
 	for _, a := range data.LSInsertAttachment {
-		if a.MessageId == message {
-			url := a.PlayableUrl
-			if url == "" {
-				url = a.PreviewUrl
+		if a.MessageId == message && (a.ThreadKey == thread || thread == 0) {
+			mime := webAttachmentMime(a.AttachmentMimeType, a.PlayableUrlMimeType, a.ImageUrlMimeType, a.PreviewUrlMimeType)
+			original := []string{a.PlayableUrl, a.PlayableUrlFallback}
+			if strings.HasPrefix(mime, "image/") {
+				original = append(original, a.ImageUrl, a.ImageUrlFallback)
 			}
-			add(a.AttachmentFbid, a.Filename, url, a.AttachmentMimeType, a.Filesize)
+			add(a.AttachmentFbid, a.Filename, mime, a.Filesize, "", original, []string{a.PreviewUrl, a.PreviewUrlFallback})
 		}
 	}
 	for _, a := range data.LSInsertBlobAttachment {
-		if a.MessageId == message {
-			url := a.PlayableUrl
-			if url == "" {
-				url = a.PreviewUrl
+		if a.MessageId == message && (a.ThreadKey == thread || thread == 0) {
+			mime := webAttachmentMime(a.AttachmentMimeType, a.PlayableUrlMimeType, "", a.PreviewUrlMimeType)
+			original := []string{a.PlayableUrl, a.PlayableUrlFallback}
+			if strings.HasPrefix(mime, "image/") {
+				original = append(original, a.PreviewUrlLarge)
 			}
-			add(a.AttachmentFbid, a.Filename, url, a.AttachmentMimeType, a.Filesize)
+			add(a.AttachmentFbid, a.Filename, mime, a.Filesize, "",
+				original, []string{a.PreviewUrl, a.PreviewUrlFallback})
 		}
 	}
 	for _, a := range data.LSInsertStickerAttachment {
-		if a.MessageId != message {
+		if a.MessageId != message || (thread != 0 && a.ThreadKey != thread) {
 			continue
-		}
-		url, mime := a.ImageUrl, a.ImageUrlMimeType
-		if url == "" {
-			url, mime = a.PreviewUrl, a.PreviewUrlMimeType
-		}
-		if url == "" {
-			url, mime = a.PlayableUrl, a.PlayableUrlMimeType
-		}
-		if mime == "" {
-			mime = "image/png"
 		}
 		id := a.AttachmentFbid
 		if id == "" {
 			id = "sticker"
 		}
-		before := len(result)
-		add(id, "Nhãn-dán", url, mime, 0)
-		if len(result) > before {
-			result[len(result)-1].Kind = "sticker"
+		// Try image-valued animated variants before static previews.
+		animated := []string{}
+		if strings.HasPrefix(a.PlayableUrlMimeType, "image/") || externalStickerURL(a.PlayableUrl) {
+			animated = append(animated, a.PlayableUrl, a.PlayableUrlFallback)
+		}
+		add(id, "Nhãn-dán", a.ImageUrlMimeType, 0, "sticker",
+			append(animated, a.ImageUrl, a.ImageUrlFallback, a.PreviewUrl, a.PreviewUrlFallback), nil)
+	}
+	for _, a := range data.LSInsertAttachmentItem {
+		if a.MessageId != message || (thread != 0 && a.ThreadKey != thread) {
+			continue
+		}
+		var variants []string
+		for _, raw := range []string{a.PlayableUrl, a.PlayableUrlFallback, a.ImageUrl, a.PreviewUrl, a.PreviewUrlFallback} {
+			if externalStickerURL(raw) {
+				variants = append(variants, raw)
+			}
+		}
+		if len(variants) > 0 {
+			add(a.AttachmentFbid, "Nhãn-dán", a.PreviewUrlMimeType, 0, "sticker", variants, nil)
 		}
 	}
-	return result
+	return append(result, previews[:min(len(previews), 20-len(result))]...)
+}
+
+func webAttachmentMime(declared, playable, image, preview string) string {
+	if declared != "" {
+		return declared
+	}
+	for _, mime := range []string{playable, image, preview} {
+		if mime != "" && mime != "application/octet-stream" {
+			return mime
+		}
+	}
+	return declared
 }
 func (h *productHost) encryptedContent(target waTypes.JID, id, title string, ts int64, self, historical bool, sender string, content *waConsumerApplication.ConsumerApplication_Content, reply string) {
 	if content == nil {
@@ -212,6 +254,15 @@ func (h *productHost) encryptedContent(target waTypes.JID, id, title string, ts 
 			name = doc.GetFileName()
 		}
 		attachments = append(attachments, productAttachment{"0", name, mediaKind, &mime, &size, map[string]any{"type": "encrypted", "transport": downloadTransport(transport), "mediaType": string(mediaType)}})
+		if thumbnail := transport.GetAncillary().GetThumbnail().GetDownloadableThumbnail(); (mediaKind == "image" || mediaKind == "video") && thumbnail.GetDirectPath() != "" &&
+			len(thumbnail.GetMediaKey()) == 32 && len(thumbnail.GetFileSHA256()) == 32 && len(thumbnail.GetFileEncSHA256()) == 32 {
+			preview := &waMediaTransport.WAMediaTransport{Integral: &waMediaTransport.WAMediaTransport_Integral{
+				DirectPath: proto.String(thumbnail.GetDirectPath()), MediaKey: thumbnail.GetMediaKey(),
+				FileSHA256: thumbnail.GetFileSHA256(), FileEncSHA256: thumbnail.GetFileEncSHA256(),
+			}}
+			attachments = append(attachments, productAttachment{"media-preview:0", "Ảnh xem trước", "image", nil, nil,
+				map[string]any{"type": "encrypted", "transport": preview, "mediaType": string(whatsmeow.MediaImage), "preview": true}})
+		}
 		contentType = mediaKind
 		body = mediaLabel(mediaKind)
 	}

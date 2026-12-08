@@ -4,7 +4,7 @@ import { SystemSettings } from "./components/SystemSettings";
 import { MessengerMailbox } from "./components/MessengerMailbox";
 import { listen } from "@tauri-apps/api/event";
 import type { Connection } from "./contracts";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { watchDatabase } from "./database-updates";
 import { retainData, retainSnapshot } from "./poll-data";
 import { AlertCircle, MessageCircle, Search, X, Options, Check } from "./icons";
@@ -23,13 +23,14 @@ import { ThemeSwitcher, ConversationPin, ConversationRowContent } from "./compon
 import { ConversationPane } from "./components/ConversationPane";
 import { ConversationInfo } from "./components/ConversationInfo";
 import { ConversationBackground } from "./components/ConversationBackground";
+import { removeGroupWallpaper, useConversationWallpaper } from "./conversation-wallpaper";
 import { ContactsPane } from "./components/ContactsPane";
 import type { OpenContact } from "./contacts-api";
 import { useDarkTheme, useThemePreference, setThemePreference } from "./theme";
 import { useMessengerTheme } from "./messenger-theme";
 import { useUI } from "./store";
-import { api, errorText } from "./api";
-import type { Conversation, MuteChoice, Snapshot } from "./contracts";
+import { api, errorText, type InboxSnapshot } from "./api";
+import type { Conversation, MuteChoice } from "./contracts";
 import { InboxNavigation } from "./components/InboxNavigation";
 import { ConversationMenu, ConversationMenuButton, ConversationMenuRow } from "./components/ConversationMenu";
 import { allConversations, conversationIds, favorites, isDuplicateGroupName, moveGroup, readGroups, useInboxPreference } from "./inbox-groups";
@@ -39,6 +40,7 @@ const inboxSearchOptics = { shadow: 0 };
 export default function App() {
     const theme = useThemePreference();
     const darkTheme = useDarkTheme();
+    const customWallpaper = useConversationWallpaper();
     const [showContacts, setShowContacts] = useState(false);
     const [openedContact, setOpenedContact] = useState<OpenContact | null>(null);
     const inboxLoadLock = useRef(false);
@@ -53,7 +55,7 @@ export default function App() {
         (value: Connection) => setMessenger(current => retainData(current, value)),
         [],
     );
-    const [snapshot, setSnapshot] = useState<Snapshot | null>(null),
+    const [snapshot, setSnapshot] = useState<InboxSnapshot | null>(null),
         [error, setError] = useState(""),
         [showSystem, setShowSystem] = useState(false),
         [infoOpen, setInfoOpen] = useState(false);
@@ -64,8 +66,20 @@ export default function App() {
     const [menuId, setMenuId] = useState("");
     const [menuController] = useState(() => createMenuController<string>());
     const activeGroup = groups.find(group => group.id === inboxPage);
+    const groupWallpaper = useConversationWallpaper(activeGroup?.id ?? null);
     const scoped = inboxPage !== allConversations;
     const included = activeGroup?.conversations ?? pinned;
+    const snapshotIds = useMemo(() => [...new Set([...pinned, ...groups.flatMap(group => group.conversations)])], [pinned, groups]);
+    const loadSnapshot = useCallback((pages: number) => (
+        snapshotIds.length ? api.snapshot(pages, snapshotIds) : api.snapshot(pages)
+    ), [snapshotIds]);
+    const groupUnreadCounts = useMemo(() => {
+        const unreadById = new Map(snapshot?.conversations.filter(row => !row.fixture).map(row => [row.id, row.unread]));
+        return new Map(groups.map(group => [
+            group.id,
+            group.conversations.reduce((total, id) => total + (unreadById.get(id) ?? 0), 0),
+        ]));
+    }, [groups, snapshot?.conversations]);
     const pageName = inboxPage === favorites ? "Yêu thích" : activeGroup?.name ?? "Tin nhắn";
 
     const togglePin = (id: string) => setPinned(values =>
@@ -106,6 +120,7 @@ export default function App() {
     function removeGroup(id: string) {
         setGroups(values => values.filter(group => group.id !== id));
         if (inboxPage === id) navigate(allConversations);
+        void removeGroupWallpaper(id).catch(error => onError(errorText(error)));
     }
     async function markConversation(conversation: Conversation, unread: boolean) {
         try {
@@ -187,7 +202,7 @@ export default function App() {
         let active = true;
         const stop = watchDatabase(async () => {
             try {
-                const value = await (included.length ? api.snapshot(inboxPages, included) : api.snapshot(inboxPages));
+                const value = await loadSnapshot(inboxPages);
                 if (active) setSnapshot(current => retainSnapshot(current, value));
             } catch (e) {
                 if (active) setError(errorText(e));
@@ -195,7 +210,7 @@ export default function App() {
             }
         });
         return () => { active = false; stop(); };
-    }, [inboxPages, included]);
+    }, [inboxPages, loadSnapshot]);
     useEffect(() => {
         if (!isTauri()) return;
         let active = true;
@@ -228,7 +243,7 @@ export default function App() {
         inboxLoadLock.current = true;
         setLoadingInbox(true);
         try {
-            const next = await (pinned.length ? api.snapshot(inboxPages + 1, pinned) : api.snapshot(inboxPages + 1));
+            const next = await loadSnapshot(inboxPages + 1);
             setInboxPages((n) => n + 1);
             setSnapshot(current => retainSnapshot(current, next));
         } catch (e) {
@@ -237,7 +252,7 @@ export default function App() {
             inboxLoadLock.current = false;
             setLoadingInbox(false);
         }
-    }, [inboxPages, pinned, onError]);
+    }, [inboxPages, loadSnapshot, onError]);
     useEffect(() => {
         if (!query || scoped) {
             searchPageRequest.current = "";
@@ -263,9 +278,10 @@ export default function App() {
     );
     const includedIds = new Set(included);
     const pinnedIds = new Set(pinned);
+    const supplementalIds = new Set(snapshot?.supplementalConversationIds);
     const matching = conversations.filter(
         (c) =>
-            (!scoped || includedIds.has(c.id)) &&
+            (scoped ? includedIds.has(c.id) : !supplementalIds.has(c.id) || pinnedIds.has(c.id)) &&
             (filter === "all" || filter === c.platform) &&
             [c.title, c.originalTitle].some(name =>
                 name?.toLocaleLowerCase("vi").includes(query.toLocaleLowerCase("vi")),
@@ -286,11 +302,11 @@ export default function App() {
     const messengerId = current?.platform === "messenger" && !current.fixture ? current.id : null;
     const messengerTheme = useMessengerTheme(messengerId);
     const conversationTheme = !showSystem && !showContacts ? messengerTheme?.style : undefined;
-    const wallpaper = showSystem || showContacts || !messengerId
+    const customImage = groupWallpaper.image ?? customWallpaper.image;
+    const wallpaper = showSystem || showContacts
         ? null
-        : messengerTheme !== undefined
-            ? messengerTheme?.wallpaper[darkTheme ? "dark" : "light"] ?? null
-            : undefined;
+        : messengerTheme?.wallpaper[darkTheme ? "dark" : "light"] ??
+            (groupWallpaper.loading ? undefined : customImage ? { image: customImage, custom: true } : null);
     useEffect(() => {
         if (current && selected === null) select(current.id);
     }, [current, selected, select]);
@@ -305,6 +321,7 @@ export default function App() {
                 <InboxNavigation
                     page={showSystem ? "system" : showContacts ? "contacts" : inboxPage}
                     groups={groups}
+                    unreadCounts={groupUnreadCounts}
                     onNavigate={navigate}
                     onAddConversation={(id, groupId) => setMembership(id, groupId, true)}
                     onPin={pin}
@@ -394,6 +411,7 @@ export default function App() {
                         </div>
                         <GlassTabs
                             data-inbox-scroll
+                            animateRowHover
                             aria-label="Hội thoại"
                             orientation="vertical"
                             value={list.find((item) => item.id === current?.id)?.id ?? null}
@@ -457,13 +475,14 @@ export default function App() {
                                     select(value.conversation.id);
                                     setShowContacts(false);
                                     setShowSystem(false);
-                                    void (pinned.length ? api.snapshot(inboxPages, pinned) : api.snapshot(inboxPages))
+                                    void loadSnapshot(inboxPages)
                                         .then(value => setSnapshot(current => retainSnapshot(current, value)))
                                         .catch(() => { });
                                 }}
                             />
                         ) : showSystem ? (
                             <SystemSettings
+                                wallpaper={customWallpaper}
                                 headingRef={focusSystemHeading}
                                 zalo={connection}
                                 messenger={messenger}

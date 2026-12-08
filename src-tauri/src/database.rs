@@ -2,7 +2,7 @@ use crate::{domain::*, error::CoreError};
 use rusqlite::{Connection, params};
 use std::path::Path;
 
-pub(crate) const SCHEMA_VERSION: i64 = 31;
+pub(crate) const SCHEMA_VERSION: i64 = 33;
 
 pub struct Database {
     pub(crate) connection: Connection,
@@ -297,6 +297,24 @@ impl Database {
             tx.pragma_update(None, "user_version", 31)?;
             tx.commit()?;
         }
+        if version < 32 {
+            let tx = c.transaction()?;
+            let has_read_time: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('receipt_events') WHERE name='read_at')",
+                [],
+                |row| row.get(0),
+            )?;
+            if !has_read_time {
+                tx.execute_batch(include_str!("../migrations/032_receipt_read_time.sql"))?;
+            }
+            tx.pragma_update(None, "user_version", 32)?;
+            tx.commit()?;
+        }
+        if version < 33 {
+            let tx = c.transaction()?;
+            tx.execute_batch(include_str!("../migrations/033_zalo_group_member_counts.sql"))?;
+            tx.commit()?;
+        }
         c.execute(
             "UPDATE conversation_mutes SET sync_state='unconfirmed' WHERE sync_state='sending'",
             [],
@@ -512,6 +530,7 @@ impl Database {
                  AND (?3 IS NULL OR EXISTS(
                      SELECT 1 FROM attachments a WHERE a.message_id=m.id AND a.kind=?3 AND a.state!='recalled'
                          AND coalesce(a.source_key NOT LIKE 'link-preview:%',1)
+                         AND coalesce(a.source_key NOT LIKE 'media-preview:%',1)
                  ))
                  ORDER BY source_time DESC,id DESC LIMIT 100
              ) page JOIN conversations c ON c.id=page.conversation_id
@@ -548,6 +567,7 @@ impl Database {
                         .unwrap_or_default(),
                     mention_names: Default::default(),
                     delivery_state: None,
+                    read_by: None,
                     rich: Default::default(),
                 })
             })?
@@ -563,6 +583,11 @@ impl Database {
         } else {
             Default::default()
         };
+        let peer_read_through = if rows.iter().any(|message| message.self_sent) {
+            self.peer_read_through(id)?
+        } else {
+            0
+        };
         for m in &mut rows {
             for mention in &m.mentions {
                 if let Some(name) = mention_names.get(&mention.uid) {
@@ -570,7 +595,15 @@ impl Database {
                 }
             }
             m.rich = self.rich_view(&m.id)?;
-            m.delivery_state = self.delivery_state(&m.id)?;
+            if m.self_sent {
+                if m.source_time <= peer_read_through {
+                    m.delivery_state = Some("read".into());
+                } else {
+                    let (state, readers) = self.message_delivery(&m.id)?;
+                    m.delivery_state = Some(state);
+                    m.read_by = readers;
+                }
+            }
         }
         Ok(rows)
     }

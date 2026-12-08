@@ -39,6 +39,23 @@ pub struct AvatarView {
     pub file_id: Option<String>,
     pub state: String,
     pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    group: Option<GroupAvatar>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GroupAvatar {
+    total: u16,
+    members: Vec<GroupAvatarMember>,
+    loading: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GroupAvatarMember {
+    name: String,
+    file_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -58,11 +75,12 @@ impl Database {
         if conversation.len() > 128 || message.is_some_and(|m| m.len() > 128) {
             return Err(CoreError::Invalid);
         }
-        let (account, mut source, mut kind, fixture): (String, String, String, bool) =
+        let (account, mut source, mut kind, fixture, zalo): (String, String, String, bool, bool) =
             self.connection.query_row(
-                "SELECT account_id,source_id,kind,fixture FROM conversations WHERE id=?1",
+                "SELECT c.account_id,c.source_id,c.kind,c.fixture,a.platform='zalo'
+                 FROM conversations c JOIN accounts a ON a.id=c.account_id WHERE c.id=?1",
                 [conversation],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
             )?;
         if fixture {
             return Ok(AvatarView {
@@ -70,6 +88,7 @@ impl Database {
                 file_id: None,
                 state: "unavailable".into(),
                 reason: Some("invalid_identity".into()),
+                group: None,
             });
         }
         if let Some(message) = message {
@@ -92,12 +111,67 @@ impl Database {
                     file_id: None,
                     state: "unavailable".into(),
                     reason: Some("invalid_identity".into()),
+                    group: None,
                 });
             }
             kind = "user".into();
         }
-        self.avatar_identity(&account, &source, &kind, refresh)
+        let mut avatar = self.avatar_identity(&account, &source, &kind, refresh)?;
+        if zalo && kind == "group" && avatar.file_id.is_none() && avatar.reason.is_some() {
+            avatar.group = self.zalo_group_avatar(&account, &source)?;
+        }
+        Ok(avatar)
     }
+
+    fn zalo_group_avatar(
+        &mut self,
+        account: &str,
+        thread: &str,
+    ) -> Result<Option<GroupAvatar>, CoreError> {
+        let total: Option<u16> = self
+            .connection
+            .query_row(
+                "SELECT total FROM zalo_group_member_counts WHERE account_id=?1 AND thread_id=?2",
+                params![account, thread],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(total) = total else { return Ok(None) };
+        let limit = if total > 4 { 3 } else { total };
+        let selected = {
+            let mut query = self.connection.prepare(
+                "SELECT m.source_id,coalesce(nullif(m.name,''),nullif(c.profile_name,''),c.display_name,'')
+                 FROM conversation_members m
+                 LEFT JOIN contacts c ON c.account_id=m.account_id AND c.source_id=m.source_id
+                 WHERE m.account_id=?1 AND m.thread_id=?2 AND m.kind='group'
+                 ORDER BY m.source_id LIMIT ?3",
+            )?;
+            query
+                .query_map(params![account, thread, limit], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        if selected.is_empty() {
+            return Ok(None);
+        }
+        let mut group = GroupAvatar {
+            total,
+            members: Vec::with_capacity(usize::from(limit)),
+            loading: false,
+        };
+        for (source, name) in selected {
+            let avatar = self.avatar_identity(account, &source, "user", false)?;
+            group.loading |=
+                avatar.file_id.is_none() && matches!(avatar.state.as_str(), "pending" | "fetching");
+            group.members.push(GroupAvatarMember {
+                name,
+                file_id: avatar.file_id,
+            });
+        }
+        Ok(Some(group))
+    }
+
     pub(crate) fn avatar_identity(
         &mut self,
         account: &str,
@@ -148,6 +222,7 @@ impl Database {
                 [&id],
                 |r| r.get(0),
             )?,
+            group: None,
         })
     }
     pub fn claim_avatar(&self, account: &str) -> Result<Option<Value>, CoreError> {
@@ -280,6 +355,7 @@ pub async fn get_avatar(
     version: u8,
     conversation_id: String,
     message_id: Option<String>,
+    reader_key: Option<String>,
     refresh: Option<bool>,
     state: tauri::State<'_, AppState>,
 ) -> Result<AvatarView, AppError> {
@@ -287,11 +363,17 @@ pub async fn get_avatar(
     let db = state.db.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut db = db.lock().map_err(|_| CoreError::Storage)?;
-        let result = db.avatar(
-            &conversation_id,
-            message_id.as_deref(),
-            refresh.unwrap_or(false),
-        );
+        let refresh = refresh.unwrap_or(false);
+        let result = if let Some(key) = reader_key {
+            let reader = db
+                .messenger_read_markers(&conversation_id)?
+                .into_iter()
+                .find(|reader| reader.reader_key == key)
+                .ok_or(CoreError::Invalid)?;
+            db.avatar_identity(&reader.account, &reader.avatar_source, "user", refresh)
+        } else {
+            db.avatar(&conversation_id, message_id.as_deref(), refresh)
+        };
         #[cfg(debug_assertions)]
         diagnostics(&db);
         result
@@ -437,6 +519,50 @@ mod tests {
         assert!(db.claim_avatar(&other).unwrap().is_some());
         assert!(["123", "456"].contains(&command["sourceId"].as_str().unwrap()));
     }
+    #[test]
+    fn zalo_group_avatar_uses_reported_total_and_queues_only_visible_members() {
+        let (_temp, mut db, account, other, conversation) = setup();
+        let snapshot = serde_json::from_value(json!({
+            "threadId": "123",
+            "complete": false,
+            "totalMember": 11,
+            "members": (1..=4).map(|id| json!({"sourceId": id.to_string(), "name": format!("Member {id}")})).collect::<Vec<_>>(),
+        })).unwrap();
+        db.ingest_zalo_member_snapshot(&account, &snapshot).unwrap();
+        assert!(
+            db.avatar(&conversation, None, false)
+                .unwrap()
+                .group
+                .is_none()
+        );
+        let command = db.claim_avatar(&account).unwrap().unwrap();
+        db.finish_avatar_result(
+            &account,
+            command["id"].as_str().unwrap(),
+            command["requestId"].as_str().unwrap(),
+            None,
+            Some("no_photo"),
+        )
+        .unwrap();
+        let group = db
+            .avatar(&conversation, None, false)
+            .unwrap()
+            .group
+            .unwrap();
+        assert_eq!(group.total, 11);
+        assert_eq!(group.members.len(), 3);
+        assert_eq!(group.members[2].name, "Member 3");
+        assert!(group.loading);
+        let mut queued = Vec::new();
+        while let Some(command) = db.claim_avatar(&account).unwrap() {
+            assert_eq!(command["scope"], "user");
+            queued.push(command["sourceId"].as_str().unwrap().to_owned());
+        }
+        queued.sort();
+        assert_eq!(queued, ["1", "2", "3"]);
+        assert!(db.claim_avatar(&other).unwrap().is_none());
+    }
+
     #[test]
     fn transient_errors_keep_photo_but_explicit_removal_clears_it() {
         let (_temp, mut db, account, other, conversation) = setup();

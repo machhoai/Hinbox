@@ -7,12 +7,15 @@ import {
   ConversationSchema,
   ConversationMuteSchema,
   MessageSchema,
+  MessengerReadMarkerSchema,
   ConnectionSchema,
   OutboxSchema,
   MentionSchema,
   type Mention,
   type MuteChoice,
+  type Snapshot,
 } from "./contracts";
+export type InboxSnapshot = Snapshot & { supplementalConversationIds?: string[] };
 // Keep writes ordered even if a conversation pane unmounts and opens again.
 const draftWrites = new Map<string, Promise<void>>();
 
@@ -23,6 +26,17 @@ function requireDesktop() {
     );
 }
 export const api = {
+  async messengerReadMarkers(conversationId: string) {
+    requireDesktop();
+    return z
+      .array(MessengerReadMarkerSchema)
+      .parse(
+        await invoke("get_messenger_read_markers", {
+          version: 1,
+          conversationId,
+        }),
+      );
+  },
   async conversationMembers(conversationId: string) {
     requireDesktop();
     return z
@@ -160,7 +174,7 @@ export const api = {
       await invoke("disconnect_zalo", { version: 1, forget }),
     );
   },
-  async snapshot(pages = 1, included: readonly string[] = []) {
+  async snapshot(pages = 1, included: readonly string[] = []): Promise<InboxSnapshot> {
     requireDesktop();
     const snapshot = SnapshotSchema.parse(
       await invoke("get_snapshot", { version: 1 }),
@@ -176,16 +190,21 @@ export const api = {
       next = page.next;
     }
     const missing = [...new Set(included)].filter(id => !conversations.has(id));
+    const supplementalConversationIds: string[] = [];
     for (let i = 0; i < missing.length; i += 200) {
       const rows = z.array(ConversationSchema).parse(
         await invoke("get_conversations_by_id", { version: 1, ids: missing.slice(i, i + 200) }),
       );
-      for (const row of rows) conversations.set(row.id, row);
+      for (const row of rows) {
+        conversations.set(row.id, row);
+        supplementalConversationIds.push(row.id);
+      }
     }
     return {
       ...snapshot,
       conversations: [...conversations.values()],
       conversationNext: next,
+      ...(supplementalConversationIds.length ? { supplementalConversationIds } : {}),
     };
   },
   async messages(conversationId: string) {
@@ -285,6 +304,12 @@ export function errorText(error: unknown) {
       disk_full:
         "Ổ đĩa lưu media đã đầy. Giải phóng dung lượng hoặc dọn media trong Tài khoản.",
       storage_failed: "Không thể truy cập dữ liệu trên máy.",
+      too_large: "Tệp vượt giới hạn dung lượng tải xuống.",
+      media_expired: "Liên kết media không còn khả dụng trên Messenger.",
+      media_source_blocked: "Nguồn media này chưa được hỗ trợ.",
+      media_timeout: "Tải media quá thời gian chờ. Hãy thử lại.",
+      invalid_media: "Định dạng media không hợp lệ hoặc chưa được hỗ trợ.",
+      download_failed: "Không tải được media. Hãy thử lại.",
       vault_failed: "Không thể mở kho phiên Windows.",
       protocol_rejected: "Connector không đúng hợp đồng.",
       connector_timeout: "Connector không phản hồi đúng hạn.",

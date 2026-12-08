@@ -253,17 +253,49 @@ func downloadOpen(ctx context.Context, raw string, gate *faultDialer) ([]byte, e
 	return downloadOpenLimited(ctx, raw, gate, maxMediaBytes)
 }
 func downloadOpenLimited(ctx context.Context, raw string, gate *faultDialer, limit int64) ([]byte, error) {
-	if !safeMediaURL(raw) {
-		return nil, errors.New("invalid_host")
+	return downloadMediaURL(ctx, raw, gate, limit, false)
+}
+
+var (
+	errMediaExpired  = errors.New("media_expired")
+	errMediaTooLarge = errors.New("too_large")
+	errMediaSource   = errors.New("media_source_blocked")
+	errMediaFormat   = errors.New("invalid_media")
+)
+
+func externalStickerURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.User != nil || (u.Port() != "" && u.Port() != "443") {
+		return false
 	}
-	transport := &http.Transport{DialContext: gate.DialContext}
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, Timeout: 60 * time.Second, CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if len(via) > 4 || !safeMediaURL(req.URL.String()) {
-			return errors.New("invalid_redirect")
+	switch u.Hostname() {
+	case "media.giphy.com", "media0.giphy.com", "media1.giphy.com", "media2.giphy.com", "media3.giphy.com", "media4.giphy.com", "media.tenor.com":
+		return true
+	}
+	return false
+}
+
+func downloadMediaURL(ctx context.Context, raw string, gate *faultDialer, limit int64, sticker bool) ([]byte, error) {
+	allowed := func(raw string) bool { return safeMediaURL(raw) || sticker && externalStickerURL(raw) }
+	if !allowed(raw) {
+		return nil, errMediaSource
+	}
+	gate.mediaOnce.Do(func() {
+		gate.mediaClient = &http.Client{Transport: &http.Transport{
+			DialContext: gate.DialContext, ForceAttemptHTTP2: true,
+			MaxIdleConns: 16, MaxIdleConnsPerHost: 4, IdleConnTimeout: 60 * time.Second,
+			TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 12 * time.Second,
+		}, Timeout: 45 * time.Second}
+	})
+	client := *gate.mediaClient
+	external := externalStickerURL(raw)
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if len(via) > 4 || !allowed(req.URL.String()) {
+			return errMediaSource
 		}
+		external = external || externalStickerURL(req.URL.String())
 		return nil
-	}}
+	}
 	req, e := http.NewRequestWithContext(ctx, "GET", raw, nil)
 	if e != nil {
 		return nil, e
@@ -273,12 +305,25 @@ func downloadOpenLimited(ctx context.Context, raw string, gate *faultDialer, lim
 		return nil, e
 	}
 	defer r.Body.Close()
-	if r.StatusCode != 200 || r.ContentLength > limit {
+	if r.StatusCode == 401 || r.StatusCode == 403 || r.StatusCode == 404 || r.StatusCode == 410 {
+		return nil, errMediaExpired
+	}
+	if r.ContentLength > limit {
+		return nil, errMediaTooLarge
+	}
+	if r.StatusCode != http.StatusOK {
 		return nil, errors.New("invalid_response")
 	}
 	data, e := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	if int64(len(data)) > limit {
-		return nil, errors.New("too_large")
+		return nil, errMediaTooLarge
+	}
+	if e == nil && (sticker || external) {
+		switch http.DetectContentType(data) {
+		case "image/png", "image/jpeg", "image/gif", "image/webp":
+		default:
+			return nil, errMediaFormat
+		}
 	}
 	return data, e
 }

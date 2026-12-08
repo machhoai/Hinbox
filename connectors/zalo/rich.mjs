@@ -7,8 +7,10 @@ export function zaloReceipts(event, state, ownId) {
   const d = event?.data ?? {},
     kind = event?.type === 1 ? "group" : "user",
     threadId = String(event?.threadId ?? "");
-  const sourceId = sourceID(d.realMsgId) ?? sourceID(d.msgId);
-  if (!threadId || !sourceId) return [];
+  const sourceIds = [
+    ...new Set([sourceID(d.msgId), sourceID(d.realMsgId)]),
+  ].filter(Boolean);
+  if (!threadId || !sourceIds.length) return [];
   const readActors = Array.isArray(d.seenUids) ? d.seenUids : [];
   const actors =
     state === "read"
@@ -22,25 +24,27 @@ export function zaloReceipts(event, state, ownId) {
   for (const actor of actors.slice(0, 100)) {
     const selfRead = String(actor) === ownId;
     if (selfRead && state !== "read") continue;
-    rows.push({
-      threadId,
-      kind,
-      sourceId,
-      actorId: String(actor),
-      state,
-      selfRead,
-    });
-  }
-  if (state === "delivered")
-    for (const actor of readActors.slice(0, 100))
+    for (const sourceId of sourceIds)
       rows.push({
         threadId,
         kind,
         sourceId,
         actorId: String(actor),
-        state: "read",
-        selfRead: String(actor) === ownId,
+        state,
+        selfRead,
       });
+  }
+  if (state === "delivered")
+    for (const actor of readActors.slice(0, 100))
+      for (const sourceId of sourceIds)
+        rows.push({
+          threadId,
+          kind,
+          sourceId,
+          actorId: String(actor),
+          state: "read",
+          selfRead: String(actor) === ownId,
+        });
   return rows;
 }
 const mapping = {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/http"
 	"sync"
 	"time"
 )
@@ -13,6 +14,8 @@ type faultDialer struct {
 	mutex       sync.Mutex
 	offline     bool
 	connections map[*trackedConnection]bool
+	mediaOnce   sync.Once
+	mediaClient *http.Client
 }
 type trackedConnection struct {
 	net.Conn

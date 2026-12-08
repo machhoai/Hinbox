@@ -27,13 +27,19 @@ it("walks inbox cursors, deduplicates rows moved by new activity and preserves t
     .mockResolvedValueOnce({
       conversations: [row, { ...row, id: "two" }],
       next: null,
-    });
-  const snapshot = await api.snapshot(2);
-  expect(snapshot.conversations.map((c) => c.id)).toEqual(["one", "two"]);
+    })
+    .mockResolvedValueOnce([{ ...row, id: "older" }]);
+  const snapshot = await api.snapshot(2, ["two", "older"]);
+  expect(snapshot.conversations.map((c) => c.id)).toEqual(["one", "two", "older"]);
+  expect(snapshot.supplementalConversationIds).toEqual(["older"]);
   expect(snapshot.conversationNext).toBeNull();
   expect(invoke).toHaveBeenNthCalledWith(2, "get_conversation_page", {
     version: 1,
     before: cursor,
+  });
+  expect(invoke).toHaveBeenNthCalledWith(3, "get_conversations_by_id", {
+    version: 1,
+    ids: ["older"],
   });
 });
 it("does not report a successfully loaded inbox page when its IPC call fails", async () => {

@@ -271,7 +271,7 @@ func (h *productHost) open(data *table.LSTable, historical bool) {
 			}
 		}
 		_, backfilling := h.backfill.Load(m.ThreadKey)
-		attachments := openAttachments(data, m.MessageId)
+		attachments := openAttachments(data, m.MessageId, 0)
 		if len(attachments) > 0 {
 			content = attachments[0].Kind
 			if m.Text == "" {
@@ -462,6 +462,9 @@ type productCommand struct {
 	OperationID     string           `json:"operationId"`
 	Operation       string           `json:"operation"`
 	TargetMessageID string           `json:"targetMessageId"`
+	AttachmentKey   string           `json:"attachmentKey"`
+	MediaTime       int64            `json:"mediaTime"`
+	AttachmentKind  string           `json:"attachmentKind"`
 	Context         json.RawMessage  `json:"context"`
 	Descriptor      json.RawMessage  `json:"descriptor"`
 	Destination     string           `json:"destination"`

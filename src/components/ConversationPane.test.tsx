@@ -11,6 +11,7 @@ import { ConversationPane } from "./ConversationPane";
 import { readRichDraft, setRichDraftSelection } from "./composer-rich-field";
 const calls = vi.hoisted(() => ({
   messages: vi.fn().mockResolvedValue([]),
+  messengerReadMarkers: vi.fn().mockResolvedValue([]),
   draft: vi.fn().mockResolvedValue("Synthetic draft"),
 
   queueText: vi.fn(),
@@ -61,6 +62,31 @@ vi.mock("../rich-api", async (importOriginal) => ({
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+});
+
+it("shows the reader on the latest incoming Messenger message and displays the read time", async () => {
+  const readAt = new Date(2026, 11, 6, 21, 43).getTime();
+  calls.messages.mockResolvedValueOnce([
+    { id: "sent-marker", sourceTime: readAt - 2000, selfSent: true, fixture: false, body: "Tin của tôi", contentType: "text", deliveryState: "read" },
+    { id: "peer-marker", sourceTime: readAt - 1000, selfSent: false, fixture: false, body: "Tin đến", contentType: "text" },
+  ]);
+  calls.messengerReadMarkers.mockResolvedValueOnce([
+    { readerKey: "opaque", messageId: "peer-marker", name: "Danh Nhân", readAt },
+    { readerKey: "sender", messageId: "peer-marker", name: "Bình", readAt: null, sentAt: readAt - 1000, authorMessageId: "peer-marker" },
+  ]);
+  render(<ConversationPane
+    conversation={{ id: "marker-chat", platform: "messenger", title: "Nhóm thử", preview: "", updatedAt: readAt, unread: 0, kind: "group", fixture: false }}
+    onError={vi.fn()}
+  />);
+  const avatar = await screen.findByRole("button", { name: "Danh Nhân đã xem" });
+  expect(avatar.closest("[data-read-markers-for]")).toHaveAttribute("data-read-markers-for", "peer-marker");
+  expect(avatar.closest("[data-read-markers-for]")).toHaveClass("ml-auto", "col-start-2");
+  expect(screen.queryByRole("button", { name: "Người đã xem" })).not.toBeInTheDocument();
+  fireEvent.click(avatar);
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("Danh Nhân đã xem lúc Chủ Nhật 21:43");
+  fireEvent.click(avatar);
+  fireEvent.click(screen.getByRole("button", { name: "Bình đã gửi tin nhắn" }));
+  expect(await screen.findByRole("tooltip")).toHaveTextContent("Bình đã gửi tin nhắn lúc Chủ Nhật 21:42");
 });
 
 it("keeps the themed quick-send control outside the editor and switches to Send for a draft", async () => {

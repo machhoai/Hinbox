@@ -5,7 +5,7 @@ type Wallpaper = ConversationWallpaper | null;
 type Layer = { id: number; wallpaper: Wallpaper };
 
 function sameWallpaper(a: Wallpaper, b: Wallpaper) {
-  return a?.image === b?.image && a?.gradient === b?.gradient;
+  return a?.image === b?.image && a?.gradient === b?.gradient && a?.custom === b?.custom;
 }
 
 export function ConversationBackground({ wallpaper }: { wallpaper: Wallpaper | undefined }) {
@@ -16,10 +16,11 @@ export function ConversationBackground({ wallpaper }: { wallpaper: Wallpaper | u
   });
   const image = wallpaper?.image;
   const gradient = wallpaper?.gradient;
+  const custom = wallpaper?.custom;
   const pending = wallpaper === undefined;
 
   useEffect(() => {
-    const next = image || gradient ? { image, gradient } : null;
+    const next = image || gradient ? { image, gradient, custom } : null;
     if (pending || layers.previous || sameWallpaper(layers.current.wallpaper, next)) return;
     let cancelled = false;
     const show = (next: Wallpaper) => {
@@ -52,7 +53,7 @@ export function ConversationBackground({ wallpaper }: { wallpaper: Wallpaper | u
       });
     }
     return () => { cancelled = true; };
-  }, [image, gradient, pending, layers]);
+  }, [image, gradient, custom, pending, layers]);
 
   useLayoutEffect(() => {
     const element = incoming.current;
@@ -80,6 +81,7 @@ export function ConversationBackground({ wallpaper }: { wallpaper: Wallpaper | u
           key={layer.id}
           ref={layer === layers.current ? incoming : undefined}
           className="conversation-background-layer"
+          data-custom-wallpaper={layer.wallpaper?.custom ? "" : undefined}
           style={{ backgroundImage: layer.wallpaper?.gradient }}
         >
           {layer.wallpaper?.image && <img alt="" src={layer.wallpaper.image} />}

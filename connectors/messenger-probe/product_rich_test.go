@@ -108,7 +108,7 @@ func TestProductRichReactionDoesNotCreateTimelineMessage(t *testing.T) {
 }
 func TestProductOpenAttachmentsDeduplicateAndRejectExternalHosts(t *testing.T) {
 	rows := &table.LSTable{LSInsertAttachment: []*table.LSInsertAttachment{{MessageId: "m", AttachmentFbid: "one", Filename: "photo.png", PlayableUrl: "https://a.fbcdn.net/photo", AttachmentMimeType: "image/png"}, {MessageId: "m", AttachmentFbid: "one", PlayableUrl: "https://a.fbcdn.net/photo"}, {MessageId: "m", AttachmentFbid: "two", PlayableUrl: "https://evil.org/private"}}}
-	attachments := openAttachments(rows, "m")
+	attachments := openAttachments(rows, "m", 0)
 	if len(attachments) != 1 || attachments[0].Kind != "image" {
 		t.Fatal("wrong attachments")
 	}

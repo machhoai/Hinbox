@@ -8,7 +8,7 @@ import ctypes
 from ctypes import wintypes
 import json
 import lzma
-from pathlib import Path
+from app_paths import mobile_run_directory
 import re
 import sqlite3
 import sys
@@ -190,7 +190,7 @@ def main():
     run = sys.argv[1] if len(sys.argv) == 2 else ""
     if not re.fullmatch(r"[a-f0-9-]{36}", run):
         raise ValueError("RUN_ID_REQUIRED")
-    root = Path(".g35/runs") / run
+    root = mobile_run_directory(run)
     key = unprotect(root / "transfer-key.dpapi")
     files = list((root / "staging").glob("*.dpapi"))
     if len(files) != 1:

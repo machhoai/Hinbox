@@ -80,20 +80,35 @@ impl Database {
         if !valid {
             return Err(CoreError::Invalid);
         }
-        let existing: Option<(String, String, String, Option<String>, Option<String>)> = tx
+        struct ExistingMessage {
+            id: String,
+            conversation_id: String,
+            body: String,
+            mentions: Option<String>,
+            styles: Option<String>,
+        }
+        let existing = tx
             .query_row(
                 "SELECT o.id,o.conversation_id,o.body,m.data,s.data FROM outbox o LEFT JOIN outbox_mentions m ON m.outbox_id=o.id LEFT JOIN outbox_zalo_styles s ON s.outbox_id=o.id WHERE o.client_id=?1",
                 [client_id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?,r.get(4)?)),
+                |r| {
+                    Ok(ExistingMessage {
+                        id: r.get(0)?,
+                        conversation_id: r.get(1)?,
+                        body: r.get(2)?,
+                        mentions: r.get(3)?,
+                        styles: r.get(4)?,
+                    })
+                },
             )
             .optional()?;
-        if let Some((id, cid, body, saved_mentions, saved_styles)) = existing {
-            return if cid == input.conversation_id
-                && body == input.body
-                && saved_mentions == mention_data
-                && saved_styles == style_data
+        if let Some(existing) = existing {
+            return if existing.conversation_id == input.conversation_id
+                && existing.body == input.body
+                && existing.mentions == mention_data
+                && existing.styles == style_data
             {
-                Ok(id)
+                Ok(existing.id)
             } else {
                 Err(CoreError::Invalid)
             };

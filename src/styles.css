@@ -336,6 +336,31 @@
     outline-offset: -2px;
 }
 
+[data-glass-hover-layer] {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    background: color-mix(in srgb, var(--brand-soft) 78%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 18%, transparent);
+}
+
+[data-glass-hover-row]:has(> [aria-current="true"]) > [data-glass-hover-layer] {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 35%, transparent);
+}
+
+[data-glass-hover-motion] [data-glass-hover-layer] {
+    transform: scaleX(0.976);
+}
+
+@media (hover: hover) and (pointer: fine) {
+    :not([data-glass-hover-motion]) > [data-glass-hover-row]:hover > [data-glass-hover-layer] {
+        opacity: 1;
+    }
+}
+
 .conversation-workspace {
     --conversation-tint: var(--messenger-tint-light);
     --conversation-bubble: var(--messenger-bubble-light);
@@ -463,6 +488,13 @@
     width: 100%;
     height: 100%;
     object-fit: cover;
+}
+
+.conversation-background-layer[data-custom-wallpaper]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-color: color-mix(in srgb, var(--surface) 65%, transparent);
 }
 
 .conversation-frame:has(> [data-wallpaper-visible]) :is(.conversation-sidebar, .conversation-pane) {

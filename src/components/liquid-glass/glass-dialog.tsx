@@ -95,11 +95,8 @@ const PANE_DARK = { tintColor: '#000000', borderColor: '#ffffff', borderAlpha: 0
 // (One literal: Tailwind reads class names from the source as they are written.)
 const MOTION =
   '[transition:opacity_.2s_ease-out,scale_.6s_linear(0,0.094,0.303,0.54,0.752,0.914,1.02,1.076,1.094,1.089,1.07,1.048,1.027,1.011,1,0.993,0.991,0.991,0.993,0.995,1)] data-[starting-style]:scale-[0.92] data-[starting-style]:opacity-0 data-[ending-style]:scale-[0.97] data-[ending-style]:opacity-0 data-[ending-style]:[transition:opacity_.15s_cubic-bezier(0.23,1,0.32,1),scale_.15s_cubic-bezier(0.23,1,0.32,1)] motion-reduce:scale-100!'
-/** The buttons inside the pane: Popover's own. */
-const ACTION =
-  'inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-full px-5 text-sm font-semibold whitespace-nowrap outline-none transition-[background-color,scale] duration-150 select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#3291FF] active:scale-[0.97] motion-reduce:active:scale-100 disabled:cursor-not-allowed disabled:opacity-40 data-[pending]:opacity-60 [&_svg]:size-4 [&_svg]:shrink-0'
 const LOOK = {
-  quiet: 'bg-current/10 hover:bg-current/15',
+  quiet: '',
   solid:
     'bg-neutral-900 text-white hover:bg-neutral-800 group-data-[glass-tone=dark]/glass:bg-white group-data-[glass-tone=dark]/glass:text-neutral-900 group-data-[glass-tone=dark]/glass:hover:bg-neutral-200',
   destructive: 'bg-red-600 text-white hover:bg-red-700',
@@ -213,10 +210,27 @@ export function GlassDialogFooter({ className = '', ...rest }: { className?: str
  */
 export function GlassDialogClose({ variant = 'quiet', className = '', type, action, ...rest }: GlassDialogCloseProps) {
   const { Close: DialogClose } = useContext(Parts)
-  const look = `${ACTION} ${LOOK[variant]} ${className}`
-  // A press lights the pane where it lands, as a choice in a menu does.
-  if (type === 'submit') return <button data-glass-pick="" type="submit" className={look} {...(rest as ButtonHTMLAttributes<HTMLButtonElement>)} />
-  return <DialogClose data-glass-pick="" action={action} className={look} {...rest} />
+  const material = variant === 'quiet' ? 'clear' : 'tinted'
+  const look = `${LOOK[variant]} data-[pending]:opacity-60 ${className}`
+  if (type === 'submit') {
+    return (
+      <GlassButton asChild material={material} className={look}>
+        <button data-glass-pick="" type="submit" {...(rest as ButtonHTMLAttributes<HTMLButtonElement>)} />
+      </GlassButton>
+    )
+  }
+  return (
+    <DialogClose
+      data-glass-pick=""
+      action={action}
+      render={(props) => (
+        <GlassButton asChild material={material} className={look}>
+          <button {...props} />
+        </GlassButton>
+      )}
+      {...rest}
+    />
+  )
 }
 
 export default GlassDialog

@@ -6,6 +6,8 @@ pub enum CoreError {
     Storage,
     #[error("disk is full")]
     DiskFull,
+    #[error("media exceeds the download limit")]
+    TooLarge,
     #[error("secret store operation failed")]
     Vault,
     #[error("invalid request")]
@@ -56,6 +58,7 @@ impl From<CoreError> for AppError {
                 "Ổ đĩa lưu media đã đầy. Giải phóng dung lượng hoặc dọn media trong Tài khoản.",
                 false,
             ),
+            CoreError::TooLarge => ("too_large", "Tệp vượt giới hạn tải xuống.", false),
             CoreError::Storage => (
                 "storage_failed",
                 "Không thể truy cập dữ liệu trên máy.",

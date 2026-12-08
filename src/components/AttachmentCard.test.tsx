@@ -46,9 +46,17 @@ it("loads only a thumbnail until the original is opened, even if the thumbnail f
   const thumbnail = open.querySelector("img")!;
   expect(thumbnail).toHaveAttribute("src", "local-media/thumbnail/attachment");
   expect(thumbnail).toHaveAttribute("loading", "lazy");
+  expect(open.querySelector("[data-media-skeleton]")).toBeInTheDocument();
+  fireEvent.load(thumbnail);
+  expect(open.querySelector("[data-media-skeleton]")).toBeNull();
   expect(screen.queryByAltText("photo.png")).not.toBeInTheDocument();
   fireEvent.error(thumbnail);
   expect(open.querySelector("img")).toBeNull();
+  fireEvent.click(
+    screen.getByRole("button", { name: "Thử tải lại ảnh xem trước" }),
+  );
+  expect(open.querySelector("[data-media-skeleton]")).toBeInTheDocument();
+  fireEvent.error(open.querySelector("img")!);
   fireEvent.click(open);
   expect(screen.getByAltText("photo.png")).toHaveAttribute(
     "src",
@@ -56,6 +64,95 @@ it("loads only a thumbnail until the original is opened, even if the thumbnail f
   );
   fireEvent(screen.getByRole("dialog"), new Event("close"));
   expect(screen.queryByAltText("photo.png")).not.toBeInTheDocument();
+});
+
+it("shows an independent provider preview before requesting the original", async () => {
+  const download = vi.fn().mockResolvedValue(undefined);
+  render(
+    <AttachmentCard
+      file={{
+        id: "original",
+        kind: "image",
+        name: "photo.jpg",
+        mime: "image/jpeg",
+        size: null,
+        state: "pending",
+        fileId: null,
+        preview: {
+          id: "preview",
+          kind: "image",
+          name: "Ảnh xem trước",
+          mime: "image/jpeg",
+          size: 512,
+          state: "ready",
+          fileId: "small",
+        },
+      }}
+      download={download}
+    />,
+  );
+  const open = screen.getByRole("button", { name: "Mở ảnh photo.jpg" });
+  expect(open.querySelector("img")).toHaveAttribute("src", "local-media");
+  expect(download).not.toHaveBeenCalled();
+  fireEvent.click(open);
+  await waitFor(() => expect(download).toHaveBeenCalledOnce());
+});
+
+it("loads the stored animated sticker without replacing it with a static thumbnail", () => {
+  render(
+    <AttachmentCard
+      file={{
+        id: "sticker",
+        kind: "sticker",
+        name: "sticker.gif",
+        mime: "image/gif",
+        size: 512,
+        state: "ready",
+        fileId: "gif",
+      }}
+      download={vi.fn()}
+    />,
+  );
+  expect(
+    screen
+      .getByRole("button", { name: "Mở ảnh sticker.gif" })
+      .querySelector("img"),
+  ).toHaveAttribute("src", "local-media");
+});
+
+it("requests an uncached video on click and keeps the same frame while it downloads", async () => {
+  const download = vi.fn().mockResolvedValue(undefined);
+  const file = {
+    id: "video",
+    name: "clip.mp4",
+    kind: "video",
+    mime: "video/mp4",
+    size: 1024,
+    state: "pending",
+    fileId: null,
+  };
+  const { container, rerender } = render(
+    <AttachmentCard file={file} download={download} />,
+  );
+  expect(download).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Tải video" }));
+  await waitFor(() => expect(download).toHaveBeenCalledTimes(1));
+  rerender(
+    <AttachmentCard
+      file={{ ...file, state: "downloading" }}
+      download={download}
+    />,
+  );
+  expect(screen.getByRole("status")).toHaveTextContent("Đang chuẩn bị media");
+  expect(container.querySelector("[data-media-skeleton]")).toBeInTheDocument();
+  rerender(
+    <AttachmentCard
+      file={{ ...file, state: "ready", fileId: "clip" }}
+      download={download}
+    />,
+  );
+  expect(container.querySelector("[data-media-skeleton]")).toBeNull();
+  expect(container.querySelector("video")).toHaveClass("aspect-video");
 });
 
 it.each(["audio", "video"] as const)("does not preload %s", (kind) => {

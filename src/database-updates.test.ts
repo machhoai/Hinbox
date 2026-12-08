@@ -1,20 +1,43 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { watchDatabase } from "./database-updates";
-const calls = vi.hoisted(() => ({ invoke: vi.fn() }));
+const calls = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  listen: vi.fn(),
+  unlisten: vi.fn(),
+}));
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: calls.invoke,
   isTauri: () => true,
 }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: calls.listen }));
 const stops: Array<() => void> = [];
 beforeEach(() => {
   vi.useFakeTimers();
   calls.invoke.mockReset().mockResolvedValue("one");
+  calls.listen.mockReset().mockResolvedValue(calls.unlisten);
+  calls.unlisten.mockClear();
 });
 afterEach(() => {
   for (const stop of stops.splice(0)) stop();
   vi.useRealTimers();
 });
 const flush = () => vi.advanceTimersByTimeAsync(0);
+it("refreshes when a download settles without waiting for the regular poll", async () => {
+  const read = vi.fn().mockResolvedValue(undefined);
+  const stop = watchDatabase(read);
+  await flush();
+  const [event, settled] = calls.listen.mock.calls[0];
+  expect(event).toBe("media-download-settled");
+  calls.invoke.mockResolvedValue("two");
+  settled();
+  settled();
+  await vi.advanceTimersByTimeAsync(30);
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(calls.invoke).toHaveBeenCalledTimes(2);
+  stop();
+  await flush();
+  expect(calls.unlisten).toHaveBeenCalledOnce();
+});
 it("shares one revision timer and avoids unchanged heavy reads", async () => {
   const first = vi.fn().mockResolvedValue(undefined),
     second = vi.fn().mockResolvedValue(undefined);

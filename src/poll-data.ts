@@ -34,10 +34,10 @@ export function retainRows<T extends { id: string }>(
     : rows;
 }
 
-export function retainSnapshot(
-  previous: Snapshot | null,
-  incoming: Snapshot,
-): Snapshot {
+export function retainSnapshot<T extends Snapshot>(
+  previous: T | null,
+  incoming: T,
+): T {
   if (!previous) return incoming;
   return retainData(previous, {
     ...incoming,

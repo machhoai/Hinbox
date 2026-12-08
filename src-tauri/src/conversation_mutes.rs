@@ -358,7 +358,7 @@ mod tests {
         )
         .unwrap();
         let view = |db: &Database| {
-            db.conversations_by_id(&[id.clone()])
+            db.conversations_by_id(std::slice::from_ref(id))
                 .unwrap()
                 .remove(0)
                 .notification_mute

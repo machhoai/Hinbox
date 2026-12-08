@@ -1,12 +1,11 @@
 """Copy only this app's account reference records, read-only, into DPAPI staging."""
 import json
-from app_paths import app_database
-from pathlib import Path
+from app_paths import app_database, mobile_run_directory
 import sqlite3
 import sys
 from inspect_transfer import unprotect, protect_json
 
-root = Path(".g35/runs") / sys.argv[1]
+root = mobile_run_directory(sys.argv[1])
 key = unprotect(root / "transfer-key.dpapi")
 path = app_database()
 db = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)

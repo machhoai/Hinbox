@@ -48,6 +48,8 @@ pub struct Message {
     pub sender_name: String,
     pub sender_key: Option<String>,
     pub delivery_state: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub read_by: Option<crate::activity::MessageReaders>,
     pub fixture: bool,
     pub mentions: Vec<crate::mentions::Mention>,
     #[serde(skip_serializing_if = "std::collections::HashMap::is_empty")]

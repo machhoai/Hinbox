@@ -1,12 +1,16 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 
 type Reader = { run: () => void; retry: boolean };
 const readers = new Set<Reader>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 let revision: string | undefined;
 let generation = 0;
+let pollAgain = false;
+let mediaListener: Promise<UnlistenFn | undefined> | undefined;
 
 async function poll(token: number) {
+  timer = undefined;
   try {
     const next = await invoke<string>("get_ui_revision", { version: 1 });
     if (typeof next !== "string") throw new Error("Invalid database revision");
@@ -18,8 +22,10 @@ async function poll(token: number) {
     // A failed revision read must not hide actual message/receipt changes.
     if (token === generation) for (const reader of readers) reader.run();
   } finally {
-    if (token === generation && readers.size)
-      timer = setTimeout(() => void poll(token), 2000);
+    if (token === generation && readers.size) {
+      timer = setTimeout(() => void poll(token), pollAgain ? 30 : 2000);
+      pollAgain = false;
+    }
   }
 }
 
@@ -52,8 +58,19 @@ export function watchDatabase(
   const first = readers.size === 0;
   readers.add(reader);
   if (isTauri()) {
-    if (first) void poll(++generation);
-    else reader.run();
+    if (first) {
+      const token = ++generation;
+      mediaListener = listen("media-download-settled", () => {
+        if (token !== generation) return;
+        if (timer === undefined) {
+          pollAgain = true;
+          return;
+        }
+        clearTimeout(timer);
+        timer = setTimeout(() => void poll(token), 30);
+      }).catch(() => undefined);
+      void poll(token);
+    } else reader.run();
   } else reader.run();
   return () => {
     active = false;
@@ -61,7 +78,13 @@ export function watchDatabase(
     if (!readers.size) {
       generation++;
       clearTimeout(timer);
+      timer = undefined;
       revision = undefined;
+      pollAgain = false;
+      void mediaListener
+        ?.then((unlisten) => unlisten?.())
+        .catch(() => undefined);
+      mediaListener = undefined;
     }
   };
 }

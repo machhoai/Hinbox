@@ -10,14 +10,20 @@ import type { Message } from "../contracts";
 import { SharedMediaGroup } from "./SharedMediaGroup";
 const calls = vi.hoisted(() => ({
   page: vi.fn(),
+  queue: vi.fn(),
   visibleMedia: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("../api", () => ({ api: { sharedMediaPage: calls.page } }));
-vi.mock("../rich-api", () => ({
+vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tauri-apps/api/core")>()),
+  convertFileSrc: (id: string) => `uim://${id}`,
+}));
+vi.mock("../rich-api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../rich-api")>()),
   mediaURL: (id: string) => `uim://${id}`,
   mediaThumbnailURL: (id: string, attachment: string) =>
     `uim://${id}/thumbnail/${attachment}`,
-  richApi: { visibleMedia: calls.visibleMedia },
+  richApi: { queue: calls.queue, visibleMedia: calls.visibleMedia },
 }));
 afterEach(() => {
   cleanup();
@@ -111,4 +117,26 @@ it("waits for a section to open and retries a failed page", async () => {
   );
   await waitFor(() => expect(calls.page).toHaveBeenCalledTimes(2));
   expect(calls.visibleMedia).not.toHaveBeenCalled();
+});
+
+it("requests pending video from the gallery only on click", async () => {
+  const row = message(1);
+  Object.assign(row.rich!.attachments[0], {
+    kind: "video",
+    name: "clip.mp4",
+    state: "pending",
+    fileId: null,
+  });
+  calls.page.mockResolvedValue([row]);
+  calls.queue.mockResolvedValue("download-id");
+  render(<SharedMediaGroup conversationId="chat" kind="video" />);
+  const details = screen.getByText("Video").closest("details")!;
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+  const clip = await screen.findByRole("button", { name: "clip.mp4" });
+  expect(calls.queue).not.toHaveBeenCalled();
+  fireEvent.click(clip);
+  await waitFor(() =>
+    expect(calls.queue).toHaveBeenCalledWith("chat", "download", "a-1", ""),
+  );
 });

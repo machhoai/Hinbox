@@ -1,12 +1,12 @@
 """Validated, in-memory access to a mobile research snapshot. Never logs records."""
 import lzma
-from pathlib import Path
+from app_paths import mobile_run_directory
 import sqlite3
 from inspect_transfer import unprotect, decrypt_transfer, parse_toc, inspect
 
 
 def load_run(run):
-    root = Path(".g35/runs") / run
+    root = mobile_run_directory(run)
     key = unprotect(root / "transfer-key.dpapi")
     files = list((root / "staging").glob("*.dpapi"))
     if len(files) != 1:

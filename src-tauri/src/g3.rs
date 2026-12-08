@@ -37,8 +37,10 @@ pub fn g3_visible_media(
         .db
         .lock()
         .map_err(|_| CoreError::Storage)?
-        .set_visible_media(conversation_id, attachment_ids)
-        .map_err(Into::into)
+        .set_visible_media(conversation_id, attachment_ids)?;
+    state.live.wake_downloads();
+    state.messenger.wake_downloads();
+    Ok(())
 }
 #[tauri::command]
 pub fn g3_attachment(
@@ -54,6 +56,7 @@ pub fn g3_attachment(
             [attachment_id],
             |r| {
                 Ok(crate::rich::AttachmentView {
+                    preview: None,
                     id: r.get(0)?,
                     name: r.get(1)?,
                     kind: r.get(2)?,
@@ -305,12 +308,16 @@ pub fn g3_queue(
     styles: Option<Vec<crate::zalo_styles::ZaloStyle>>,
     state: tauri::State<'_, AppState>,
 ) -> Result<String, AppError> {
-    state
+    let id = state
         .db
         .lock()
         .map_err(|_| CoreError::Storage)?
-        .queue_operation_with_styles(&input, &styles.unwrap_or_default())
-        .map_err(Into::into)
+        .queue_operation_with_styles(&input, &styles.unwrap_or_default())?;
+    if input.operation == "download" {
+        state.live.wake_downloads();
+        state.messenger.wake_downloads();
+    }
+    Ok(id)
 }
 #[tauri::command]
 pub fn g3_operations(
@@ -461,7 +468,7 @@ pub fn asset(
     let id = id.to_owned();
     let db = context.app_handle().state::<AppState>().db.clone();
     tauri::async_runtime::spawn(async move {
-        static THUMBNAILS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+        static THUMBNAILS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
         let _permit = if attachment.is_some() {
             Some(THUMBNAILS.acquire().await.expect("semaphore stays open"))
         } else {

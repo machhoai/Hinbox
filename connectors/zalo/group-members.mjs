@@ -59,13 +59,18 @@ export function zaloGroupMembers(threadId, group) {
       )
     : [];
   const declared = group.memberIds?.length ? group.memberIds : versions;
-  const complete =
-    group.hasMoreMember === 0 &&
+  const totalMember =
     Number.isSafeInteger(group.totalMember) &&
     group.totalMember > 0 &&
     group.totalMember <= 2000 &&
+    group.totalMember >= names.size
+      ? group.totalMember
+      : undefined;
+  const complete =
+    group.hasMoreMember === 0 &&
+    totalMember !== undefined &&
     Array.isArray(declared) &&
-    declared.length === group.totalMember &&
+    declared.length === totalMember &&
     new Set(declared).size === declared.length &&
     declared.every((id) => typeof id === "string" && uid.test(id)) &&
     [...names.keys()].every((id) => declared.includes(id));
@@ -73,6 +78,7 @@ export function zaloGroupMembers(threadId, group) {
   return {
     threadId,
     complete,
+    ...(totalMember === undefined ? {} : { totalMember }),
     members: ids
       .slice(0, 2000)
       .map((sourceId) => ({ sourceId, name: names.get(sourceId) ?? "" })),

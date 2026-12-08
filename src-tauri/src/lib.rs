@@ -3,6 +3,7 @@ mod aliases;
 mod avatars;
 mod contacts;
 mod conversation_mutes;
+mod conversation_wallpaper;
 mod database;
 mod domain;
 mod error;
@@ -230,11 +231,11 @@ async fn get_messenger_connection(
 #[tauri::command]
 async fn connect_messenger(
     version: u8,
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<live::ConnectionView, AppError> {
     check_version(version)?;
-    let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../connectors/messenger/worker.mjs");
+    let path = connector_directory(&app)?.join("messenger/worker.mjs");
     state
         .messenger
         .start(&path, state.db.clone(), state.vault.clone())
@@ -366,19 +367,22 @@ async fn connect_zalo(
     state: tauri::State<'_, AppState>,
 ) -> Result<live::ConnectionView, AppError> {
     check_version(version)?;
-    let path = if cfg!(debug_assertions) {
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../connectors/zalo/worker.mjs")
-    } else {
-        app.path()
-            .resource_dir()
-            .map_err(|_| CoreError::Connector)?
-            .join("_up_/connectors/zalo/worker.mjs")
-    };
+    let path = connector_directory(&app)?.join("zalo/worker.mjs");
     state
         .live
         .start(&path, state.db.clone(), state.vault.clone())
         .await
         .map_err(Into::into)
+}
+
+fn connector_directory(app: &tauri::AppHandle) -> Result<std::path::PathBuf, CoreError> {
+    if cfg!(debug_assertions) {
+        return Ok(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../connectors"));
+    }
+    app.path()
+        .resource_dir()
+        .map(|path| path.join("_up_/connectors"))
+        .map_err(|_| CoreError::Connector)
 }
 #[tauri::command]
 async fn sync_zalo(version: u8, state: tauri::State<'_, AppState>) -> Result<(), AppError> {
@@ -462,6 +466,20 @@ async fn get_ui_revision(
     .await
     .map_err(|_| CoreError::Storage)?
     .map_err(Into::into)
+}
+#[tauri::command]
+fn get_messenger_read_markers(
+    version: u8,
+    conversation_id: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<Vec<activity::MessengerReadMarker>, AppError> {
+    check_version(version)?;
+    state
+        .db
+        .lock()
+        .map_err(|_| CoreError::Storage)?
+        .messenger_read_markers(&conversation_id)
+        .map_err(Into::into)
 }
 #[tauri::command]
 fn get_messages(
@@ -613,8 +631,8 @@ pub fn run() {
             let state = AppState {
                 db: db.clone(),
                 vault: Arc::new(Mutex::new(vault)),
-                live: live::LiveManager::default(),
-                messenger: live::LiveManager::new("messenger"),
+                live: live::LiveManager::default().with_app(app.handle()),
+                messenger: live::LiveManager::new("messenger").with_app(app.handle()),
                 notifications: notifications::start(app.handle().clone(),root.join("notifications.enabled"),notify_rx,db.clone()),
                 mobile_sync: mobile_sync::MobileSync::default(),
                 phone_lookup: Mutex::new(None),
@@ -623,7 +641,7 @@ pub fn run() {
             #[cfg(debug_assertions)]
             {let diagnostic_root=std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.g2");
              if std::fs::create_dir_all(&diagnostic_root).is_ok(){let _=std::fs::write(diagnostic_root.join("runtime.json"),serde_json::to_vec(&serde_json::json!({"pid":std::process::id(),"dataDir":root,"schemaVersion":state.db.lock().ok().and_then(|db|db.stored_version().ok()),"databaseFile":state.db.lock().ok().and_then(|db|db.file_path().ok())})).unwrap_or_default());}}
-            let connectors=if cfg!(debug_assertions){std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../connectors")}else{app.path().resource_dir()?.join("_up_/connectors")};
+            let connectors=connector_directory(app.handle())?;
             #[cfg(debug_assertions)]
             if let Ok(db)=state.db.lock(){avatars::diagnostics(&db);media_store::binary_diagnostics(&db);}
             image_decode::repair_cache(state.db.clone());
@@ -633,6 +651,9 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            conversation_wallpaper::get_conversation_wallpaper,
+            conversation_wallpaper::pick_conversation_wallpaper,
+            conversation_wallpaper::clear_conversation_wallpaper,
             messenger_mailbox::read_messenger_mailbox,
             messenger_mailbox::read_messenger_mailbox_history,
             messenger_theme::read_messenger_theme,
@@ -670,6 +691,7 @@ pub fn run() {
             get_outbox,
             update_outbox,
             get_messages,
+            get_messenger_read_markers,
             get_message_page,
             get_shared_media_page,
             mark_read_local,

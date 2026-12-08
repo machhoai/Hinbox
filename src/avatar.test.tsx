@@ -139,6 +139,75 @@ it("uses initials without requesting a photo when identity is unavailable", () =
   expect(calls.invoke).not.toHaveBeenCalled();
 });
 
+it.each([
+  { total: 2, photos: 2, remaining: null },
+  { total: 3, photos: 3, remaining: null },
+  { total: 4, photos: 4, remaining: null },
+  { total: 5, photos: 3, remaining: 2 },
+  { total: 11, photos: 3, remaining: 8 },
+])(
+  "shows $photos round member photos for a Zalo group of $total",
+  async ({ total, photos, remaining }) => {
+    calls.invoke.mockResolvedValue({
+      id,
+      fileId: null,
+      state: "unavailable",
+      reason: "no_photo",
+      group: {
+        total,
+        loading: false,
+        members: Array.from({ length: photos }, (_, index) => ({
+          name: `Member ${index}`,
+          fileId: photo,
+        })),
+      },
+    });
+    const view = render(
+      <Avatar
+        name="Zalo group"
+        platform="zalo"
+        conversationId={`zalo-group-of-${total}`}
+      />,
+    );
+    await waitFor(() =>
+      expect(
+        view.container.querySelectorAll(`.rounded-full > img[src$="${photo}"]`),
+      ).toHaveLength(photos),
+    );
+    expect(view.getByTitle(`${total} thành viên`).textContent).toBe(
+      remaining?.toString() ?? "",
+    );
+    expect(calls.invoke).toHaveBeenCalledOnce();
+  },
+);
+
+it("uses a member's initials when their photo fails and keeps the remaining count", async () => {
+  calls.invoke.mockResolvedValue({
+    id,
+    fileId: null,
+    state: "unavailable",
+    reason: "no_photo",
+    group: {
+      total: 11,
+      members: [{ name: "An Bùi", fileId: photo }],
+      loading: false,
+    },
+  });
+  const view = render(
+    <Avatar
+      name="Zalo group"
+      platform="zalo"
+      conversationId="zalo-group-broken-member-photo"
+    />,
+  );
+  await waitFor(() =>
+    expect(view.container.querySelector(`img[src$="${photo}"]`)).not.toBeNull(),
+  );
+  fireEvent.error(view.container.querySelector(`img[src$="${photo}"]`)!);
+  expect(view.getByText("AB")).toBeInTheDocument();
+  expect(view.getByText("8")).toBeInTheDocument();
+});
+
 it("waits for visibility before requesting a photo", async () => {
   let visible: IntersectionObserverCallback = () => {};
   vi.stubGlobal(

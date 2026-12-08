@@ -69,6 +69,21 @@ fn busy(phase: &str) -> bool {
 fn project() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
+pub(crate) fn runs_directory(data_dir: &Path) -> PathBuf {
+    if cfg!(debug_assertions) {
+        project().join(".g35/runs")
+    } else {
+        data_dir.join("mobile-sync/runs")
+    }
+}
+fn database_directory(db: &Mutex<crate::database::Database>) -> Result<PathBuf, CoreError> {
+    db.lock()
+        .map_err(|_| CoreError::Storage)?
+        .file_path()?
+        .parent()
+        .map(Path::to_path_buf)
+        .ok_or(CoreError::Storage)
+}
 fn preview_without_live_lock(
     plan: &mobile_import::Plan,
     db: &Arc<Mutex<crate::database::Database>>,
@@ -119,10 +134,12 @@ async fn command(
     args: &[String],
     cancel: &AtomicBool,
     root: &Path,
+    runtime: &Path,
 ) -> Result<(), CoreError> {
     let mut cmd = tokio::process::Command::new(program);
     cmd.args(args)
-        .current_dir(project())
+        .current_dir(runtime)
+        .env("UNIFIEDINBOX_MOBILE_RUNS", runs_directory(root))
         .env("UNIFIEDINBOX_APP_DATA", root)
         .env("UNIFIEDINBOX_DATABASE", root.join("inbox.sqlite3"))
         .stdout(std::process::Stdio::null())
@@ -166,27 +183,30 @@ pub fn cancel_mobile_sync(version: u8, state: tauri::State<'_, AppState>) -> Res
 #[tauri::command]
 pub async fn start_mobile_sync(
     version: u8,
+    app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<View, AppError> {
     crate::domain::check_version(version)?;
-    let root = state
-        .db
-        .lock()
-        .map_err(|_| CoreError::Storage)?
-        .file_path()?
+    let connector_dir = crate::connector_directory(&app)?;
+    let runtime = connector_dir
         .parent()
-        .ok_or(CoreError::Storage)?
+        .ok_or(CoreError::Connector)?
         .to_path_buf();
-    let python = project().join(".g35/venv/Scripts/python.exe");
-    if !python.is_file() || !project().join(".g35/upstream/runtime/index.js").is_file() {
+    let root = database_directory(&state.db)?;
+    let python = runtime.join(if cfg!(debug_assertions) {
+        ".g35/venv/Scripts/python.exe"
+    } else {
+        "python/python.exe"
+    });
+    if !python.is_file() || !runtime.join(".g35/upstream/runtime/index.js").is_file() {
         return Err(AppError {
             code: "mobile_setup_required",
-            message: "Chưa chuẩn bị bộ đọc lịch sử. Chạy pnpm g35:prepare và cài môi trường G3.5 trước.",
+            message: "Không tìm thấy bộ đọc lịch sử tin nhắn Zalo từ điện thoại.",
             retryable: false,
         });
     }
     let run = uuid::Uuid::new_v4().to_string();
-    let dir = project().join(".g35/runs").join(&run);
+    let dir = runs_directory(&root).join(&run);
     let cancel = Arc::new(AtomicBool::new(false));
     {
         let mut j = state
@@ -213,7 +233,7 @@ pub async fn start_mobile_sync(
             std::fs::create_dir_all(&dir)?;
             if live.status(&vault)?.phase != "connected" {
                 live.start(
-                    &project().join("connectors/zalo/worker.mjs"),
+                    &connector_dir.join("zalo/worker.mjs"),
                     db.clone(),
                     vault.clone(),
                 )
@@ -298,6 +318,7 @@ pub async fn start_mobile_sync(
                 &["scripts/g35/mobile_inventory.py".into(), run.clone()],
                 &cancel,
                 &root,
+                &runtime,
             )
             .await?;
             phase(&job, "mapping");
@@ -329,6 +350,7 @@ pub async fn start_mobile_sync(
                 &["scripts/g35/app_reference.py".into(), run.clone()],
                 &cancel,
                 &root,
+                &runtime,
             )
             .await?;
             command(
@@ -340,6 +362,7 @@ pub async fn start_mobile_sync(
                 ],
                 &cancel,
                 &root,
+                &runtime,
             )
             .await?;
             let job = job.clone();
@@ -400,6 +423,7 @@ pub async fn resume_mobile_sync(
     state: tauri::State<'_, AppState>,
 ) -> Result<View, AppError> {
     crate::domain::check_version(version)?;
+    let runs_root = runs_directory(&database_directory(&state.db)?);
     let job = state.mobile_sync.job.clone();
     let db = state.db.clone();
     let cancel = {
@@ -413,7 +437,7 @@ pub async fn resume_mobile_sync(
     };
     let worker_job = job.clone();
     let result = tauri::async_runtime::spawn_blocking(move || -> Result<View, CoreError> {
-        let mut runs = std::fs::read_dir(project().join(".g35/runs"))?
+        let mut runs = std::fs::read_dir(runs_root)?
             .filter_map(Result::ok)
             .filter(|e| {
                 e.file_type().is_ok_and(|t| t.is_dir())
@@ -455,9 +479,11 @@ pub async fn resume_mobile_sync(
     }
     result.map_err(Into::into)
 }
+
 #[tauri::command]
 pub fn apply_mobile_sync(version: u8, state: tauri::State<'_, AppState>) -> Result<(), AppError> {
     crate::domain::check_version(version)?;
+    let runs_root = runs_directory(&database_directory(&state.db)?);
     let vault_root = state
         .vault
         .lock()
@@ -480,12 +506,8 @@ pub fn apply_mobile_sync(version: u8, state: tauri::State<'_, AppState>) -> Resu
     let db = state.db.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let result = (|| -> Result<Value, CoreError> {
-            let (plan, hash) = mobile_import::load(
-                &project()
-                    .join(".g35/runs")
-                    .join(run)
-                    .join("import-plan.dpapi"),
-            )?;
+            let (plan, hash) =
+                mobile_import::load(&runs_root.join(run).join("import-plan.dpapi"))?;
             let path = {
                 let db = db.lock().map_err(|_| CoreError::Storage)?;
                 db.file_path()?

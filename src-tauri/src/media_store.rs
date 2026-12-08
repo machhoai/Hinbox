@@ -290,6 +290,10 @@ impl MediaStore {
         let mut bytes = Vec::new();
         opened.take(MAX_BYTES + 1).read_to_end(&mut bytes)?;
         let (mut mime, mut kind) = detect(&bytes, &name);
+        if (expected_kind == "image" || expected_kind == "sticker") && kind != "image" {
+            let _ = fs::remove_file(self.path(temporary_id)?);
+            return Err(CoreError::Invalid);
+        }
         if expected_kind == "audio" {
             match mime.as_str() {
                 "video/mp4" => {

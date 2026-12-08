@@ -17,8 +17,16 @@ const calls = vi.hoisted(() => ({
   mentionDraft: async (id: string) => ({ body: await calls.draft(id), mentions: [] }),
   saveDraft: vi.fn(),
   setConversationMute: vi.fn(),
+  wallpaper: vi.fn(),
+  removeGroupWallpaper: vi.fn(),
+  messengerTheme: vi.fn(),
 }));
 vi.mock("./api", () => ({ api: calls, errorText: () => "Lỗi thử nghiệm" }));
+vi.mock("./conversation-wallpaper", () => ({
+  useConversationWallpaper: calls.wallpaper,
+  removeGroupWallpaper: calls.removeGroupWallpaper,
+}));
+vi.mock("./messenger-theme", () => ({ useMessengerTheme: calls.messengerTheme }));
 const conversation = {
   id: "conversation-one",
   platform: "messenger" as const,
@@ -49,6 +57,8 @@ beforeEach(() => {
   localStorage.removeItem("unified-inbox.groups.v1");
   useUI.setState({ selected: null, filter: "all", query: "" });
   calls.snapshot.mockResolvedValue(empty);
+  calls.wallpaper.mockReturnValue({ image: null, available: false, busy: false, error: "", change: vi.fn() });
+  calls.removeGroupWallpaper.mockResolvedValue(undefined);
   calls.messages.mockResolvedValue([
     {
       id: "m1",
@@ -95,6 +105,33 @@ it("has no demo entry points and sends an empty inbox to account settings", () =
   expect(
     screen.queryByRole("button", { name: "Chạy kiểm tra hệ thống" }),
   ).not.toBeInTheDocument();
+});
+
+it("totals unread messages in every group, including members outside the inbox page", async () => {
+  const older = { ...conversation, id: "older-thread", title: "Hội thoại cũ", unread: 5 };
+  localStorage.setItem("unified-inbox.groups.v1", JSON.stringify([
+    { id: "group-work", name: "Công việc", icon: "work", conversations: [conversation.id, older.id] },
+    { id: "group-family", name: "Gia đình", icon: "home", conversations: [older.id] },
+  ]));
+  calls.snapshot.mockResolvedValue({
+    ...empty,
+    conversations: [{ ...conversation, unread: 2 }, older],
+    supplementalConversationIds: [older.id],
+  });
+  render(<App />);
+
+  const work = screen.getByRole("button", { name: "Công việc" });
+  const family = screen.getByRole("button", { name: "Gia đình" });
+  await waitFor(() => expect(work).toHaveAccessibleDescription("7 tin nhắn chưa đọc"));
+  expect(family).toHaveAccessibleDescription("5 tin nhắn chưa đọc");
+  expect(calls.snapshot).toHaveBeenCalledWith(1, [conversation.id, older.id]);
+  expect(screen.queryByRole("radio", { name: /^Hội thoại cũ/ })).not.toBeInTheDocument();
+
+  fireEvent.click(family);
+  expect(await screen.findByRole("radio", { name: /^Hội thoại cũ/ })).toBeInTheDocument();
+  act(() => { window.dispatchEvent(new CustomEvent("inbox-read", { detail: older.id })); });
+  expect(work).toHaveAccessibleDescription("2 tin nhắn chưa đọc");
+  expect(family).not.toHaveAttribute("aria-description");
 });
 
 it("prevents duplicate group names while creating or editing a group", async () => {
@@ -177,6 +214,63 @@ it("shows platform account settings", () => {
         screen.getByRole("article", { name: "Tài khoản " + name }),
       ).getByRole("heading", { name }),
     ).toBeInTheDocument();
+});
+
+it("prioritizes the conversation, then the open group's wallpaper, then the common wallpaper", async () => {
+  const custom = "data:image/jpeg;base64,custom";
+  const workWallpaper = "data:image/jpeg;base64,work";
+  const themed = { ...conversation, id: "themed", title: "Bình" };
+  localStorage.setItem("unified-inbox.groups.v1", JSON.stringify([
+    { id: "group-work", name: "Công việc", icon: "work", conversations: [conversation.id, themed.id] },
+    { id: "group-home", name: "Gia đình", icon: "home", conversations: [] },
+  ]));
+  vi.stubGlobal("Image", function () {
+    return Object.assign(document.createElement("img"), {
+      decode: () => Promise.resolve(),
+    });
+  });
+  calls.wallpaper.mockImplementation((id) => ({
+    image: id === "group-work" ? workWallpaper : id === undefined ? custom : null,
+    available: id !== null,
+    loading: false,
+    busy: false,
+    error: "",
+    change: vi.fn(),
+  }));
+  calls.messengerTheme.mockImplementation((id) => id === themed.id
+    ? { wallpaper: { light: { gradient: "linear-gradient(#112233, #334455)" }, dark: { gradient: "linear-gradient(#112233, #334455)" } } }
+    : null);
+  calls.snapshot.mockResolvedValue({ ...empty, conversations: [conversation, themed] });
+  const { container } = render(<App />);
+  const background = container.querySelector(".conversation-background")!;
+  await waitFor(() => expect(background.querySelector("img")).toHaveAttribute("src", custom));
+  expect(background.querySelector(".conversation-background-layer")).toHaveAttribute("data-custom-wallpaper");
+
+  const work = screen.getByRole("button", { name: "Công việc" });
+  fireEvent.click(work);
+  await waitFor(() => expect(background.querySelector("img")).toHaveAttribute("src", workWallpaper));
+
+  fireEvent.contextMenu(work);
+  const edit = await screen.findByRole("dialog", { name: "Chỉnh sửa nhóm" });
+  fireEvent.click(within(edit).getByRole("button", { name: "Ảnh nền nhóm" }));
+  const editor = await screen.findByRole("dialog", { name: "Ảnh nền nhóm" });
+  expect(within(editor).getByRole("img", { name: "Xem trước ảnh nền nhóm" })).toHaveAttribute("src", workWallpaper);
+  fireEvent.click(within(editor).getByRole("button", { name: "Xong" }));
+  fireEvent.click(within(await screen.findByRole("dialog", { name: "Chỉnh sửa nhóm" })).getByRole("button", { name: "Hủy" }));
+  // Closing the group dialog returns focus and releases its modal inert state.
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+  fireEvent.click(await screen.findByRole("radio", { name: /^Bình/ }));
+  await waitFor(() => expect(background.querySelector(".conversation-background-layer")).not.toHaveAttribute("data-custom-wallpaper"));
+  expect(background.querySelector("img")).toBeNull();
+  expect(background.querySelector<HTMLElement>(".conversation-background-layer")?.style.backgroundImage).toContain("linear-gradient");
+
+  fireEvent.click(screen.getByRole("button", { name: "Gia đình" }));
+  await waitFor(() => expect(background.querySelector("img")).toHaveAttribute("src", custom));
+
+  fireEvent.click(screen.getByRole("button", { name: "Hệ thống" }));
+  expect(screen.getByRole("img", { name: "Xem trước ảnh nền hội thoại" })).toHaveAttribute("src", custom);
+  await waitFor(() => expect(background).not.toHaveAttribute("data-wallpaper-visible"));
 });
 it("persists real conversation pinning without saving a draft", async () => {
   calls.snapshot.mockResolvedValue({ ...empty, conversations: [conversation] });

@@ -15,11 +15,14 @@ export async function loadAvatar(
   refresh = false,
   contactId?: string,
   lookupId?: string,
+  readerKey?: string,
 ): Promise<View> {
   const old = cache.get(key);
   if (old?.pending) return old.pending;
   const waiting =
-    old?.value && ["pending", "fetching"].includes(old.value.state);
+    old?.value &&
+    (["pending", "fetching"].includes(old.value.state) ||
+      old.value.group?.loading);
   if (
     !refresh &&
     old?.value &&
@@ -36,6 +39,7 @@ export async function loadAvatar(
             version: 1,
             conversationId,
             messageId: messageId ?? null,
+            ...(readerKey ? { readerKey } : {}),
             refresh,
           })
   )
@@ -66,14 +70,15 @@ export function useAvatar(
   enabled = true,
   contactId?: string,
   lookupId?: string,
+  readerKey?: string,
 ) {
-  const [element, setElement] = useState<HTMLDivElement | null>(null);
+  const [element, setElement] = useState<HTMLElement | null>(null);
   const key = lookupId
     ? `phone-lookup:${lookupId}`
     : contactId
       ? `contact:${contactId}`
       : conversationId
-        ? `${conversationId}/${messageId ? (senderKey ?? messageId) : "conversation"}`
+        ? `${conversationId}/${readerKey ? `reader:${readerKey}` : messageId ? (senderKey ?? messageId) : "conversation"}`
         : "";
   const [snapshot, setSnapshot] = useState<{ key: string; value: View }>({
     key: "",
@@ -100,6 +105,7 @@ export function useAvatar(
         false,
         contactId,
         lookupId,
+        readerKey,
       );
       const next = { key, value };
       if (active && !equalData(snapshotRef.current, next)) {
@@ -128,11 +134,21 @@ export function useAvatar(
       clearInterval(timer);
       observer?.disconnect();
     };
-  }, [key, conversationId, messageId, enabled, element, contactId, lookupId]);
+  }, [
+    key,
+    conversationId,
+    messageId,
+    enabled,
+    element,
+    contactId,
+    lookupId,
+    readerKey,
+  ]);
   const file = snapshot.key === key ? snapshot.value.fileId : null;
   return {
     ref: setElement,
     fileId: file && failed !== file ? file : null,
+    group: snapshot.key === key ? snapshot.value.group : undefined,
     hint:
       snapshot.key === key && !file
         ? avatarHint(snapshot.value.reason)
@@ -147,6 +163,7 @@ export function useAvatar(
         true,
         contactId,
         lookupId,
+        readerKey,
       );
     },
   };

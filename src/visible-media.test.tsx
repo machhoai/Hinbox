@@ -12,15 +12,15 @@ function Tile({ id, timeline = false }: { id: string; timeline?: boolean }) {
   return <div ref={ref} data-testid={timeline ? "timeline" : id} />;
 }
 
-it("publishes only intersecting attachments, prioritizes the timeline, and clears the old viewport", async () => {
+it("prioritizes visible attachments over nearby ones and clears the old viewport", async () => {
   vi.useFakeTimers();
   const visibility = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
-  let intersect!: IntersectionObserverCallback;
+  const observers: IntersectionObserverCallback[] = [];
   vi.stubGlobal(
     "IntersectionObserver",
     class {
       constructor(callback: IntersectionObserverCallback) {
-        intersect = callback;
+        observers.push(callback);
       }
       observe() {}
       unobserve() {}
@@ -31,6 +31,7 @@ it("publishes only intersecting attachments, prioritizes the timeline, and clear
       <>
         <Tile id="gallery" />
         <Tile id="timeline" timeline />
+        <Tile id="nearby" />
         <Tile id="offscreen" />
       </>,
     );
@@ -44,18 +45,21 @@ it("publishes only intersecting attachments, prioritizes the timeline, and clear
       await vi.advanceTimersByTimeAsync(100);
     });
     expect(calls.visibleMedia).not.toHaveBeenCalled();
-    act(() =>
+    const [intersect, nearby] = observers;
+    act(() => {
+      nearby([change("nearby", true)], {} as IntersectionObserver);
       intersect(
         [change("gallery", true), change("timeline", true)],
         {} as IntersectionObserver,
-      ),
-    );
+      );
+    });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(100);
     });
     expect(calls.visibleMedia).toHaveBeenLastCalledWith("chat", [
       "timeline",
       "gallery",
+      "nearby",
     ]);
     act(() =>
       intersect([change("timeline", false)], {} as IntersectionObserver),
@@ -63,7 +67,10 @@ it("publishes only intersecting attachments, prioritizes the timeline, and clear
     await act(async () => {
       await vi.advanceTimersByTimeAsync(100);
     });
-    expect(calls.visibleMedia).toHaveBeenLastCalledWith("chat", ["gallery"]);
+    expect(calls.visibleMedia).toHaveBeenLastCalledWith("chat", [
+      "gallery",
+      "nearby",
+    ]);
     view.unmount();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(100);

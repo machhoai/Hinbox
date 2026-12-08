@@ -590,6 +590,8 @@ fn link_previews(row: &RichMessage, plan: &RichMetadataPlan) -> Vec<LinkPreview>
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AttachmentView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub preview: Option<Box<AttachmentView>>,
     pub error_code: Option<String>,
     pub id: String,
     pub name: String,
@@ -688,26 +690,35 @@ fn bounded(value: &str, max: usize) -> bool {
 }
 impl Database {
     pub fn rich_view(&self, id: &str) -> Result<RichView, CoreError> {
-        let mut q=self.connection.prepare("SELECT id,filename,kind,mime,size,state,cache_key,(SELECT error_code FROM operations WHERE operation='download' AND target_id=attachments.id ORDER BY created_at DESC,id DESC LIMIT 1),coalesce(source_key LIKE 'link-preview:%',0) FROM attachments WHERE message_id=?1 ORDER BY id")?;
-        let (thumbnails, attachments): (Vec<_>, Vec<_>) = q
-            .query_map([id], |r| {
-                Ok((
-                    AttachmentView {
-                        id: r.get(0)?,
-                        name: r.get(1)?,
-                        kind: r.get(2)?,
-                        mime: r.get(3)?,
-                        size: r.get(4)?,
-                        state: r.get(5)?,
-                        file_id: r.get(6)?,
-                        error_code: r.get(7)?,
-                    },
-                    r.get::<_, bool>(8)?,
-                ))
-            })?
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .partition(|(_, preview)| *preview);
+        let mut q=self.connection.prepare("SELECT id,filename,kind,mime,size,state,cache_key,(SELECT error_code FROM operations WHERE operation='download' AND target_id=attachments.id ORDER BY created_at DESC,id DESC LIMIT 1),source_key FROM attachments WHERE message_id=?1 ORDER BY id")?;
+        let mut media_previews = std::collections::HashMap::new();
+        let mut thumbnails = Vec::new();
+        let mut attachments = Vec::new();
+        for row in q.query_map([id], |r| {
+            Ok((
+                AttachmentView {
+                    preview: None,
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    kind: r.get(2)?,
+                    mime: r.get(3)?,
+                    size: r.get(4)?,
+                    state: r.get(5)?,
+                    file_id: r.get(6)?,
+                    error_code: r.get(7)?,
+                },
+                r.get::<_, Option<String>>(8)?,
+            ))
+        })? {
+            let (file, key) = row?;
+            match key.as_deref() {
+                Some(key) if key.starts_with("link-preview:") => thumbnails.push(file),
+                Some(key) if key.starts_with("media-preview:") => {
+                    media_previews.insert(key["media-preview:".len()..].to_owned(), Box::new(file));
+                }
+                _ => attachments.push((file, key)),
+            }
+        }
         let mut q=self.connection.prepare("SELECT reaction,count(*),max(mine) FROM reactions WHERE message_id=?1 AND reaction<>'' GROUP BY reaction ORDER BY reaction")?;
         let mut reactions = Vec::new();
         for row in q.query_map([id], |r| {
@@ -753,7 +764,7 @@ impl Database {
             })
             .unwrap_or_default();
         let mut link_previews = displayed_links(previews, link_body);
-        for (file, _) in thumbnails {
+        for file in thumbnails {
             if let Some(preview) = link_previews
                 .iter_mut()
                 .find(|preview| preview.thumbnail_id.as_deref() == Some(&file.id))
@@ -776,7 +787,13 @@ impl Database {
                 [id],
                 |r| r.get(0),
             )?,
-            attachments: attachments.into_iter().map(|(file, _)| file).collect(),
+            attachments: attachments
+                .into_iter()
+                .map(|(mut file, key)| {
+                    file.preview = key.and_then(|key| media_previews.remove(&key));
+                    file
+                })
+                .collect(),
             link_previews,
             zalo_styles,
             reactions,
@@ -1275,24 +1292,38 @@ impl Database {
                 }
             } else if operation == "download" {
                 let target = target.as_deref().ok_or(CoreError::Invalid)?;
-                let size: Option<i64> = self.connection.query_row(
-                    "SELECT size FROM attachments WHERE id=?1",
+                let (size, key, state, source, time, source_key, kind): (Option<i64>, String, String, String, i64, Option<String>, String) = self.connection.query_row(
+                    "SELECT a.size,a.private_key,a.state,m.source_id,m.source_time,a.source_key,a.kind
+                     FROM attachments a JOIN messages m ON m.id=a.message_id WHERE a.id=?1",
                     [target],
-                    |r| r.get(0),
+                    |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?,r.get(5)?,r.get(6)?)),
                 )?;
+                if size.is_some_and(|size| size > crate::media_store::MAX_BYTES as i64) {
+                    return Err(CoreError::TooLarge);
+                }
                 self.media_store
                     .as_ref()
                     .ok_or(CoreError::Storage)?
                     .ensure_space(size.filter(|n| *n > 0).map(|n| n as u64).unwrap_or(1))?;
-                let (key, state): (String, String) = self.connection.query_row(
-                    "SELECT private_key,state FROM attachments WHERE id=?1",
-                    [target],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )?;
                 if state == "recalled" {
                     return Err(CoreError::Invalid);
                 }
                 command["descriptor"] = vault.attachment(&key)?;
+                if platform == "messenger" {
+                    command["targetMessageId"] = json!(source);
+                    command["attachmentKey"] = json!(source_key);
+                    command["attachmentKind"] = json!(kind);
+                    command["mediaTime"] = json!(time);
+                    let next: Option<(String,i64)> = self.connection.query_row(
+                        "SELECT source_id,source_time FROM messages
+                         WHERE conversation_id=?1 AND source_time>?2 ORDER BY source_time,id LIMIT 1",
+                        params![cid,time], |row| Ok((row.get(0)?,row.get(1)?)),
+                    ).optional()?;
+                    if let Some((id, time)) = next {
+                        command["beforeId"] = json!(id);
+                        command["before"] = json!(time);
+                    }
+                }
                 let temporary = uuid::Uuid::new_v4().to_string();
                 let mut value = payload.clone();
                 value["temporaryId"] = json!(temporary);
@@ -1322,10 +1353,10 @@ impl Database {
         let command = match built {
             Ok(command) => command,
             Err(error) => {
-                let code = if matches!(error, CoreError::DiskFull) {
-                    "disk_full"
-                } else {
-                    "context_missing"
+                let code = match error {
+                    CoreError::DiskFull => "disk_full",
+                    CoreError::TooLarge => "too_large",
+                    _ => "context_missing",
                 };
                 self.connection.execute("UPDATE operations SET state='failed',error_code=?2 WHERE id=?1 AND state='queued'",params![id,code])?;
                 if operation == "download" {
@@ -1360,6 +1391,9 @@ impl Database {
                     "invalid_media",
                     "too_large",
                     "download_failed",
+                    "media_expired",
+                    "media_source_blocked",
+                    "media_timeout",
                     "upload_failed",
                     "provider_failed",
                     "cancelled",
@@ -1394,6 +1428,8 @@ impl Database {
                 if let Err(error) = store.finish_download(self, &target, temp) {
                     if matches!(error, CoreError::DiskFull) {
                         code = Some("disk_full");
+                    } else if matches!(error, CoreError::Invalid) {
+                        code = Some("invalid_media");
                     }
                     settled = "failed";
                     self.connection.execute(

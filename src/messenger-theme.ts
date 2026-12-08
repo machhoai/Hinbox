@@ -41,7 +41,7 @@ type LoadedTheme = {
 type ThemeStyle = CSSProperties & {
   "--messenger-tint-light"?: string;
 };
-export type ConversationWallpaper = { image?: string; gradient?: string };
+export type ConversationWallpaper = { image?: string; gradient?: string; custom?: boolean };
 
 const refreshRetryMs = 10_000;
 const maxRefreshAttempts = 5;

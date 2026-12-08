@@ -182,8 +182,7 @@ func (h *productHost) richOperation(ctx context.Context, client *messagix.Client
 	}
 	if cmd.Operation == "download" {
 		var descriptor struct {
-			Type      string                             `json:"type"`
-			URL       string                             `json:"url"`
+			openMediaDescriptor
 			Transport *waMediaTransport.WAMediaTransport `json:"transport"`
 			MediaType whatsmeow.MediaType                `json:"mediaType"`
 		}
@@ -193,13 +192,43 @@ func (h *productHost) richOperation(ctx context.Context, client *messagix.Client
 		var data []byte
 		var e error
 		if descriptor.Type == "url" {
-			data, e = downloadOpen(ctx, descriptor.URL, gate)
-		} else if p != nil && descriptor.Type == "encrypted" && descriptor.Transport != nil && descriptor.Transport.GetAncillary().GetFileLength() <= maxMediaBytes {
-			data, e = p.client.DownloadFB(ctx, descriptor.Transport.GetIntegral(), descriptor.MediaType)
+			descriptor.Sticker = descriptor.Sticker || cmd.AttachmentKind == "sticker"
+			data, e = fetchMediaVariants(ctx, descriptor.openMediaDescriptor, gate)
+			if errors.Is(e, errMediaExpired) || errors.Is(e, errMediaSource) {
+				refresh, cancel := context.WithTimeout(ctx, 8*time.Second)
+				fresh, found := h.refreshMediaURL(refresh, client, cmd)
+				cancel()
+				if found {
+					data, e = fetchMediaVariants(ctx, fresh, gate)
+				}
+			}
+		} else if p != nil && descriptor.Type == "encrypted" && descriptor.Transport != nil {
+			if descriptor.Transport.GetAncillary().GetFileLength() > maxMediaBytes {
+				code = "too_large"
+				return
+			}
+			deadline := 50 * time.Second
+			if descriptor.Preview || cmd.AttachmentKind == "sticker" {
+				deadline = 18 * time.Second
+			}
+			attempt, cancel := context.WithTimeout(ctx, deadline)
+			data, e = p.client.DownloadFB(attempt, descriptor.Transport.GetIntegral(), descriptor.MediaType)
+			cancel()
+			if errors.Is(e, whatsmeow.ErrMediaDownloadFailedWith403) ||
+				errors.Is(e, whatsmeow.ErrMediaDownloadFailedWith404) ||
+				errors.Is(e, whatsmeow.ErrMediaDownloadFailedWith410) {
+				e = errMediaExpired
+			}
+			if descriptor.Preview && len(data) > 2*1024*1024 {
+				data, e = nil, errMediaTooLarge
+			}
 		} else {
 			return
 		}
-		code = "download_failed"
+		code = mediaDownloadError(e)
+		if len(data) > maxMediaBytes {
+			code = "too_large"
+		}
 		if e != nil || len(data) == 0 || len(data) > maxMediaBytes {
 			if ctx.Err() != nil {
 				state = "cancelled"

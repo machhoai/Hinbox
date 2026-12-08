@@ -65,6 +65,42 @@ func TestProductRestoresOwnReadWatermarksFromWebThreadSnapshots(t *testing.T) {
 	}
 }
 
+func TestProductPublishesParticipantReadWatermarksAndSeparatesEncryptedSelfReads(t *testing.T) {
+	h := productHost{ctx: context.Background(), catalog: newCatalog()}
+	h.catalog.selfID = 42
+	h.catalog.threads[17] = conversation{ID: 17, Type: table.ONE_TO_ONE}
+	h.catalog.threads[20] = conversation{ID: 20, JID: 120, Type: table.ENCRYPTED_OVER_WA_GROUP}
+	var received []productReceipt
+	h.writer = func(frame map[string]any) {
+		received = append(received, frame["receipts"].([]productReceipt)...)
+		if ack, ok := h.acks.LoadAndDelete(frame["id"]); ok {
+			close(ack.(chan struct{}))
+		}
+	}
+	h.openReceipts(&table.LSTable{
+		LSAddParticipantIdToGroupThread: []*table.LSAddParticipantIdToGroupThread{
+			{ThreadKey: 17, ContactId: 17, ReadWatermarkTimestampMs: 100, ReadActionTimestampMs: 120},
+			{ThreadKey: 20, ContactId: 51, ReadWatermarkTimestampMs: 200},
+		},
+	})
+	peer := waTypes.NewJID("17", waTypes.MessengerServer)
+	h.encryptedReceipt(&events.Receipt{
+		MessageSource: waTypes.MessageSource{Chat: peer, Sender: waTypes.NewJID("42", waTypes.MessengerServer)},
+		Type:          waTypes.ReceiptTypeRead, MessageIDs: []waTypes.MessageID{"incoming"},
+	})
+	h.encryptedReceipt(&events.Receipt{
+		MessageSource: waTypes.MessageSource{Chat: peer, Sender: peer},
+		Timestamp:     time.UnixMilli(250),
+		Type:          waTypes.ReceiptTypeRead, MessageIDs: []waTypes.MessageID{"outgoing"},
+	})
+	if len(received) != 4 ||
+		received[0] != (productReceipt{Thread: "17", Kind: "user", Through: 100, ReadAt: 120, State: "read", Actor: "17"}) ||
+		received[1].Thread != waTypes.NewJID("120", waTypes.GroupServer).String() || received[1].Kind != "group" ||
+		!received[2].SelfRead || received[3].SelfRead || received[3].Source != "outgoing" || received[3].ReadAt != 250 {
+		t.Fatalf("unexpected receipts: %#v", received)
+	}
+}
+
 func TestProductIDsAreStableProtocolUUIDs(t *testing.T) {
 	seen := map[string]bool{}
 	for i := 0; i < 100; i++ {

@@ -16,9 +16,13 @@
 // change `highlightClassName` to recolour the lens. COPY VERBATIM. MIT.
 
 import { SegmentedControl, SegmentedControlItem } from '@ui-sdk/react/segmented-control'
-import { Fragment, type HTMLAttributes, type ReactElement, type ReactNode } from 'react'
+import { useGSAP } from '@gsap/react'
+import gsap from 'gsap'
+import { Fragment, useRef, type HTMLAttributes, type ReactElement, type ReactNode } from 'react'
 
 import { GlassLens } from './glass-lens'
+
+gsap.registerPlugin(useGSAP)
 
 export type GlassTabOption<T extends string> = { value: T; label: ReactNode; icon?: ReactNode; accessory?: ReactNode; 'aria-label'?: string }
 
@@ -33,6 +37,7 @@ export type GlassTabsProps<T extends string> = {
     orientation?: 'horizontal' | 'vertical'
     children?: ReactNode
     renderRow?: (row: ReactElement, value: T) => ReactElement
+    animateRowHover?: boolean
     /** Classes of the selected (resting) pill; its background colour is the lens colour. */
     highlightClassName?: string
     className?: string
@@ -53,14 +58,65 @@ export function GlassTabs<T extends string>({
     orientation = 'horizontal',
     children,
     renderRow,
+    animateRowHover = false,
     highlightClassName = 'bg-white dark:bg-neutral-700',
     className = '',
     ...rootProps
 }: GlassTabsProps<T>) {
     const vertical = orientation === 'vertical'
+    const rootRef = useRef<HTMLDivElement>(null)
+    const rowHover = vertical && animateRowHover
+
+    useGSAP(() => {
+        const root = rootRef.current
+        const query = '(hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference)'
+        if (!rowHover || !root || !window.matchMedia?.(query)?.addEventListener) return
+
+        const motion = gsap.matchMedia()
+        motion.add(query, () => {
+            const onRowPointer = (event: PointerEvent) => {
+                if (event.pointerType === 'touch' || !(event.target instanceof Element)) return
+                const row = event.target.closest('[data-glass-hover-row]')
+                if (!row || (event.relatedTarget instanceof Node && row.contains(event.relatedTarget))) return
+                const layer = row.querySelector<HTMLElement>(':scope > [data-glass-hover-layer]')
+                if (!layer) return
+
+                const entering = event.type === 'pointerover'
+                gsap.to(layer, {
+                    opacity: entering ? 1 : 0,
+                    scaleX: entering ? 1 : 0.976,
+                    duration: entering ? 0.18 : 0.14,
+                    ease: 'power2.out',
+                    overwrite: true,
+                    ...(!entering && { clearProps: 'opacity,transform' }),
+                })
+            }
+
+            root.dataset.glassHoverMotion = ''
+            root.addEventListener('pointerover', onRowPointer)
+            root.addEventListener('pointerout', onRowPointer)
+            root.addEventListener('pointercancel', onRowPointer)
+
+            return () => {
+                root.removeEventListener('pointerover', onRowPointer)
+                root.removeEventListener('pointerout', onRowPointer)
+                root.removeEventListener('pointercancel', onRowPointer)
+                delete root.dataset.glassHoverMotion
+                const layers = root.querySelectorAll<HTMLElement>('[data-glass-hover-layer]')
+                gsap.killTweensOf(layers)
+                for (const layer of layers) {
+                    layer.style.removeProperty('opacity')
+                    layer.style.removeProperty('transform')
+                }
+            }
+        })
+        return () => motion.revert()
+    }, { scope: rootRef, dependencies: [rowHover], revertOnUpdate: true })
+
     return (
         <SegmentedControl<T>
             {...rootProps}
+            ref={rootRef}
             value={value}
             onValueChange={(next) => {
                 if (next !== null) onValueChange(next)
@@ -99,7 +155,11 @@ export function GlassTabs<T extends string>({
                 )
                 if (!vertical) return control
                 const row = (
-                    <div className={`group relative shrink-0 rounded-xl ${selected ? '' : 'hover:bg-[var(--brand-soft)]'}`}>
+                    <div
+                        data-glass-hover-row={rowHover ? '' : undefined}
+                        className={`group relative shrink-0 rounded-xl ${rowHover || selected ? '' : 'hover:bg-[var(--brand-soft)]'}`}
+                    >
+                        {rowHover && <span aria-hidden="true" data-glass-hover-layer="" />}
                         {control}
                         {o.accessory && <div className="absolute inset-y-0 right-1.5 z-20 flex items-center">{o.accessory}</div>}
                     </div>

@@ -4,10 +4,10 @@ import { watchDatabase } from "../database-updates";
 import { retainRows } from "../poll-data";
 import { api } from "../api";
 import type { Message } from "../contracts";
-import { mediaThumbnailURL, mediaURL, richApi } from "../rich-api";
+import { attachmentPreviewURL, mediaURL, richApi } from "../rich-api";
 import { Image, Video, Files, Music, Sticker, ChevronDown, X } from "../icons";
 import { EmojiText } from "./Emoji";
-import { AttachmentThumbnail } from "./AttachmentThumbnail";
+import { AttachmentThumbnail, MediaSkeleton } from "./AttachmentThumbnail";
 
 const kinds = {
   image: { label: "Ảnh", Icon: Image },
@@ -35,6 +35,8 @@ export function SharedMediaGroup({
   const [busy, setBusy] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState(false);
+  const [videoRequest, setVideoRequest] = useState<string>();
+  const [videoError, setVideoError] = useState<string>();
   const [preview, setPreview] = useState<
     NonNullable<Message["rich"]>["attachments"][number] | null
   >(null);
@@ -84,10 +86,10 @@ export function SharedMediaGroup({
         const waiting = rowsRef.current
           .filter((m) => !pageIds.has(m.id))
           .flatMap((m) =>
-            (m.rich?.attachments ?? []).filter(
-              (a) =>
-                a.kind === kind && ["pending", "downloading"].includes(a.state),
-            ),
+            (m.rich?.attachments ?? [])
+              .filter((a) => a.kind === kind)
+              .flatMap((a) => (a.preview ? [a, a.preview] : [a]))
+              .filter((a) => ["pending", "downloading"].includes(a.state)),
           )
           .slice(0, 100);
         const results = await Promise.allSettled(
@@ -109,9 +111,13 @@ export function SharedMediaGroup({
                     ...m,
                     rich: {
                       ...m.rich,
-                      attachments: m.rich.attachments.map(
-                        (a) => updates.get(a.id) ?? a,
-                      ),
+                      attachments: m.rich.attachments.map((a) => ({
+                        ...a,
+                        ...updates.get(a.id),
+                        preview: a.preview
+                          ? { ...a.preview, ...updates.get(a.preview.id) }
+                          : undefined,
+                      })),
                     },
                   }
                 : m,
@@ -197,52 +203,120 @@ export function SharedMediaGroup({
           }}
           className={`max-h-56 overflow-y-auto pb-3 pt-1 ${kind === "file" ? "space-y-2" : "grid grid-cols-3 gap-2"}`}
         >
-          {items.map(({ file, messageId }) => (
-            <MediaTile
-              key={file.id}
-              conversationId={conversationId}
-              attachmentId={file.id}
-              pending={open && kind !== "file" && file.state === "pending"}
-            >
-              <button
-                aria-label={file.name}
-                onClick={() => {
-                  if (
-                    kind !== "file" &&
-                    file.state === "ready" &&
-                    file.fileId
-                  ) {
-                    setPreview(file);
-                    return;
-                  }
-                  document
-                    .getElementById(`message-${messageId}`)
-                    ?.scrollIntoView({ block: "center", behavior: "smooth" });
-                }}
-                className={`relative flex w-full items-center justify-center overflow-hidden rounded-xl bg-[var(--surface)] text-xs hover:bg-[var(--selected)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)] ${kind === "file" ? "gap-2 p-2 text-left" : "aspect-square"}`}
+          {items.map(({ file, messageId }) => {
+            const src = attachmentPreviewURL(file);
+            const pendingPreview =
+              file.state !== "ready" &&
+              file.preview &&
+              ["pending", "downloading"].includes(file.preview.state)
+                ? file.preview
+                : undefined;
+            const pending = pendingPreview
+              ? pendingPreview.state === "pending"
+              : !src &&
+                kind !== "file" &&
+                kind !== "video" &&
+                file.state === "pending";
+            return (
+              <MediaTile
+                key={file.id}
+                conversationId={conversationId}
+                attachmentId={pendingPreview?.id ?? file.id}
+                pending={open && pending}
+                lightweight={!!pendingPreview || kind === "sticker"}
               >
-                {(kind === "image" || kind === "sticker") &&
-                file.state === "ready" &&
-                file.fileId ? (
-                  <AttachmentThumbnail
-                    className={`size-full ${kind === "sticker" ? "object-contain p-1" : "object-cover"}`}
-                    src={mediaThumbnailURL(file.fileId, file.id)}
-                  />
-                ) : (
-                  <Icon
-                    size={26}
-                    className="shrink-0 text-[var(--ink-muted)]"
-                  />
-                )}
-                {kind === "file" ? (
-                  <span className="min-w-0 flex-1 break-all">
-                    <EmojiText text={file.name} />
-                  </span>
+                <button
+                  aria-label={file.name}
+                  aria-busy={
+                    file.state === "downloading" ||
+                    videoRequest === file.id ||
+                    !!pendingPreview ||
+                    pending
+                  }
+                  disabled={
+                    kind === "video" &&
+                    file.state !== "ready" &&
+                    (file.state === "downloading" || videoRequest !== undefined)
+                  }
+                  title={
+                    kind === "video" && file.state === "failed"
+                      ? "Thử tải lại video"
+                      : kind === "video" && file.state === "pending"
+                        ? "Tải video"
+                        : undefined
+                  }
+                  onClick={() => {
+                    if (
+                      kind !== "file" &&
+                      file.state === "ready" &&
+                      file.fileId
+                    ) {
+                      setPreview(file);
+                      return;
+                    }
+                    if (
+                      kind === "video" &&
+                      ["pending", "failed"].includes(file.state)
+                    ) {
+                      setVideoError(undefined);
+                      setVideoRequest(file.id);
+                      void richApi
+                        .queue(conversationId, "download", file.id, "")
+                        .catch(() => setVideoError(file.id))
+                        .finally(() =>
+                          setVideoRequest((id) =>
+                            id === file.id ? undefined : id,
+                          ),
+                        );
+                      return;
+                    }
+                    document
+                      .getElementById(`message-${messageId}`)
+                      ?.scrollIntoView({ block: "center", behavior: "smooth" });
+                  }}
+                  className={`relative flex w-full items-center justify-center overflow-hidden rounded-xl bg-[var(--surface)] text-xs hover:bg-[var(--selected)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--brand)] ${kind === "file" ? "gap-2 p-2 text-left" : "aspect-square"}`}
+                >
+                  {src ? (
+                    <AttachmentThumbnail
+                      className={`size-full ${kind === "sticker" ? "object-contain p-1" : "object-cover"}`}
+                      src={src}
+                    />
+                  ) : pendingPreview ||
+                    file.state === "downloading" ||
+                    videoRequest === file.id ||
+                    pending ? (
+                    <MediaSkeleton />
+                  ) : (
+                    <Icon
+                      size={26}
+                      className="shrink-0 text-[var(--ink-muted)]"
+                    />
+                  )}
+                  {kind === "file" ? (
+                    <span className="min-w-0 flex-1 break-all">
+                      <EmojiText text={file.name} />
+                    </span>
+                  ) : null}
+                </button>
+                {videoError === file.id ? (
+                  <p role="alert" className="text-xs text-[var(--danger)]">
+                    Không tải được video. Bấm để thử lại.
+                  </p>
                 ) : null}
-              </button>
-            </MediaTile>
-          ))}
-          {initialLoading ? (
+              </MediaTile>
+            );
+          })}
+          {initialLoading && kind !== "file" ? (
+            [0, 1, 2].map((slot) => (
+              <li
+                key={slot}
+                aria-hidden="true"
+                className="relative aspect-square rounded-xl"
+              >
+                <MediaSkeleton />
+              </li>
+            ))
+          ) : initialLoading ? (
             <li
               aria-hidden="true"
               className="col-span-full flex h-8 items-center"
@@ -315,13 +389,21 @@ function MediaTile({
   conversationId,
   attachmentId,
   pending,
+  lightweight,
   children,
 }: {
   conversationId: string;
   attachmentId: string;
   pending: boolean;
+  lightweight: boolean;
   children: React.ReactNode;
 }) {
-  const ref = useVisibleMedia(conversationId, attachmentId, pending);
+  const ref = useVisibleMedia(
+    conversationId,
+    attachmentId,
+    pending,
+    false,
+    lightweight,
+  );
   return <li ref={ref}>{children}</li>;
 }

@@ -1,5 +1,15 @@
 # Tiến độ Hinbox
 
+## Bản Windows dùng hằng ngày, 08/12/2026
+
+- Đã dựng gói Windows x64 với kết nối Zalo và Messenger, Node.js, Python nhúng và bộ đọc lịch sử Zalo. Bản đóng gói dùng hồ sơ `dev.unifiedinbox.desktop`. Dữ liệu đồng bộ từ điện thoại ghi vào `mobile-sync/runs` trong hồ sơ ứng dụng và cả Rust, connector lẫn bộ đọc dùng cùng đường dẫn.
+- SQLite qua kiểm tra toàn vẹn sau khi mở bản mới và giữ lịch sử của hai nền tảng, gồm tin Messenger mã hóa đã lưu. Hệ thống báo **Đã kết nối** cho cả Zalo và Messenger sau khi phục hồi đúng phiên tài khoản. Bộ kiểm thử đồng bộ Zalo 18 Node và 16 Python đạt. Một lượt đồng bộ mới từ iPhone trên bản đóng gói vẫn cần người dùng xác nhận trên điện thoại.
+
+## G4.10 — Bắt đầu kiểm tra tích hợp và nghiệm thu, 08/12/2026
+
+- `pnpm check`, kiểm toán 50 dấu vết nguồn G4, kiểm thử và dựng connector Messenger, cùng Clippy nghiêm ngặt đều đạt. Bộ Rust đạt 107 ca trên bản sao executable có manifest Common Controls v6, còn 5 probe live bỏ qua.
+- Hai migration mới đã qua kiểm tra bảo toàn dữ liệu và phạm vi tài khoản trên SQLite mẫu. Còn kiểm tra hồ sơ desktop, hiệu năng, giao diện và các ca trên ứng dụng chính chủ. [Kết quả và phạm vi G4.10](G4.md#g410--lượt-kiểm-tra-kỹ-thuật-ngày-08122026).
+
 ## Khôi phục phiên lịch sử Messenger, 07/12/2026
 
 - Phiên desktop còn đăng nhập Messenger Web nhưng thiếu dữ liệu thiết bị mã hóa và thiết bị lịch sử. Khởi tạo phía Messenger trả HTTP 404 trước bước kiểm tra PIN. Đã phục hồi hai phần dữ liệu từ bản sao DPAPI của đúng tài khoản và giữ bản sao phiên trước thay đổi.

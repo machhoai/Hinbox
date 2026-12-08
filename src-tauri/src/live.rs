@@ -12,10 +12,11 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
+use tauri::Emitter;
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{ChildStdin, ChildStdout},
-    sync::oneshot,
+    sync::{Notify, oneshot},
     time::timeout,
 };
 const KEY: &str = "zalo-primary";
@@ -101,6 +102,8 @@ pub struct LiveManager {
     control: Arc<tokio::sync::Mutex<Option<Handle>>>,
     desired: Arc<std::sync::atomic::AtomicBool>,
     recovery_hold: Arc<std::sync::atomic::AtomicBool>,
+    download_ready: Arc<Notify>,
+    app: Option<tauri::AppHandle>,
 }
 impl Default for LiveManager {
     fn default() -> Self {
@@ -108,6 +111,15 @@ impl Default for LiveManager {
     }
 }
 impl LiveManager {
+    pub(crate) fn with_app(mut self, app: &tauri::AppHandle) -> Self {
+        self.app = Some(app.clone());
+        self
+    }
+
+    pub(crate) fn wake_downloads(&self) {
+        self.download_ready.notify_one();
+    }
+
     pub fn hold_recovery(&self, hold: bool) {
         self.recovery_hold
             .store(hold, std::sync::atomic::Ordering::SeqCst);
@@ -173,6 +185,8 @@ impl LiveManager {
             control: Arc::new(tokio::sync::Mutex::new(None)),
             desired: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             recovery_hold: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            download_ready: Arc::new(Notify::new()),
+            app: None,
         }
     }
 }
@@ -247,18 +261,32 @@ impl LiveManager {
         }
         let (revision, session) = saved.unwrap_or((0, Value::Null));
         let path = crate::storage_paths::canonical(path).map_err(|_| CoreError::Connector)?;
-        let mut cmd = tokio::process::Command::new("node");
+        let runtime_root = path
+            .parent()
+            .and_then(Path::parent)
+            .and_then(Path::parent)
+            .ok_or(CoreError::Connector)?;
+        let bundled_node = runtime_root.join("node.exe");
+        let node = if !cfg!(debug_assertions) && bundled_node.is_file() {
+            bundled_node.as_os_str()
+        } else {
+            std::ffi::OsStr::new("node")
+        };
+        let mut cmd = tokio::process::Command::new(node);
         cmd.arg(&path)
-            .current_dir(
-                path.parent()
-                    .and_then(Path::parent)
-                    .and_then(Path::parent)
-                    .ok_or(CoreError::Connector)?,
-            )
+            .current_dir(runtime_root)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .kill_on_drop(true);
+        if self.key == KEY && !cfg!(debug_assertions) {
+            let db_path = db.lock().map_err(|_| CoreError::Storage)?.file_path()?;
+            let data_dir = db_path.parent().ok_or(CoreError::Storage)?;
+            cmd.env(
+                "UNIFIEDINBOX_MOBILE_RUNS",
+                crate::mobile_sync::runs_directory(data_dir),
+            );
+        }
         #[cfg(windows)]
         cmd.creation_flags(0x08000000);
         let mut child = cmd.spawn().map_err(|_| CoreError::Connector)?;
@@ -285,6 +313,8 @@ impl LiveManager {
         }
         let state = self.view.clone();
         let key = self.key;
+        let download_ready = self.download_ready.clone();
+        let app = self.app.clone();
         let (stop, mut rx) = oneshot::channel();
         let (commands, mut command_rx) = tokio::sync::mpsc::channel::<WorkerCommand>(8);
         let task = tokio::spawn(async move {
@@ -336,7 +366,12 @@ impl LiveManager {
             }
         }
       },
-      _=tick.tick()=>{
+      _=async {
+          tokio::select! {
+              _ = tick.tick() => {}
+              _ = download_ready.notified() => {}
+          }
+      }=>{
        if let Some(account_id)=account.as_deref() {
         if let Some((id,started,g3))=&inflight {
          let pending=if *g3 {db.lock().map_err(|_|CoreError::Storage)?.operation_pending(id)?}else{db.lock().map_err(|_|CoreError::Storage)?.outbox_pending(id)?};
@@ -481,7 +516,13 @@ impl LiveManager {
        }
        if let Some(id) = download_id {
            for slot in &mut downloads {
-               if slot.as_ref().is_some_and(|slot| slot.id == id) { *slot = None; }
+               if slot.as_ref().is_some_and(|slot| slot.id == id) {
+                   *slot = None;
+                   download_ready.notify_one();
+                   if let Some(app) = &app {
+                       let _ = app.emit("media-download-settled", ());
+                   }
+               }
            }
        }
       }

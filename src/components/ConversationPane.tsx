@@ -18,7 +18,8 @@ import { ConversationMuteStatus } from "./ConversationMuteStatus";
 import { EmojiText } from "./Emoji";
 import { ExpressionPicker } from "./ExpressionPicker";
 import { api, errorText } from "../api";
-import type { Conversation, Mention, Message, OutboxItem } from "../contracts";
+import type { Conversation, Mention, Message, MessengerReadMarker, OutboxItem } from "../contracts";
+import { MessageReadMarkers } from "./MessageReadMarkers";
 import { RichMessage } from "./RichMessage";
 import { MediaComposer } from "./MediaComposer";
 import { ComposerInput, type ComposerInputHandle } from "./ComposerInput";
@@ -39,6 +40,7 @@ import {
     type RichOperation,
 } from "../rich-api";
 import { useVisibleMedia } from "../visible-media";
+import { AttachmentThumbnail, MediaSkeleton } from "./AttachmentThumbnail";
 import { MessageContextMenu } from "./MessageContextMenu";
 import { callMessageBody } from "../message-presentation";
 
@@ -344,6 +346,19 @@ export const ConversationPane = memo(function ConversationPane({
         [ready, setReady] = useState(false),
         [searching, setSearching] = useState(false),
         [query, setQuery] = useState("");
+    const [readMarkers, setReadMarkers] = useState<{ conversationId: string; rows: MessengerReadMarker[] }>();
+    const readMarkerGroup = conversation.platform === "messenger" && conversation.kind === "group";
+    const readersByMessage = useMemo(() => {
+        const grouped = new Map<string, MessengerReadMarker[]>();
+        if (readMarkers?.conversationId === conversation.id) {
+            for (const reader of readMarkers.rows) {
+                const readers = grouped.get(reader.messageId) ?? [];
+                readers.push(reader);
+                grouped.set(reader.messageId, readers);
+            }
+        }
+        return grouped;
+    }, [conversation.id, readMarkers]);
     const {
         setTimeline,
         setContent,
@@ -390,10 +405,11 @@ export const ConversationPane = memo(function ConversationPane({
         if (conversation.fixture || !ready) return;
         let active = true;
         const stop = watchDatabase(async () => {
-            const [rows, pending, richPending] = await Promise.allSettled([
+            const [rows, pending, richPending, markers] = await Promise.allSettled([
                 api.messages(conversation.id),
                 api.outbox(conversation.id),
                 richApi.operations(conversation.id),
+                readMarkerGroup ? api.messengerReadMarkers(conversation.id) : Promise.resolve([]),
             ]);
             if (!active) return;
             if (rows.status === "fulfilled")
@@ -402,10 +418,12 @@ export const ConversationPane = memo(function ConversationPane({
                 setOutbox((current) => retainData(current, pending.value));
             if (richPending.status === "fulfilled")
                 setOperations((current) => retainData(current, richPending.value));
-            return [rows, pending, richPending].some((result) => result.status === "rejected");
+            if (readMarkerGroup && markers.status === "fulfilled")
+                setReadMarkers((current) => retainData(current, { conversationId: conversation.id, rows: markers.value }));
+            return [rows, pending, richPending, markers].some((result) => result.status === "rejected");
         });
         return () => { active = false; stop(); };
-    }, [conversation.id, conversation.fixture, ready]);
+    }, [conversation.id, conversation.fixture, ready, readMarkerGroup]);
     useEffect(() => {
         if (!messengerConversation || !canSend) return;
         function refreshRecentMessages() {
@@ -559,6 +577,7 @@ export const ConversationPane = memo(function ConversationPane({
                             position={position} showDate={index === 0 || messageDay(visible[index - 1].sourceTime) !== messageDay(message.sourceTime)}
                             conversationId={conversation.id} title={conversation.title} kind={conversation.kind}
                             fixture={conversation.fixture} platform={conversation.platform} capabilities={canSend ? capabilities : null}
+                            readers={readersByMessage.get(message.id)}
                             action={action} onError={onError} quoteMessage={quoteMessage} />;
                     })}
                     {outbox
@@ -936,27 +955,24 @@ function MessageLinkThumbnail({
     const src = image?.state === "ready" && image.fileId
         ? mediaThumbnailURL(image.fileId, image.id)
         : undefined;
+    const loading = image?.state === "pending" || image?.state === "downloading";
     const [failedSrc, setFailedSrc] = useState<string>();
-    if (image?.state === "pending") {
-        return <span ref={visibleRef} aria-hidden="true" className="absolute size-px" />;
-    }
-    if (!src || src === failedSrc) return null;
+    if ((!src && !loading) || (src && src === failedSrc)) return null;
     return (
         <button
+            ref={visibleRef}
             type="button"
             title={preview.url}
             aria-label="Mở liên kết từ ảnh xem trước"
             onClick={onOpen}
-            className="mt-2 block w-52 max-w-full overflow-hidden rounded-lg hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
+            aria-busy={loading}
+            className="relative mt-2 block aspect-[3/2] w-52 max-w-full overflow-hidden rounded-lg hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-current"
         >
-            <img
+            {src ? <AttachmentThumbnail
                 src={src}
-                alt=""
-                loading="lazy"
-                decoding="async"
-                className="block max-h-36 w-full object-contain"
+                className="size-full object-contain"
                 onError={() => setFailedSrc(src)}
-            />
+            /> : <MediaSkeleton />}
         </button>
     );
 }
@@ -974,6 +990,7 @@ const TimelineRow = memo(function TimelineRow({
     fixture,
     platform,
     capabilities,
+    readers,
     action,
     onError,
     quoteMessage,
@@ -990,6 +1007,7 @@ const TimelineRow = memo(function TimelineRow({
     fixture: boolean;
     platform: Conversation["platform"];
     capabilities: Capabilities | null;
+    readers?: MessengerReadMarker[];
     action: (
         operation: Action,
         targetId: string,
@@ -1009,13 +1027,18 @@ const TimelineRow = memo(function TimelineRow({
                 <MessageDateSeparator time={message.sourceTime} />
             ) : null}
             {notice ? (
-                <div id={`message-${message.id}`} className="mx-auto my-3 flex w-fit max-w-[90%] items-center gap-2 rounded-xl bg-[var(--surface)] px-3 py-2 text-center text-xs text-[var(--ink-muted)]">
-                    {message.contentType === "call" ? <Phone size={15} className="shrink-0" aria-hidden="true" /> : null}
-                    <span className="min-w-0 break-words"><EmojiText text={message.contentType === "call" ? callMessageBody(message, kind, title) : message.body} /></span>
-                    <time className="shrink-0 text-[10px]" title="Giờ ghi nhận" dateTime={new Date(message.sourceTime).toISOString()}>
-                        {new Date(message.sourceTime).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}
-                    </time>
-                </div>
+                <>
+                    <div id={`message-${message.id}`} className="mx-auto my-3 flex w-fit max-w-[90%] items-center gap-2 rounded-xl bg-[var(--surface)] px-3 py-2 text-center text-xs text-[var(--ink-muted)]">
+                        {message.contentType === "call" ? <Phone size={15} className="shrink-0" aria-hidden="true" /> : null}
+                        <span className="min-w-0 break-words"><EmojiText text={message.contentType === "call" ? callMessageBody(message, kind, title) : message.body} /></span>
+                        <time className="shrink-0 text-[10px]" title="Giờ ghi nhận" dateTime={new Date(message.sourceTime).toISOString()}>
+                            {new Date(message.sourceTime).toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}
+                        </time>
+                    </div>
+                    {readers?.length ? (
+                        <MessageReadMarkers conversationId={conversationId} messageId={message.id} readers={readers} />
+                    ) : null}
+                </>
             ) : (
                 <div
                     id={`message-${message.id}`}
@@ -1070,7 +1093,16 @@ const TimelineRow = memo(function TimelineRow({
                         </MessageBubble>
                     </div>
                     {!next ? (
-                        <MessageMetadata message={message} group={kind === "group"} className={message.selfSent ? "" : "col-start-2"} />
+                        <MessageMetadata
+                            message={message}
+                            group={kind === "group"}
+                            showDelivery={!(platform === "messenger" && kind === "group" && message.deliveryState === "read")}
+                            className={message.selfSent ? "" : "col-start-2"}
+                        />
+                    ) : null}
+                    {readers?.length ? (
+                        <MessageReadMarkers conversationId={conversationId} messageId={message.id} readers={readers}
+                            className={message.selfSent ? undefined : "col-start-2"} />
                     ) : null}
                 </div>
             )}

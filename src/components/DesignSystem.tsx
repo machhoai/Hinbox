@@ -7,7 +7,8 @@ import { Emoji, EmojiText } from "./Emoji";
 import { ConversationMuteStatus } from "./ConversationMuteStatus";
 import { conversationPreview } from "../conversation-preview";
 import type { ButtonHTMLAttributes, HTMLAttributes, ReactNode } from "react";
-import { Fragment, memo } from "react";
+import { Fragment, memo, useState } from "react";
+import { UserRound } from "lucide-react";
 import { Sun, Moon, Monitor, Star } from "../icons";
 import type { Conversation, Message } from "../contracts";
 import type { BubblePosition } from "../message-grouping";
@@ -85,6 +86,83 @@ export function ActionButton({
         </button>
     );
 }
+function avatarInitials(name: string) {
+    return name
+        .split(" ")
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((x) => x[0])
+        .join("")
+        .toLocaleUpperCase("vi");
+}
+
+function GroupAvatarPhoto({
+    fileId,
+    name,
+    className,
+}: {
+    fileId: string | null;
+    name: string;
+    className: string;
+}) {
+    const [failed, setFailed] = useState(false);
+    return (
+        <span
+            className={`relative grid aspect-square place-items-center overflow-hidden rounded-full bg-[var(--zalo-surface)] text-[var(--zalo-ink)] ${className}`}
+        >
+            {fileId && !failed ? (
+                <img
+                    src={mediaURL(fileId)}
+                    alt=""
+                    decoding="async"
+                    onError={() => setFailed(true)}
+                    className="absolute inset-0 size-full object-cover"
+                />
+            ) : (
+                avatarInitials(name) || <UserRound className="size-1/2" />
+            )}
+        </span>
+    );
+}
+
+function GroupAvatar({
+    group,
+}: {
+    group: NonNullable<ReturnType<typeof useAvatar>["group"]>;
+}) {
+    const photos = group.total > 4 ? 3 : group.total;
+    return (
+        <GlassButton asChild size="icon" tint={0} pull={true} shadow={false} className="p-1!">
+            <div className="absolute -inset-px grid! size-auto! cursor-inherit! grid-cols-4 items-center gap-y-0.5 rounded-[inherit] p-0.5! text-[10px] leading-none motion-safe:[&:not([data-glass-ready])]:transition-transform motion-safe:hover:[&:not([data-glass-ready])]:scale-[1.04]">
+                {Array.from({ length: photos }, (_, index) => {
+                    const member = group.members[index];
+                    const placement =
+                        photos === 1
+                            ? "col-span-4"
+                            : photos === 3 && group.total === 3 && index === 2
+                                ? "col-span-2 col-start-2 mx-px"
+                                : "col-span-2 mx-px";
+                    return (
+                        <GroupAvatarPhoto
+                            key={`${index}:${member?.fileId ?? ""}`}
+                            className={placement}
+                            name={member?.name ?? ""}
+                            fileId={member?.fileId ?? null}
+                        />
+                    );
+                })}
+                {group.total > 4 && (
+                    <span
+                        className={`col-span-2 mx-px grid aspect-square place-items-center whitespace-nowrap rounded-full bg-[var(--zalo-ink)] text-[var(--zalo-surface)] tabular-nums ${group.total > 1002 ? "text-[7px] tracking-[-0.04em]" : ""}`}
+                    >
+                        {group.total - 3}
+                    </span>
+                )}
+            </div>
+        </GlassButton>
+    );
+}
+
 export function Avatar({
     name,
     platform,
@@ -109,20 +187,22 @@ export function Avatar({
         fileId: avatarFile,
         onError: avatarError,
         hint: avatarHint,
-    } = useAvatar(conversationId, messageId, senderKey, true, contactId, lookupId);
-    const initials = name
-        .split(" ")
-        .filter(Boolean)
-        .slice(0, 2)
-        .map((x) => x[0])
-        .join("")
-        .toLocaleUpperCase("vi");
+        group,
+    } = useAvatar(
+        conversationId,
+        messageId,
+        senderKey,
+        true,
+        contactId,
+        lookupId,
+    );
+    const showGroup = !avatarFile && group;
     return (
         <div
             ref={avatarRef}
-            title={avatarHint}
+            title={showGroup ? `${group.total} thành viên` : avatarHint}
             aria-hidden="true"
-            className={`grid relative shrink-0 place-items-center ${size === "bubble" ? "size-8 rounded-full text-[10px]" : "rounded-md"} font-semibold tracking-tight ${size === "small" ? "size-11 text-[12px]" : size === "bubble" ? "" : "size-14 text-base"} ${platform === "zalo" ? "bg-[var(--zalo-surface)] text-[var(--zalo-ink)]" : "bg-[var(--messenger-surface)] text-[var(--messenger-ink)]"}`}
+            className={`grid relative shrink-0 place-items-center ${size === "bubble" ? "size-8 rounded-full text-[10px]" : "rounded-md"} font-semibold tracking-tight ${size === "small" ? "size-11 text-[12px]" : size === "bubble" ? "" : "size-14 text-base"} ${showGroup ? "text-[var(--zalo-ink)]" : platform === "zalo" ? "bg-[var(--zalo-surface)] text-[var(--zalo-ink)]" : "bg-[var(--messenger-surface)] text-[var(--messenger-ink)]"}`}
         >
             {avatarFile ? (
                 <img
@@ -132,8 +212,10 @@ export function Avatar({
                     className="absolute inset-0 size-full rounded-[inherit] object-cover"
                     decoding="async"
                 />
+            ) : showGroup ? (
+                <GroupAvatar group={group} />
             ) : (
-                initials || "U"
+                avatarInitials(name) || "U"
             )}
             {platform ? (
                 <img
@@ -142,7 +224,7 @@ export function Avatar({
                     aria-hidden="true"
                     width={22}
                     height={22}
-                    className="size-4 -bottom-0.5 absolute -right-1.5 shrink-0 object-contain"
+                    className={`absolute -right-1.5 shrink-0 object-contain -bottom-0.5 size-4`}
                 />
             ) : null}
         </div>
@@ -179,7 +261,7 @@ export const ConversationRowContent = memo(function ConversationRowContent({
                             <ConversationMuteStatus expiresAt={c.notificationMute?.expiresAt} size={14} />
                         </div>
                         {c.unread > 0 ? (
-                            <span className="grid aspect-square flex items-center justify-center bg-red-500 rounded-full p-1 text-[11px] text-white leading-none">
+                            <span className="grid aspect-square h-4! w-4! flex items-center justify-center bg-red-500 rounded-full text-[9px] text-white leading-none">
                                 {c.unread}
                             </span>
                         ) : c.markedUnread ? (
@@ -372,18 +454,20 @@ export function MessageMetadata({
     message,
     status,
     group = false,
+    showDelivery = true,
     className = "",
 }: {
     message: Message;
     status?: string;
     group?: boolean;
+    showDelivery?: boolean;
     className?: string;
 }) {
     const time = new Date(message.sourceTime);
     return (
         <footer className={` mt-1 flex w-fit items-center gap-1.5 rounded-full px-1.5 text-[11px] leading-4 text-[var(--ink-muted)] ${message.selfSent ? "ml-auto" : ""} ${className}`}>
-            {message.selfSent && !message.fixture ? (
-                <MessageStatus group={group} state={status ?? message.deliveryState ?? "sent"} />
+            {showDelivery && message.selfSent && !message.fixture ? (
+                <MessageStatus group={group} state={status ?? message.deliveryState ?? "sent"} readBy={message.readBy} />
             ) : null}
             <time dateTime={time.toISOString()}>
                 {time.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })}

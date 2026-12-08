@@ -26,6 +26,7 @@ pub(crate) struct MemberUpdate {
 pub(crate) struct ZaloMemberSnapshot {
     thread_id: String,
     complete: bool,
+    total_member: Option<usize>,
     members: Vec<ZaloMember>,
 }
 
@@ -90,6 +91,11 @@ impl Database {
             || !valid_source_id(&snapshot.thread_id)
             || snapshot.members.len() > 2000
             || (snapshot.complete && snapshot.members.is_empty())
+            || snapshot.total_member.is_some_and(|total| {
+                !(1..=2000).contains(&total)
+                    || total < snapshot.members.len()
+                    || (snapshot.complete && total != snapshot.members.len())
+            })
             || snapshot.members.iter().any(|row| {
                 !valid_source_id(&row.source_id)
                     || !ids.insert(row.source_id.as_str())
@@ -100,6 +106,22 @@ impl Database {
             return Err(CoreError::Protocol);
         }
         let tx = self.connection.transaction()?;
+        if let Some(total) = snapshot
+            .total_member
+            .or_else(|| snapshot.complete.then_some(snapshot.members.len()))
+        {
+            tx.execute(
+                "INSERT INTO zalo_group_member_counts(account_id,thread_id,total) VALUES(?1,?2,?3)
+                 ON CONFLICT(account_id,thread_id) DO UPDATE SET total=excluded.total
+                 WHERE excluded.total<>zalo_group_member_counts.total",
+                params![account, snapshot.thread_id, total as u16],
+            )?;
+        } else {
+            tx.execute(
+                "DELETE FROM zalo_group_member_counts WHERE account_id=?1 AND thread_id=?2",
+                params![account, snapshot.thread_id],
+            )?;
+        }
         {
             let mut upsert = tx.prepare(
                 "INSERT INTO conversation_members(account_id,thread_id,kind,source_id,name)
@@ -282,6 +304,7 @@ mod tests {
         let roster = |complete, ids: &[&str]| ZaloMemberSnapshot {
             thread_id: "300".into(),
             complete,
+            total_member: None,
             members: ids
                 .iter()
                 .map(|id| ZaloMember {

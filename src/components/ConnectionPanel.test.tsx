@@ -111,7 +111,12 @@ it("shows account actions and sends an explicit sync request", async () => {
     within(dialog).getByRole("button", { name: "Đồng bộ tin nhắn" }),
   );
   await waitFor(() => expect(calls.start).toHaveBeenCalledOnce());
-  fireEvent.click(within(dialog).getByRole("button", { name: "Đóng" }));
+  expect(
+    await within(dialog).findByRole("button", { name: "Hủy đồng bộ" }),
+  ).toBeEnabled();
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(calls.cancel).not.toHaveBeenCalled();
   expect(onChange).not.toHaveBeenCalled();
   await waitFor(() =>
     expect(screen.getByRole("button", { name: "Đăng xuất" })).toBeEnabled(),

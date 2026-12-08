@@ -3,6 +3,7 @@ import type { Message } from "../contracts";
 import {
   richApi,
   mediaURL,
+  attachmentPreviewURL,
   mediaThumbnailURL,
   saveMessageAttachment,
 } from "../rich-api";
@@ -12,12 +13,12 @@ import {
   Document,
   Download,
   FolderOpen,
-  CloudDownload,
+  Video,
 } from "../icons";
 import { errorText } from "../api";
 import { EmojiText } from "./Emoji";
 import { useVisibleMedia } from "../visible-media";
-import { AttachmentThumbnail } from "./AttachmentThumbnail";
+import { AttachmentThumbnail, MediaSkeleton } from "./AttachmentThumbnail";
 type Attachment = NonNullable<Message["rich"]>["attachments"][number];
 const button =
   "inline-flex min-h-9 items-center gap-2 rounded-lg bg-[var(--selected)] px-3 text-xs text-[var(--ink)] hover:bg-[var(--brand-soft)] disabled:opacity-50";
@@ -38,11 +39,10 @@ export function AttachmentCard({
     [error, setError] = useState("");
   const mounted = useRef(true);
   const dialog = useRef<HTMLDialogElement>(null);
-  const [previewFileId, setPreviewFileId] = useState<string | null>(null);
-  const previewOpen =
-    file.state === "ready" &&
-    previewFileId !== null &&
-    previewFileId === file.fileId;
+  const [showOriginal, setShowOriginal] = useState(false);
+  const [thumbnailAttempt, setThumbnailAttempt] = useState(0);
+  const [failedThumbnail, setFailedThumbnail] = useState<string>();
+  const previewOpen = showOriginal && file.state === "ready" && !!file.fileId;
   useEffect(() => {
     if (previewOpen) dialog.current?.showModal();
   }, [previewOpen]);
@@ -53,14 +53,62 @@ export function AttachmentCard({
     };
   }, []);
   const isFile = file.kind === "file";
+  const isImage = file.kind === "image" || file.kind === "sticker";
+  const isVideo = file.kind === "video";
+  const frameSize =
+    file.kind === "sticker"
+      ? "aspect-square w-32"
+      : isVideo
+        ? "aspect-video w-80"
+        : "aspect-[4/3] w-80";
+  const radius = inheritBubbleRadius ? "rounded-[inherit]" : "rounded-lg";
+  const frame = `relative max-w-full overflow-hidden ${radius} ${frameSize}`;
+  const providerPreview = attachmentPreviewURL(file);
+  const thumbnailSrc =
+    isImage &&
+    file.kind !== "sticker" &&
+    providerPreview &&
+    failedThumbnail === providerPreview &&
+    file.fileId
+      ? mediaThumbnailURL(file.fileId, file.id)
+      : providerPreview;
+  const pendingPreview =
+    file.state !== "ready" &&
+    file.preview &&
+    ["pending", "downloading"].includes(file.preview.state)
+      ? file.preview
+      : undefined;
+  const previewHasPriority =
+    !!pendingPreview ||
+    (!!providerPreview && failedThumbnail !== providerPreview);
   const visibleRef = useVisibleMedia(
     conversationId,
-    file.id,
-    file.state === "pending" &&
-      (["image", "video", "audio", "sticker"].includes(file.kind) ||
-        (isFile && /\.bin$/i.test(file.name))),
+    pendingPreview?.id ?? file.id,
+    pendingPreview
+      ? pendingPreview.state === "pending"
+      : !previewHasPriority &&
+          file.state === "pending" &&
+          (isImage ||
+            file.kind === "audio" ||
+            (isFile && /\.bin$/i.test(file.name))),
     true,
+    !!pendingPreview || file.kind === "sticker",
   );
+  async function requestDownload(openImage = false) {
+    setError("");
+    setBusy(true);
+    if (openImage) setShowOriginal(true);
+    try {
+      await download();
+    } catch (e) {
+      if (mounted.current) {
+        setError(errorText(e));
+        if (openImage) setShowOriginal(false);
+      }
+    } finally {
+      if (mounted.current) setBusy(false);
+    }
+  }
   async function save() {
     setError("");
     setBusy(true);
@@ -113,25 +161,44 @@ export function AttachmentCard({
             </p>
           </div>
         </div>
-      ) : file.state === "ready" && file.fileId ? (
+      ) : (file.state === "ready" && file.fileId) ||
+        thumbnailSrc ||
+        (isVideo && pendingPreview) ? (
         <>
-          {file.kind === "image" || file.kind === "sticker" ? (
+          {isImage && thumbnailSrc ? (
             <>
               <button
                 aria-label={`Mở ảnh ${file.name}`}
-                onClick={() => setPreviewFileId(file.fileId)}
-                className="block w-full rounded-[inherit]"
+                disabled={busy || file.state === "downloading"}
+                onClick={() => {
+                  if (file.state === "ready") setShowOriginal(true);
+                  else void requestDownload(true);
+                }}
+                className={`${frame} block`}
               >
                 <AttachmentThumbnail
-                  className={`max-h-80 w-full object-contain ${inheritBubbleRadius ? "rounded-[inherit]" : "rounded-lg"}`}
-                  src={mediaThumbnailURL(file.fileId, file.id)}
+                  key={`${thumbnailSrc}:${thumbnailAttempt}`}
+                  className="size-full object-contain"
+                  src={thumbnailSrc}
+                  onError={() => setFailedThumbnail(thumbnailSrc)}
                 />
               </button>
+              {failedThumbnail === thumbnailSrc ? (
+                <button
+                  className={`${button} mt-2`}
+                  onClick={() => {
+                    setFailedThumbnail(undefined);
+                    setThumbnailAttempt((attempt) => attempt + 1);
+                  }}
+                >
+                  Thử tải lại ảnh xem trước
+                </button>
+              ) : null}
               {previewOpen ? (
                 <dialog
                   ref={dialog}
                   aria-label={file.name}
-                  onClose={() => setPreviewFileId(null)}
+                  onClose={() => setShowOriginal(false)}
                   className="m-auto max-h-[90vh] max-w-[90vw] rounded-2xl bg-[var(--surface)] p-4 text-[var(--ink)] backdrop:bg-black/70"
                 >
                   <form method="dialog">
@@ -141,7 +208,7 @@ export function AttachmentCard({
                   </form>
                   <img
                     className="max-h-[75vh] object-contain"
-                    src={mediaURL(file.fileId)}
+                    src={mediaURL(file.fileId!)}
                     alt={file.name}
                     decoding="async"
                   />
@@ -149,18 +216,38 @@ export function AttachmentCard({
               ) : null}
             </>
           ) : null}
-          {file.kind === "video" ? (
+          {isVideo && file.state === "ready" && file.fileId ? (
             <video
-              className={`max-h-80 w-full ${inheritBubbleRadius ? "rounded-[inherit]" : "rounded-lg"}`}
+              className={`${frame} block bg-black object-contain`}
               src={mediaURL(file.fileId)}
+              poster={thumbnailSrc}
               controls
               preload="none"
               aria-label={file.name}
             >
               <track kind="captions" />
             </video>
+          ) : isVideo ? (
+            <button
+              aria-label="Tải video"
+              disabled={busy || file.state === "downloading"}
+              onClick={() => void requestDownload()}
+              className={`${frame} grid place-items-center`}
+            >
+              {thumbnailSrc ? (
+                <AttachmentThumbnail
+                  src={thumbnailSrc}
+                  className="size-full object-contain"
+                />
+              ) : (
+                <MediaSkeleton />
+              )}
+              <span className="pointer-events-none absolute grid size-11 place-items-center rounded-full bg-black/60 text-white">
+                <Video aria-hidden="true" size={20} />
+              </span>
+            </button>
           ) : null}
-          {file.kind === "audio" ? (
+          {file.kind === "audio" && file.fileId ? (
             <audio
               className="max-w-full"
               src={mediaURL(file.fileId)}
@@ -172,23 +259,27 @@ export function AttachmentCard({
         </>
       ) : (
         <div
-          role="status"
-          className={`grid min-h-20 min-w-40 place-items-center gap-2 ${inheritBubbleRadius ? "rounded-[inherit]" : "rounded-lg"} bg-[var(--brand-soft)] p-4 text-xs text-[var(--ink-muted)]`}
+          className={`${isImage || isVideo ? frame : `relative min-h-14 w-72 max-w-full ${radius}`} grid place-items-center bg-[var(--surface)] p-2 text-xs text-[var(--ink-muted)]`}
         >
-          <CloudDownload size={22} />
-          {file.state === "failed"
-            ? "Không tải được media"
-            : "Đang chuẩn bị media…"}
-          {file.state === "failed" ? (
+          {busy ||
+          file.state === "downloading" ||
+          (file.state === "pending" && (!isVideo || pendingPreview)) ? (
+            <div role="status">
+              <span className="sr-only">Đang chuẩn bị media…</span>
+              <MediaSkeleton />
+            </div>
+          ) : file.state === "failed" ||
+            (isVideo && file.state === "pending") ? (
             <button
-              className={button}
-              onClick={() =>
-                void download().catch((e) => setError(errorText(e)))
-              }
+              className={`${button} min-h-11`}
+              onClick={() => void requestDownload()}
             >
-              Thử tải lại
+              {isVideo ? <Video size={16} aria-hidden="true" /> : null}
+              {file.state === "failed" ? "Thử tải lại" : "Tải video"}
             </button>
-          ) : null}
+          ) : (
+            <span>Media không khả dụng</span>
+          )}
         </div>
       )}
       {!compact && (isFile || file.state === "ready") ? (
@@ -218,9 +309,9 @@ export function AttachmentCard({
           {error}
         </p>
       ) : null}
-      {file.errorCode === "disk_full" ? (
+      {file.state === "failed" && file.errorCode ? (
         <p role="alert" className="mt-2 text-xs">
-          Ổ đĩa đã đầy. Giải phóng dung lượng rồi thử tải lại.
+          {errorText({ code: file.errorCode })}
         </p>
       ) : null}
     </div>

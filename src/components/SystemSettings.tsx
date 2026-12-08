@@ -1,7 +1,9 @@
 import type { Ref } from "react";
 import type { Connection } from "../contracts";
+import type { useConversationWallpaper } from "../conversation-wallpaper";
 import { ChevronDown, Options } from "../icons";
 import { ConnectionPanel } from "./ConnectionPanel";
+import { ConversationWallpaperSettings } from "./ConversationWallpaperSettings";
 import { MediaCacheSettings } from "./MediaCacheSettings";
 import { MessengerPanel } from "./MessengerPanel";
 import { NotificationSettings } from "./NotificationSettings";
@@ -15,6 +17,7 @@ export function SystemSettings({
     onZaloChange,
     onMessengerChange,
     onError,
+    wallpaper,
 }: {
     headingRef: Ref<HTMLHeadingElement>;
     zalo: Connection | null;
@@ -22,6 +25,7 @@ export function SystemSettings({
     onZaloChange: (value: Connection) => void;
     onMessengerChange: (value: Connection) => void;
     onError: (error: string) => void;
+    wallpaper: ReturnType<typeof useConversationWallpaper>;
 }) {
     return (
         <section
@@ -65,6 +69,7 @@ export function SystemSettings({
                         <UpcomingPlatforms />
                     </div>
                 </section>
+                <ConversationWallpaperSettings {...wallpaper} />
                 <div className="grid gap-4 @3xl:grid-cols-2">
                     <NotificationSettings onError={onError} />
                     <MediaCacheSettings onError={onError} />

@@ -43,7 +43,9 @@ test("seen events distinguish our other device from peer receipts", () => {
   assert.deepEqual(
     rows.map((r) => [r.sourceId, r.selfRead]),
     [
+      ["local", true],
       ["real", true],
+      ["local", false],
       ["real", false],
     ],
   );

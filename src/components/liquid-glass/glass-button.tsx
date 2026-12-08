@@ -35,6 +35,8 @@ export type GlassButtonProps = {
   tint?: number
   /** Draw the glass and CSS fallback drop shadow. */
   shadow?: boolean
+  /** Mount the glass layer and its fallback fill. */
+  showGlass?: boolean
   /** Hold and drag: the button follows the pointer a little way, stretches along the pull and swings back when let go. Default `true`. */
   pull?: boolean
   /** Render the glass on the single child element (e.g. a router `<Link>`) instead of a `<button>`. */
@@ -67,6 +69,7 @@ export function GlassButton({
   iconPosition = 'end',
   tint,
   shadow = true,
+  showGlass = true,
   pull = true,
   asChild = false,
   className = '',
@@ -77,11 +80,12 @@ export function GlassButton({
   // (the stylesheet's order, not the class order, would otherwise decide which one wins).
   const own = asChild ? `${(Children.only(children) as ReactElement<{ className?: string }>).props.className ?? ''} ${className}` : className
   const corners = /(^|\s)!?rounded-/.test(own) ? '' : 'rounded-full'
-  const classes = `inline-flex shrink-0 cursor-pointer items-center justify-center ${corners} font-semibold whitespace-nowrap select-none outline-none focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:opacity-40 [&_svg]:shrink-0 ${sizes[size]} ${fallback[material]} ${shadow && material === 'clear' ? 'shadow-sm' : ''}`
+  const surface = showGlass ? `${fallback[material]} ${shadow && material === 'clear' ? 'shadow-sm' : ''}` : ''
+  const classes = `inline-flex shrink-0 cursor-pointer items-center justify-center ${corners} font-semibold whitespace-nowrap select-none outline-none focus-visible:ring-2 focus-visible:ring-[#3291FF] focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-40 aria-disabled:opacity-40 [&_svg]:shrink-0 ${sizes[size]} ${surface}`
   // The glass layer must be the host's first child.
   const content = (label: ReactNode) => (
     <>
-      <GlassLayer material={material} tint={tint} pull={pull} optics={shadow ? undefined : NO_SHADOW} />
+      {showGlass && <GlassLayer material={material} tint={tint} pull={pull} optics={shadow ? undefined : NO_SHADOW} />}
       {icon && iconPosition === 'start' && icon}
       {label}
       {icon && iconPosition === 'end' && icon}
